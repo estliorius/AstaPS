@@ -109,24 +109,14 @@ public final class OfflineCommands {
                     json
                             ? "{\"ok\":false,\"error\":\"CONFIG_CREATE_FAILED\"}"
                             : "Cannot create configuration. Check the destination directory and"
-                                  + " permissions.");
+                                    + " permissions.");
         }
         return OptionalInt.of(1);
     }
 
     private static boolean isOffline(String arg) {
-        return switch (arg.split("=", 2)[0]) {
-            case "--doctor",
-                    "--init-config",
-                    "--plan",
-                    "--help",
-                    "-h",
-                    "--json",
-                    "--root",
-                    "--config",
-                    "--mode" ->
-                    true;
-            default -> false;
-        };
+        // A typo in an inspection command must never bootstrap a server or migrate files.
+        // The launcher handles all standalone version aliases before invoking this parser.
+        return arg.startsWith("--") || arg.equals("-h");
     }
 }

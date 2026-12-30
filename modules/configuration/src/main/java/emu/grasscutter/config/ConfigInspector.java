@@ -82,17 +82,15 @@ public final class ConfigInspector {
             }
         }
         var server = section(document, "server", "server");
-        var mode = override;
-        if (mode == null) {
-            try {
-                mode =
-                        StartupPlan.Mode.valueOf(
-                                string(server, "runMode", "server.runMode", "HYBRID"));
-            } catch (IllegalArgumentException invalid) {
-                error("MODE_INVALID", "server.runMode", "Use HYBRID, DISPATCH_ONLY or GAME_ONLY.");
-                return report(null);
-            }
+        StartupPlan.Mode configured;
+        try {
+            configured =
+                    StartupPlan.Mode.valueOf(string(server, "runMode", "server.runMode", "HYBRID"));
+        } catch (IllegalArgumentException invalid) {
+            error("MODE_INVALID", "server.runMode", "Use HYBRID, DISPATCH_ONLY or GAME_ONLY.");
+            return report(null);
         }
+        var mode = override == null ? configured : override;
         var http = section(server, "http", "server.http");
         var plan =
                 new StartupPlan(
@@ -104,7 +102,10 @@ public final class ConfigInspector {
             checkDatabases(section(document, "databaseInfo", "databaseInfo"), mode);
             checkWatchdog(section(game, "watchdog", "server.game.watchdog"));
             checkPools(section(server, "threadPools", "server.threadPools"));
-            if (plan.hasHttp()) checkHttp(http);
+            if (plan.hasHttp()) {
+                checkHttp(http);
+                checkRegions(dispatch, mode == StartupPlan.Mode.DISPATCH_ONLY);
+            }
             if (plan.hasGame()) {
                 port(game, "bindPort", "server.game.bindPort", DEFAULT_GAME_PORT);
                 checkResources(section(document, "folderStructure", "folderStructure"));
@@ -208,8 +209,16 @@ public final class ConfigInspector {
                     "server.dispatch.bindPort",
                     "HTTP and dispatch listeners overlap. Use distinct ports.");
         }
+    }
+
+    private void checkRegions(JsonObject dispatch, boolean required) {
         var regions = dispatch.get("regions");
-        if (regions == null || !regions.isJsonArray() || regions.getAsJsonArray().isEmpty()) {
+        if (regions != null && !regions.isJsonArray()) {
+            error("REGIONS_INVALID", "server.dispatch.regions", "Expected a list of regions.");
+            return;
+        }
+        if (regions == null || regions.getAsJsonArray().isEmpty()) {
+            if (!required) return;
             error(
                     "REGIONS_REQUIRED",
                     "server.dispatch.regions",

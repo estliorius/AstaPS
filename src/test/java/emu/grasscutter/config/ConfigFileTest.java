@@ -115,6 +115,75 @@ class ConfigFileTest {
     }
 
     @Test
+    void migrationAndFullSaveKeepNullsAndUnknownFieldsInUnchangedArrays() throws IOException {
+        var path = Files.writeString(directory.resolve("config.json"), """
+                {
+                  "version": 17,
+                  "nullablePlugin": null,
+                  "server": {
+                    "http": {"extension": {"preserve": null}, "webConsole":{"password":"remove-me"}},
+                    "dispatch": {"regions":[
+                      {"Name":"demo","Title":"Example","Ip":"127.0.0.1","Port":22101,"extension":9}
+                    ]}
+                  }
+                }
+                """);
+        var config = ConfigFile.load(path);
+        var migrated = ConfigDocument.read(path);
+        assertTrue(migrated.get("nullablePlugin").isJsonNull());
+        assertTrue(migrated.getAsJsonObject("server").getAsJsonObject("http")
+                .getAsJsonObject("extension").get("preserve").isJsonNull());
+
+        migrated.addProperty("installedAfterStartup", true);
+        Files.writeString(path, ConfigDocument.encode(migrated));
+        config.server.http.webConsole.password = null;
+        config.server.http.bindPort = 18088;
+        ConfigFile.save(path, config);
+        var saved = ConfigDocument.read(path);
+        assertTrue(saved.get("installedAfterStartup").getAsBoolean());
+        assertTrue(saved.get("nullablePlugin").isJsonNull());
+        var server = saved.getAsJsonObject("server");
+        assertEquals(9, server.getAsJsonObject("dispatch").getAsJsonArray("regions")
+                .get(0).getAsJsonObject().get("extension").getAsInt());
+        var http = server.getAsJsonObject("http");
+        assertFalse(http.getAsJsonObject("webConsole").has("password"));
+        assertTrue(http.getAsJsonObject("extension").get("preserve").isJsonNull());
+        assertEquals(18088, ConfigFile.load(path).server.http.bindPort);
+    }
+
+    @Test
+    void consoleLanguageSavePreservesUnrelatedChangesMadeSinceStartup() throws IOException {
+        var path = Files.writeString(directory.resolve("config.json"), "{\"version\":18}");
+        var settings = ConfigFile.load(path);
+        Files.writeString(path, """
+                {"version":18,"server":{"http":{"bindPort":11001}},
+                 "custom":null,"language":{"custom":{"keep":true}}}
+                """);
+        settings.language.language = java.util.Locale.JAPAN;
+        ConfigFile.saveLanguage(path, settings);
+        var result = ConfigDocument.read(path);
+        assertEquals(4, result.size());
+        assertTrue(result.get("custom").isJsonNull());
+        assertTrue(result.getAsJsonObject("language").getAsJsonObject("custom").get("keep").getAsBoolean());
+        assertEquals(11001, ConfigFile.load(path).server.http.bindPort);
+        assertEquals(java.util.Locale.JAPAN, ConfigFile.load(path).language.language);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"version\":100}", "{", "{\"version\":18,\"version\":17}",
+        "{\"server\":{\"game\":{\"gameOptions\":{\"questOptions\":true,\"questing\":false}}}}"
+    })
+    void saveRefusesToClobberANewerOrAmbiguousReplacement(String data) throws IOException {
+        var path = directory.resolve("config.json");
+        var running = new ConfigContainer();
+        Files.writeString(path, data);
+        assertThrows(IOException.class, () -> ConfigFile.save(path, running));
+        assertThrows(IOException.class, () -> ConfigFile.saveLanguage(path, running));
+        assertEquals(data, Files.readString(path));
+    }
+
+    @Test
     void serializationFailurePreservesPreviousFile() throws IOException {
         var file = Files.writeString(directory.resolve("config.json"), "{}");
         var config = new ConfigContainer();

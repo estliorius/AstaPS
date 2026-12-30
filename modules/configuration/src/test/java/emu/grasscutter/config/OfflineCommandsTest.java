@@ -58,6 +58,29 @@ class OfflineCommandsTest {
     }
 
     @Test
+    void misspelledLongOptionsNeverFallThroughToTheServer() {
+        for (String unknown : List.of("--doctr", "--DOCTOR", "--init-confgi", "--plna")) {
+            assertEquals(2, run(unknown).orElseThrow());
+            assertEquals(2, run("-game", unknown).orElseThrow());
+        }
+    }
+
+    @Test
+    void hybridDefaultsAllowAnEmptyRegionListButValidateExplicitEntries() throws IOException {
+        for (var name : List.of("BinOutput", "ExcelBinOutput", "Server", "ScriptSceneData")) {
+            Files.createDirectories(root.resolve("resources").resolve(name));
+        }
+        var config = root.resolve("config.json");
+        for (var regions : List.of("[]", "[null]", "null")) {
+            Files.writeString(
+                    config,
+                    "{\"version\":18,\"server\":{\"dispatch\":{\"regions\":" + regions + "}}}");
+            var report = check(regions.equals("[]"), "--doctor");
+            if (!regions.equals("[]")) assertFalse(report.getAsJsonArray("findings").isEmpty());
+        }
+    }
+
+    @Test
     void initializationIsExplicitAndNeverCombinedWithInspection() {
         var args =
                 new String[] {
@@ -232,6 +255,7 @@ class OfflineCommandsTest {
         var file = root.resolve("config.json");
         Files.writeString(file, "{\"server\":{\"runMode\":\"INVALID-secret\"}}");
         assertFinding(check(false, "--plan"), "MODE_INVALID");
+        assertFinding(check(false, "--doctor", "--mode=DISPATCH_ONLY"), "MODE_INVALID");
         assertFalse(bytes.toString(StandardCharsets.UTF_8).contains("secret"));
         Files.writeString(
                 file,

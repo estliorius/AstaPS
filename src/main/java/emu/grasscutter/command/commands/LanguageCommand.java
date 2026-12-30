@@ -6,9 +6,11 @@ import emu.grasscutter.Grasscutter;
 import emu.grasscutter.command.Command;
 import emu.grasscutter.command.CommandHandler;
 import emu.grasscutter.command.CommandOutput;
+import emu.grasscutter.config.ConfigFile;
 import emu.grasscutter.database.DatabaseHelper;
 import emu.grasscutter.game.player.Player;
 import emu.grasscutter.utils.Utils;
+import java.io.IOException;
 import java.util.Locale;
 import picocli.CommandLine;
 import picocli.CommandLine.Parameters;
@@ -58,7 +60,13 @@ public final class LanguageCommand implements CommandHandler {
                 Grasscutter.setLanguage(language);
                 var config = Grasscutter.getConfig();
                 config.language.language = locale;
-                Grasscutter.saveConfig(config);
+                try {
+                    ConfigFile.saveLanguage(Grasscutter.configFile.toPath(), config);
+                } catch (IOException | RuntimeException failure) {
+                    Grasscutter.getLogger().warn(
+                            "Language changed in memory. Could not persist config.json ({}).",
+                            failure.getClass().getSimpleName());
+                }
             }
 
             if (!languageCode.equals(actualCode)) {

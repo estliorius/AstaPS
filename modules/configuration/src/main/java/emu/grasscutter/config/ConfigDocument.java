@@ -10,6 +10,9 @@ import java.nio.file.Path;
 
 /** Shared, side-effect-free configuration parsing for the server and local inspection. */
 public final class ConfigDocument {
+    private static final Gson DOCUMENT_WRITER =
+            new GsonBuilder().serializeNulls().setPrettyPrinting().disableHtmlEscaping().create();
+
     public static final int CURRENT_VERSION = 18;
     public static final int DEFAULT_HTTP_PORT = 8088;
     public static final int DEFAULT_GAME_PORT = 22101;
@@ -20,6 +23,7 @@ public final class ConfigDocument {
 
     /** Never drop duplicate settings or rewrite the result of an ambiguous migration. */
     public static JsonObject read(Path file) throws IOException {
+        if (!Files.isRegularFile(file)) throw new IOException("Expected a regular config file");
         JsonObject source;
         try (var reader = new JsonReader(Files.newBufferedReader(file))) {
             // Keep the comments and unquoted names accepted by the legacy Gson reader.
@@ -81,14 +85,17 @@ public final class ConfigDocument {
     }
 
     /** Early versions used a boolean, then an object under an alternate name. */
-    private static void normalizeQuestOptions(JsonObject source) {
+    private static void normalizeQuestOptions(JsonObject source) throws IOException {
         var options = source;
         for (var key : new String[] {"server", "game", "gameOptions"}) {
             if (!options.has(key) || !options.get(key).isJsonObject()) return;
             options = options.getAsJsonObject(key);
         }
+        if (options.has("questOptions") && options.has("questing")) {
+            throw new IOException("Conflicting quest configuration fields");
+        }
         var legacy = options.remove("questOptions");
-        if (legacy != null && !options.has("questing")) options.add("questing", legacy);
+        if (legacy != null) options.add("questing", legacy);
         var questing = options.get("questing");
         if (questing != null
                 && questing.isJsonPrimitive()
@@ -96,6 +103,37 @@ public final class ConfigDocument {
             var settings = new JsonObject();
             settings.add("enabled", questing);
             options.add("questing", settings);
+        }
+    }
+
+    /** Retain explicit JSON nulls in plugin data, including nested objects and arrays. */
+    public static String encode(JsonObject document) {
+        return DOCUMENT_WRITER.toJson(document);
+    }
+
+    /**
+     * Merge only fields that the typed model cannot express. A known field cleared by the operator
+     * must stay cleared. Preserve raw array members when the typed array is unchanged.
+     */
+    public static void preserveUnknown(
+            JsonObject output, JsonObject original, JsonObject previous) {
+        for (var entry : original.entrySet()) {
+            var key = entry.getKey();
+            var raw = entry.getValue();
+            var before = previous.get(key);
+            var after = output.get(key);
+            if (before == null && after == null) {
+                output.add(key, raw);
+            } else if (before != null && after != null) {
+                if (raw.isJsonObject() && before.isJsonObject() && after.isJsonObject()) {
+                    preserveUnknown(
+                            after.getAsJsonObject(),
+                            raw.getAsJsonObject(),
+                            before.getAsJsonObject());
+                } else if (raw.isJsonArray() && before.equals(after)) {
+                    output.add(key, raw);
+                }
+            }
         }
     }
 

@@ -32,6 +32,8 @@ def verify(jar: Path, root: Path) -> None:
             raise RuntimeError(f"{args[0]} changed its working directory")
         return result.stdout
 
+    run("--doctr", code=2)
+    run("-game", "--init-confgi", code=2)
     if "--doctor" not in run("--help"):
         raise RuntimeError("Missing offline help")
     for version in ("-v", "-version", "--version"):
