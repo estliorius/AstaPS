@@ -30,6 +30,12 @@ java -jar grasscutter-7.3.0.jar --version
 
 构建版本、Git 提交和时间保存在 `META-INF/astaps-build.properties`。缺少 Git 元数据时，提交标识为 `unknown`。设置环境变量 `SOURCE_DATE_EPOCH` 可以用固定的 Unix 秒数生成构建时间。仅查询版本时，程序无需加载配置、日志系统和数据库。
 
+### 调度服务启动检查
+
+Linux 下将 `JAVA_HOME` 指向独立安装的 JDK 21（例如 Temurin），先构建 JAR，再运行 [tools/smoke-dispatch.sh](../tools/smoke-dispatch.sh)。脚本使用 Docker 和 `mongo:7.0` 镜像。容器禁用外部网络，JDK 和 JAR 以只读方式挂载，临时数据库和配置保存在内存文件系统中。两次启动使用同一个数据库，检查 `/api/status`、旧版配置的自定义字段、第二次启动时配置文件的校验和，以及收到终止信号后的退出状态。脚本使用空的资源目录，仅覆盖调度服务。
+
+注册文档路由时不会读取游戏表。首次访问 `/documentation/gachamapping` 仍需完整资源，可能需要等待加载完成。并发请求共用生成结果，服务端只保留配置语言的响应。关闭网页手册时不再读取内置 HTML，启用请求限制时沿用原有拒绝阈值，并在请求到达时按固定时间窗口更新计数。
+
 ## 性能复测
 
 测试程序 [TsvBenchmark.java](../tools/benchmarks/TsvBenchmark.java) 生成 20,000 行、12 列的临时 TSV，包含基础类型、嵌套对象、稀疏数组、列表和映射。每次解析后逐行校验结果。每个 JAR 启动独立 JVM，预热 3 轮，再记录 7 轮的中位数。计时不含生成文件和结果校验。以下是同一台 Linux 云端机器上使用 Temurin 21.0.13.1 的一次结果。

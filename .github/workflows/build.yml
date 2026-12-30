@@ -61,6 +61,9 @@ jobs:
           test "$actual" = "$expected"
           test -z "$(ls -A)"
 
+      - name: Verify two isolated dispatch-only boots and configuration migration
+        run: tools/smoke-dispatch.sh
+
       - name: Upload test reports on failure
         if: failure()
         uses: actions/upload-artifact@v7
