@@ -193,9 +193,7 @@ public final class FileUtils {
     public static Path getBundledDataPath(String path) {
         Path defaultPath = DATA_DEFAULT_PATH.resolve(path);
         if (Files.exists(defaultPath)) return defaultPath;
-        Path userPath = DATA_USER_PATH.resolve(path);
-        if (Files.exists(userPath)) return userPath;
-        return userPath;
+        return DATA_USER_PATH.resolve(path);
     }
 
     public static Path getDataPath(String path) {
@@ -319,20 +317,18 @@ public final class FileUtils {
     }
 
     public static List<Path> getPathsFromResource(String folder) throws URISyntaxException {
-        try {
-            // file walks JAR
-            return Files.walk(Path.of(Grasscutter.class.getResource(folder).toURI()))
-                    .filter(Files::isRegularFile)
-                    .collect(Collectors.toList());
-        } catch (IOException e) {
-            // Eclipse puts resources in its bin folder
-            try {
-                return Files.walk(Path.of(System.getProperty("user.dir"), folder))
-                        .filter(Files::isRegularFile)
-                        .collect(Collectors.toList());
+        var resource = Grasscutter.class.getResource(folder);
+        if (resource != null) {
+            try (var files = Files.walk(Path.of(resource.toURI()))) {
+                return files.filter(Files::isRegularFile).collect(Collectors.toList());
             } catch (IOException ignored) {
-                return null;
+                // Eclipse can place unpacked resources in the working directory.
             }
+        }
+        try (var files = Files.walk(Path.of(System.getProperty("user.dir"), folder))) {
+            return files.filter(Files::isRegularFile).collect(Collectors.toList());
+        } catch (IOException ignored) {
+            return null;
         }
     }
 

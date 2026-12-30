@@ -248,7 +248,6 @@ public final class Utils {
             while ((line = reader.readLine()) != null) {
                 stringBuilder.append(line);
             }
-            stream.close();
         } catch (IOException e) {
             Grasscutter.getLogger().warn("Failed to read from input stream.");
         } catch (NullPointerException ignored) {
@@ -306,7 +305,21 @@ public final class Utils {
     }
 
     public static String getLanguageCode(Locale locale) {
-        return String.format("%s-%s", locale.getLanguage(), locale.getCountry());
+        var language = locale.getLanguage();
+        var country = locale.getCountry();
+        if (!country.isEmpty()) return language + "-" + country;
+
+        // Headless JDKs commonly report just "en" or "zh". Resolve those to a bundled
+        // language without inventing a trailing hyphen or losing Traditional Chinese.
+        return switch (language) {
+            case "en" -> "en-US";
+            case "zh" -> "Hant".equals(locale.getScript()) ? "zh-TW" : "zh-CN";
+            case "ja" -> "ja-JP";
+            case "ko" -> "ko-KR";
+            case "es", "fr", "it", "pl", "ro", "ru" ->
+                    language + "-" + language.toUpperCase(Locale.ROOT);
+            default -> locale.toLanguageTag();
+        };
     }
 
     public static String base64Encode(byte[] toEncode) {
@@ -349,7 +362,7 @@ public final class Utils {
         var output = new ArrayList<String>();
         int start = 0;
         for (int next = input.indexOf(separator);
-                next > 0;
+                next >= 0;
                 next = input.indexOf(separator, start)) {
             output.add(input.substring(start, next));
             start = next + 1;
