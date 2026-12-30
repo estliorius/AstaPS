@@ -4,8 +4,8 @@ import ch.qos.logback.classic.Level;
 import emu.grasscutter.Grasscutter;
 import emu.grasscutter.plugin.api.ServerHelper;
 import emu.grasscutter.server.game.GameServer;
-import emu.grasscutter.utils.FileUtils;
 import java.io.*;
+import java.net.URL;
 import java.net.URLClassLoader;
 import lombok.EqualsAndHashCode;
 import org.slf4j.*;
@@ -20,23 +20,13 @@ public abstract class Plugin {
     private File dataFolder;
     private Logger logger;
 
-    /**
-     * This method is reflected into.
-     *
-     * <p>Set plugin variables.
-     *
-     * @param identifier The plugin's identifier.
-     */
-    @SuppressWarnings("unused")
-    private void initializePlugin(PluginIdentifier identifier, URLClassLoader classLoader) {
-        if (this.identifier != null) {
-            Grasscutter.getLogger().warn(this.identifier.name + " had a reinitialization attempt.");
-            return;
-        }
+    /** The manager owns initialization and keeps resources available through onDisable. */
+    final void initializePlugin(PluginIdentifier identifier, URL jar, File dataFolder) {
+        if (this.identifier != null) throw new IllegalStateException("Plugin already initialized");
 
         this.identifier = identifier;
-        this.classLoader = classLoader;
-        this.dataFolder = FileUtils.getPluginPath(identifier.name).toFile();
+        this.classLoader = new URLClassLoader(new URL[] {jar}, Plugin.class.getClassLoader());
+        this.dataFolder = dataFolder;
         this.logger = LoggerFactory.getLogger(identifier.name);
 
         // Check if the logger should be set in debug mode.
@@ -46,6 +36,15 @@ public abstract class Plugin {
         if (!this.dataFolder.exists() && !this.dataFolder.mkdirs()) {
             Grasscutter.getLogger()
                     .warn("Failed to create plugin data folder for " + this.identifier.name);
+        }
+    }
+
+    final void closeResources() {
+        if (this.classLoader == null) return;
+        try {
+            this.classLoader.close();
+        } catch (IOException e) {
+            Grasscutter.getLogger().warn("Failed to close resources for {}", identifier.name, e);
         }
     }
 

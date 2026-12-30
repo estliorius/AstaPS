@@ -1,6 +1,7 @@
 package emu.grasscutter.server.scheduler;
 
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 
 /**
  * A class to manage all time-based tasks scheduled on the server. This handles both synchronous and
@@ -21,40 +22,29 @@ public final class ServerTaskScheduler {
     private final java.util.concurrent.atomic.AtomicInteger nextTaskId =
             new java.util.concurrent.atomic.AtomicInteger();
 
-    /**
-     * Ran every server tick. Attempts to run all scheduled tasks. This method is synchronous and
-     * will block until all tasks are complete.
-     */
+    private final Executor asyncExecutor;
+
+    public ServerTaskScheduler() {
+        this(Thread::startVirtualThread);
+    }
+
+    ServerTaskScheduler(Executor asyncExecutor) {
+        this.asyncExecutor = asyncExecutor;
+    }
+
+    /** Runs synchronous work and dispatches or reaps asynchronous work on each server tick. */
     public void runTasks() {
-        // Skip if there are no tasks.
-        if (this.tasks.size() == 0) return;
+        if (this.tasks.isEmpty() && this.asyncTasks.isEmpty()) return;
 
-        // Run all tasks.
         for (ServerTask task : this.tasks.values()) {
-            // Check if the task should run.
-            if (task.shouldRun()) {
-                // Run the task.
-                task.run();
-            }
-
-            // Check if the task should be canceled.
-            if (task.shouldCancel()) {
-                // Cancel the task.
-                this.cancelTask(task.getTaskId());
-            }
+            if (task.shouldRun()) task.run();
+            if (task.shouldCancel()) this.tasks.remove(task.getTaskId(), task);
         }
 
-        // Run all async tasks.
         for (AsyncServerTask task : this.asyncTasks.values()) {
             if (!task.hasStarted()) {
-                // Create a thread for the task.
-                Thread thread = new Thread(task);
-                // Start the thread.
-                thread.start();
-            } else if (task.isFinished()) {
-                // Cancel the task.
-                this.asyncTasks.remove(task.getTaskId());
-                // Run the task's callback.
+                task.submit(asyncExecutor);
+            } else if (task.isFinished() && this.asyncTasks.remove(task.getTaskId(), task)) {
                 task.complete();
             }
         }
@@ -86,7 +76,9 @@ public final class ServerTaskScheduler {
      * @param taskId The ID of the task to remove.
      */
     public void cancelTask(int taskId) {
-        this.tasks.remove(taskId);
+        if (this.tasks.remove(taskId) != null) return;
+        var asyncTask = this.asyncTasks.remove(taskId);
+        if (asyncTask != null) asyncTask.cancel();
     }
 
     /**
@@ -126,7 +118,7 @@ public final class ServerTaskScheduler {
     }
 
     /**
-     * Schedules a task to be run every amount of ticks.
+     * Schedules a task starting on the next tick and then every {@code period} ticks.
      *
      * @param runnable The runnable to run.
      * @param period The amount of ticks to wait before running again.
@@ -140,8 +132,9 @@ public final class ServerTaskScheduler {
      * Schedules a task to be run after the amount of ticks has passed.
      *
      * @param runnable The runnable to run.
-     * @param period The amount of ticks to wait before running again.
-     * @param delay The amount of ticks to wait before running the first time.
+     * @param period Positive ticks between executions, or -1 to run once.
+     * @param delay Initial wait in ticks. Zero starts next tick, -1 uses the period.
+     * @throws IllegalArgumentException if the period is zero or less than -1.
      * @return The ID of the task.
      */
     public int scheduleDelayedRepeatingTask(Runnable runnable, int period, int delay) {

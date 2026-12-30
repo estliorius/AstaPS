@@ -5,108 +5,142 @@ import java.util.*;
 import org.quartz.*;
 import org.quartz.impl.StdSchedulerFactory;
 import org.reflections.Reflections;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @SuppressWarnings({"UnusedReturnValue", "unused"})
 public final class TaskMap {
-    private final Map<String, TaskHandler> tasks = new HashMap<>();
-    private final Map<String, Task> annotations = new HashMap<>();
-    private final Map<String, TaskHandler> afterReset = new HashMap<>();
-    private final SchedulerFactory schedulerFactory = new StdSchedulerFactory();
+    private static final Logger logger = LoggerFactory.getLogger(TaskMap.class);
+    private final Map<String, TaskHandler> tasks = new LinkedHashMap<>();
+    private final SchedulerFactory schedulerFactory;
+    private Scheduler scheduler;
+    private boolean closed;
 
     public TaskMap() {
         this(false);
     }
 
     public TaskMap(boolean scan) {
+        this(new StdSchedulerFactory());
         if (scan) this.scan();
+    }
+
+    TaskMap(SchedulerFactory schedulerFactory) {
+        this.schedulerFactory = schedulerFactory;
     }
 
     public static TaskMap getInstance() {
         return Grasscutter.getGameServer().getTaskMap();
     }
 
-    public void resetNow() {
-        // Unregister all tasks
-        for (TaskHandler task : this.tasks.values()) {
-            unregisterTask(task);
-        }
+    private synchronized Scheduler scheduler() throws SchedulerException {
+        if (closed) throw new SchedulerException("Task map is shut down");
+        if (scheduler == null) scheduler = schedulerFactory.getScheduler();
+        return scheduler;
+    }
 
-        // Run all afterReset tasks
-        for (TaskHandler task : this.afterReset.values()) {
+    /** Release Quartz workers even if startup failed after scanning the handlers. */
+    public void shutdown() {
+        Scheduler owned;
+        Map<String, TaskHandler> handlers;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            owned = scheduler;
+            handlers = getHandlers();
+            tasks.clear();
+        }
+        // Never wait for Quartz callbacks while holding the map lock.
+        if (owned != null) {
+            try {
+                owned.shutdown(false);
+            } catch (SchedulerException e) {
+                logger.error("Failed to shut down task scheduler", e);
+            }
+        }
+        handlers.forEach(TaskMap::disable);
+    }
+
+    public synchronized void resetNow() {
+        // Preserve the actual registration keys and only restart jobs we successfully removed.
+        var snapshot = getHandlers();
+        snapshot.keySet().removeIf(name -> !cancelTask(name));
+
+        snapshot.forEach((name, task) -> {
+            if (!task.getClass().getAnnotation(Task.class).executeImmediatelyAfterReset()) return;
             try {
                 task.restartExecute();
             } catch (Exception e) {
-                e.printStackTrace();
+                logger.error("Failed to execute task {} during reset", name, e);
             }
-        }
+        });
 
-        // Remove all afterReset tasks
-        this.afterReset.clear();
-
-        // Register all tasks
-        for (TaskHandler task : this.tasks.values()) {
-            registerTask(task.getClass().getAnnotation(Task.class).taskName(), task);
-        }
+        snapshot.forEach(this::registerTask);
     }
 
-    public TaskMap unregisterTask(TaskHandler task) {
-        this.tasks.remove(task.getClass().getAnnotation(Task.class).taskName());
-        this.annotations.remove(task.getClass().getAnnotation(Task.class).taskName());
-
-        try {
-            Scheduler scheduler = schedulerFactory.getScheduler();
-            scheduler.deleteJob(new JobKey(task.getClass().getAnnotation(Task.class).taskName()));
-        } catch (SchedulerException e) {
-            e.printStackTrace();
+    public synchronized TaskMap unregisterTask(TaskHandler task) {
+        // A plugin may register a handler under a name different from its annotation.
+        for (var entry : this.tasks.entrySet()) {
+            if (entry.getValue() == task) {
+                cancelTask(entry.getKey());
+                break;
+            }
         }
-
-        task.onDisable();
-
         return this;
     }
 
-    public boolean pauseTask(String taskName) {
+    public synchronized boolean pauseTask(String taskName) {
         try {
-            Scheduler scheduler = schedulerFactory.getScheduler();
+            Scheduler scheduler = scheduler();
             scheduler.pauseJob(new JobKey(taskName));
         } catch (SchedulerException e) {
-            e.printStackTrace();
+            logger.error("Failed to pause task {}", taskName, e);
             return false;
         }
         return true;
     }
 
-    public boolean resumeTask(String taskName) {
+    public synchronized boolean resumeTask(String taskName) {
         try {
-            Scheduler scheduler = schedulerFactory.getScheduler();
+            Scheduler scheduler = scheduler();
             scheduler.resumeJob(new JobKey(taskName));
         } catch (SchedulerException e) {
-            e.printStackTrace();
+            logger.error("Failed to resume task {}", taskName, e);
             return false;
         }
         return true;
     }
 
-    public boolean cancelTask(String taskName) {
-        Task task = this.annotations.get(taskName);
+    public synchronized boolean cancelTask(String taskName) {
+        TaskHandler task = this.tasks.get(taskName);
         if (task == null) return false;
         try {
-            this.unregisterTask(this.tasks.get(taskName));
-        } catch (Exception e) {
-            e.printStackTrace();
+            scheduler().deleteJob(new JobKey(taskName));
+        } catch (SchedulerException e) {
+            logger.error("Failed to delete task {}", taskName, e);
             return false;
         }
+
+        this.tasks.remove(taskName);
+        disable(taskName, task);
         return true;
     }
 
-    public TaskMap registerTask(String taskName, TaskHandler task) {
+    private static void disable(String taskName, TaskHandler task) {
+        try {
+            task.onDisable();
+        } catch (RuntimeException e) {
+            logger.error("Failed to disable task {}", taskName, e);
+        }
+    }
+
+    public synchronized TaskMap registerTask(String taskName, TaskHandler task) {
+        if (closed || this.tasks.containsKey(taskName)) return this;
         Task annotation = task.getClass().getAnnotation(Task.class);
-        this.annotations.put(taskName, annotation);
-        this.tasks.put(taskName, task);
 
         // register task
         try {
-            Scheduler scheduler = schedulerFactory.getScheduler();
+            Scheduler scheduler = scheduler();
             JobDetail job = JobBuilder.newJob(task.getClass()).withIdentity(taskName).build();
 
             Trigger convTrigger =
@@ -117,28 +151,37 @@ public final class TaskMap {
                                             annotation.taskCronExpression()))
                             .build();
 
-            scheduler.scheduleJob(job, convTrigger);
+            // RAMJobStore checks both keys up front in the bulk overload. The single-trigger
+            // overload can leave an orphaned job behind when its trigger name already exists.
+            scheduler.scheduleJob(job, Set.of(convTrigger), false);
+        } catch (SchedulerException e) {
+            logger.error("Failed to schedule task {}", taskName, e);
+            return this;
+        }
 
+        this.tasks.put(taskName, task);
+        try {
             if (annotation.executeImmediately()) {
                 task.execute(null);
             }
-            task.onEnable();
-        } catch (SchedulerException e) {
-            e.printStackTrace();
+            if (this.tasks.get(taskName) == task) task.onEnable();
+        } catch (JobExecutionException | RuntimeException e) {
+            logger.error("Failed to enable task {}", taskName, e);
+            if (this.tasks.get(taskName) == task) cancelTask(taskName);
         }
 
         return this;
     }
 
-    public List<TaskHandler> getHandlersAsList() {
+    public synchronized List<TaskHandler> getHandlersAsList() {
         return new ArrayList<>(this.tasks.values());
     }
 
-    public HashMap<String, TaskHandler> getHandlers() {
+    public synchronized HashMap<String, TaskHandler> getHandlers() {
         return new LinkedHashMap<>(this.tasks);
     }
 
-    public TaskHandler getHandler(String taskName) {
+    public synchronized TaskHandler getHandler(String taskName) {
         return this.tasks.get(taskName);
     }
 
@@ -149,27 +192,23 @@ public final class TaskMap {
             try {
                 Task taskData = annotated.getAnnotation(Task.class);
                 Object object = annotated.getDeclaredConstructor().newInstance();
-                if (object instanceof TaskHandler) {
-                    this.registerTask(taskData.taskName(), (TaskHandler) object);
-                    if (taskData.executeImmediatelyAfterReset()) {
-                        this.afterReset.put(taskData.taskName(), (TaskHandler) object);
-                    }
+                if (object instanceof TaskHandler task) {
+                    this.registerTask(taskData.taskName(), task);
                 } else {
-                    Grasscutter.getLogger()
-                            .error("Class " + annotated.getName() + " is not a TaskHandler!");
+                    logger.error("Class {} is not a TaskHandler!", annotated.getName());
                 }
             } catch (Exception exception) {
-                Grasscutter.getLogger()
-                        .error(
-                                "Failed to register task handler for " + annotated.getSimpleName(),
-                                exception);
+                logger.error(
+                        "Failed to register task handler for {}",
+                        annotated.getSimpleName(),
+                        exception);
             }
         });
         try {
-            Scheduler scheduler = schedulerFactory.getScheduler();
+            Scheduler scheduler = scheduler();
             scheduler.start();
         } catch (SchedulerException e) {
-            e.printStackTrace();
+            logger.error("Failed to start task scheduler", e);
         }
     }
 }
