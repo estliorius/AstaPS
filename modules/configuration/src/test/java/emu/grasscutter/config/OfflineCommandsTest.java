@@ -216,6 +216,20 @@ class OfflineCommandsTest {
     }
 
     @Test
+    void preflightReportsInvalidEndpointPortsWithoutEchoingUris() throws IOException {
+        Files.writeString(
+                root.resolve("config.json"),
+                """
+                {"version":18, "databaseInfo":{"game":{"connectionUri":"mongodb://secret:70000"}},
+                 "server":{"runMode":"GAME_ONLY","dispatch":{"dispatchUrl":"ws://secret:0"}}}
+                """);
+        var report = check(false, "--doctor");
+        assertFinding(report, "MONGO_URI");
+        assertFinding(report, "DISPATCH_URL");
+        assertFalse(report.toString().contains("secret"));
+    }
+
+    @Test
     void collectIndependentFailuresWithoutEchoingTokensOrArbitraryKeys() throws IOException {
         Files.writeString(
                 root.resolve("config.json"),

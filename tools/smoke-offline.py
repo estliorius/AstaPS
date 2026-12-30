@@ -96,10 +96,11 @@ def verify(jar: Path, root: Path) -> None:
         result = json.loads(run("--doctor", f"--mode={mode}", *args))
         if result["mode"] != mode or "GAME_DATA" not in result["stages"]:
             raise RuntimeError("Plan ignored the mode override")
-    data["databaseInfo"] = {"game": {"connectionUri": sentinel}}
-    config.write_text(json.dumps(data), encoding="utf-8")
-    if "MONGO_URI" not in run("--doctor", *args, code=1):
-        raise RuntimeError("Missing redacted URI diagnostic")
+    for uri in (sentinel, f"mongodb://user:{sentinel}@localhost:70000"):
+        data["databaseInfo"] = {"game": {"connectionUri": uri}}
+        config.write_text(json.dumps(data), encoding="utf-8")
+        if "MONGO_URI" not in run("--doctor", *args, code=1):
+            raise RuntimeError("Missing redacted URI diagnostic")
 
 
 if __name__ == "__main__":

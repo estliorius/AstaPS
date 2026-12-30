@@ -118,11 +118,11 @@ public final class ConfigInspector {
                                 "dispatchUrl",
                                 "server.dispatch.dispatchUrl",
                                 "ws://127.0.0.1:1111");
-                if (!hasAuthority(url, "ws://", "wss://")) {
+                if (!EndpointSyntax.webSocket(url)) {
                     error(
                             "DISPATCH_URL",
                             "server.dispatch.dispatchUrl",
-                            "Provide a ws:// or wss:// URL with a host.");
+                            "Provide a ws:// or wss:// URL with a host and a valid optional port.");
                 }
             }
         }
@@ -149,23 +149,17 @@ public final class ConfigInspector {
                             "connectionUri",
                             field + ".connectionUri",
                             "mongodb://localhost:27017");
-            if (!hasAuthority(uri, "mongodb://", "mongodb+srv://")) {
-                error("MONGO_URI", field + ".connectionUri", "Expected a MongoDB URI with a host.");
+            if (!EndpointSyntax.mongo(uri)) {
+                error(
+                        "MONGO_URI",
+                        field + ".connectionUri",
+                        "Check MongoDB hosts and port numbers. SRV requires one host without a"
+                            + " port.");
             }
             if (string(db, "collection", field + ".collection", "grasscutter").isBlank()) {
                 error("MONGO_DATABASE", field + ".collection", "Provide a database name.");
             }
         }
-    }
-
-    // Check the shape only. Resolving an SRV record would defeat offline inspection.
-    private static boolean hasAuthority(String uri, String plain, String secure) {
-        if (!(uri.startsWith(plain) || uri.startsWith(secure))) return false;
-        var authority = uri.substring(uri.indexOf("://") + 3).split("[/?#]", 2)[0];
-        var host = authority.substring(authority.lastIndexOf('@') + 1);
-        return !host.isBlank()
-                && !host.startsWith(":")
-                && host.codePoints().noneMatch(Character::isWhitespace);
     }
 
     private void checkHttp(JsonObject http) {
