@@ -135,8 +135,12 @@ public final class ServerLifecycle implements AutoCloseable {
     public boolean stop(Duration waitForOwner) throws InterruptedException {
         if (waitForOwner.isNegative()) throw new IllegalArgumentException("Negative shutdown wait");
         requestStop();
-        if (control.isHeldByCurrentThread()
-                || !control.tryLock(waitForOwner.toNanos(), TimeUnit.NANOSECONDS)) return false;
+        if (control.isHeldByCurrentThread()) return false;
+        // An already-interrupted owner can still acquire a free lock and drain safely.
+        if (!control.tryLock()
+                && !control.tryLock(
+                        TimeUnit.NANOSECONDS.convert(waitForOwner), TimeUnit.NANOSECONDS))
+            return false;
         try {
             drain(null);
             return true;
@@ -161,7 +165,7 @@ public final class ServerLifecycle implements AutoCloseable {
         if (current.phase == Phase.STOPPED || current.phase == Phase.FAILED) return;
         var last = current;
         current = new Snapshot(Phase.STOPPING, last.step, last.timings);
-        var failure = startupFailure;
+        IllegalStateException shutdownFailure = null;
         boolean interrupted =
                 Thread.interrupted() || startupFailure instanceof InterruptedException;
         try {
@@ -171,9 +175,15 @@ public final class ServerLifecycle implements AutoCloseable {
                         group.removeFirst().run();
                     } catch (Throwable error) {
                         interrupted |= error instanceof InterruptedException;
-                        if (failure == null)
-                            failure = new IllegalStateException("Server shutdown incomplete");
-                        if (error != failure) failure.addSuppressed(error);
+                        if (startupFailure != null) {
+                            if (error != startupFailure) startupFailure.addSuppressed(error);
+                        } else {
+                            if (shutdownFailure == null) {
+                                shutdownFailure =
+                                        new IllegalStateException("Server shutdown incomplete");
+                            }
+                            shutdownFailure.addSuppressed(error);
+                        }
                     } finally {
                         // Allow a later writer drain or client close to complete before restoring
                         // it.
@@ -185,11 +195,13 @@ public final class ServerLifecycle implements AutoCloseable {
             cleanup.clear();
             current =
                     new Snapshot(
-                            failure == null ? Phase.STOPPED : Phase.FAILED,
+                            startupFailure == null && shutdownFailure == null
+                                    ? Phase.STOPPED
+                                    : Phase.FAILED,
                             last.step,
                             last.timings);
             if (interrupted) Thread.currentThread().interrupt();
         }
-        if (startupFailure == null && failure != null) throw (IllegalStateException) failure;
+        if (shutdownFailure != null) throw shutdownFailure;
     }
 }

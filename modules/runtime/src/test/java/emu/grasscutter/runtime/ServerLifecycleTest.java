@@ -237,6 +237,30 @@ class ServerLifecycleTest {
     }
 
     @Test
+    void anAlreadyInterruptedHookDrainsIdleServicesAndKeepsItsInterrupt() throws Exception {
+        lifecycle.start(
+                List.of(
+                        new Step(
+                                "writers",
+                                () -> {},
+                                new Cleanup(
+                                        WRITERS,
+                                        () -> {
+                                            assertFalse(Thread.currentThread().isInterrupted());
+                                            events.add("flushed");
+                                        }))));
+        Thread.currentThread().interrupt();
+        try {
+            assertTrue(lifecycle.stop(Duration.ofSeconds(Long.MAX_VALUE)));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(List.of("flushed"), events);
+            assertEquals(STOPPED, lifecycle.snapshot().phase());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     void invalidPlanIsRejectedBeforeAnySideEffects() {
         var step = new Step("duplicate", () -> fail("invalid plan"));
         assertThrows(IllegalArgumentException.class, () -> lifecycle.start(List.of(step, step)));
