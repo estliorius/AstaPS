@@ -110,12 +110,12 @@ public final class Grasscutter {
 
         // Load translation files.
         Grasscutter.loadLanguage();
-
-        // Check server structure.
-        Utils.startupCheck();
     }
 
     public static void main(String[] args) throws Exception {
+        // A preflight that can exit the JVM must only run at the server entry point. A
+        // utility or plugin reading a configured path can initialize this class first.
+        Utils.startupCheck();
         Crypto.loadKeys(); // Load keys from buffers.
 
         // Parse start-up arguments.

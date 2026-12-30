@@ -2,111 +2,95 @@ package emu.grasscutter.utils;
 
 import emu.grasscutter.Grasscutter;
 import java.io.*;
+import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.nio.file.FileSystem;
 import java.util.*;
 import java.util.stream.*;
 import lombok.val;
 
 public final class FileUtils {
-    private static final Path DATA_DEFAULT_PATH;
-    private static final Path DATA_USER_PATH = Path.of(Grasscutter.config.folderStructure.data);
-    private static final Path PACKETS_PATH = Path.of(Grasscutter.config.folderStructure.packets);
-    private static final Path PLUGINS_PATH = Path.of(Grasscutter.config.folderStructure.plugins);
-    private static final Path CACHE_PATH = Path.of(Grasscutter.config.folderStructure.cache);
-    private static final Path RESOURCES_PATH;
-    private static final Path SCRIPTS_PATH;
     private static final String[] TSJ_JSON_TSV = {"tsj", "json", "tsv"};
 
-    static {
-        FileSystem fs = null;
-        Path path = null;
-        // Setup access to jar resources
+    /** Reading a file extension or a classpath resource must not initialize the server. */
+    private static final class Directories {
+        private static final Path DATA_USER_PATH = Path.of(Grasscutter.config.folderStructure.data);
+        private static final Path PACKETS_PATH =
+                Path.of(Grasscutter.config.folderStructure.packets);
+        private static final Path PLUGINS_PATH =
+                Path.of(Grasscutter.config.folderStructure.plugins);
+        private static final Path CACHE_PATH = Path.of(Grasscutter.config.folderStructure.cache);
+        private static final Path DATA_DEFAULT_PATH = bundledDataPath();
+        private static final Path[] DATA_PATHS = {DATA_USER_PATH, DATA_DEFAULT_PATH};
+        private static final Path[] BUNDLED_FIRST_DATA_PATHS = {DATA_DEFAULT_PATH, DATA_USER_PATH};
+    }
+
+    /** Only a request for external resources needs to open the optional ZIP filesystem. */
+    private static final class Resources {
+        private static final Path RESOURCES_PATH =
+                resourceRoot(Grasscutter.config.folderStructure.resources);
+        private static final Path SCRIPTS_PATH =
+                resolveScriptsPath(RESOURCES_PATH, Grasscutter.config.folderStructure.scripts);
+    }
+
+    private static Path bundledDataPath() {
+        var resource = FileUtils.class.getResource("/defaults/data");
+        if (resource == null) throw new IllegalStateException("Missing bundled /defaults/data");
         try {
-            var uri = Grasscutter.class.getResource("/defaults/data").toURI();
-            switch (uri.getScheme()) {
-                case "jar": // When running normally, as a jar
-                case "zip": // Honestly I have no idea what setup would result in this, but this
-                    // should work
-                    // regardless
-                    fs =
-                            FileSystems.newFileSystem(
-                                    uri, Map.of()); // Have to mount zip filesystem. This leaks, but
-                // we want to keep it
-                // forever anyway.
-                // Fall-through
-                case "file": // When running in an IDE
-                    path = Path.of(uri); // Can access directly
-                    break;
-                default:
-                    Grasscutter.getLogger()
-                            .error("Invalid URI scheme for class resources: " + uri.getScheme());
-                    break;
-            }
-        } catch (URISyntaxException | IOException e) {
-            // Failed to load this jar. How?
-            Grasscutter.getLogger().error("Failed to load jar?!");
-        } finally {
-            DATA_DEFAULT_PATH = path;
-            Grasscutter.getLogger()
-                    .debug("Setting path for default data: " + path.toAbsolutePath());
+            return classpathPath(resource.toURI());
+        } catch (IOException | URISyntaxException e) {
+            throw new IllegalStateException("Cannot open bundled /defaults/data", e);
         }
+    }
 
-        // Setup Resources path
-        final String resources = Grasscutter.config.folderStructure.resources;
-        fs = null;
-        path = Path.of(resources);
-        if (resources.endsWith(
-                ".zip")) { // Would be nice to support .tar.gz too at some point, but it doesn't
-            // come for
-            // free in Java
+    private static Path classpathPath(URI uri) throws IOException {
+        try {
+            return Path.of(uri);
+        } catch (FileSystemNotFoundException missing) {
+            // Resource paths are returned to callers and must remain usable for the process
+            // lifetime. Another caller may already have mounted this same JAR.
             try {
-                fs = FileSystems.newFileSystem(path);
-            } catch (IOException e) {
-                Grasscutter.getLogger().error("Failed to load resources zip \"" + resources + "\"");
+                FileSystems.newFileSystem(uri, Map.of());
+            } catch (FileSystemAlreadyExistsException concurrentMount) {
+                // Reuse the existing filesystem below.
             }
+            return Path.of(uri);
         }
+    }
 
-        if (fs != null) {
-            var root = fs.getPath("");
-            try (Stream<Path> pathStream =
-                    Files.find(
-                            root,
-                            3,
-                            (p, a) -> {
-                                var filename = p.getFileName();
-                                if (filename == null) return false;
-                                return filename.toString().equals("ExcelBinOutput");
-                            })) {
-                var excelBinOutput = pathStream.findFirst();
-                if (excelBinOutput.isPresent()) {
-                    path = excelBinOutput.get().getParent();
-                    if (path == null) path = root;
-                    Grasscutter.getLogger()
-                            .debug(
-                                    "Resources will be loaded from \""
-                                            + resources
-                                            + "/"
-                                            + path
-                                            + "\"");
-                } else {
-                    Grasscutter.getLogger()
-                            .error(
-                                    "Failed to find ExcelBinOutput in resources zip \""
-                                            + resources
-                                            + "\"");
+    static Path resourceRoot(String resources) {
+        var path = Path.of(resources);
+        if (!resources.toLowerCase(Locale.ROOT).endsWith(".zip")) return path;
+        try {
+            var fs = FileSystems.newFileSystem(path);
+            boolean keepOpen = false;
+            try {
+                var root = fs.getPath("/");
+                try (var candidates =
+                        Files.find(
+                                root,
+                                3,
+                                (p, attributes) ->
+                                        attributes.isDirectory()
+                                                && p.getFileName() != null
+                                                && p.getFileName()
+                                                        .toString()
+                                                        .equals("ExcelBinOutput"))) {
+                    var excel = candidates.findFirst();
+                    if (excel.isPresent()) {
+                        keepOpen = true;
+                        return excel.get().getParent();
+                    }
                 }
-            } catch (IOException e) {
-                Grasscutter.getLogger().error("Failed to scan resources zip \"" + resources + "\"");
+                Grasscutter.getLogger().error("Cannot find ExcelBinOutput in {}", path);
+            } finally {
+                if (!keepOpen) fs.close();
             }
+        } catch (IOException | UncheckedIOException e) {
+            Grasscutter.getLogger().error("Cannot open resources ZIP {}", path, e);
         }
-        RESOURCES_PATH = path;
-
-        // Setup Scripts path
-        final String scripts = Grasscutter.config.folderStructure.scripts;
-        SCRIPTS_PATH = resolveScriptsPath(RESOURCES_PATH, scripts);
+        return path;
     }
 
     static Path resolveScriptsPath(Path resourcesPath, String scripts) {
@@ -148,87 +132,75 @@ public final class FileUtils {
         return exact;
     }
 
-    /* Apply after initialization. */
-    private static final Path[] DATA_PATHS = {DATA_USER_PATH, DATA_DEFAULT_PATH};
-
-    /**
-     * The same two folders, jar first.
-     *
-     * <p>For the handful of files the server is expected to ship rather than have configured: the
-     * copy inside the jar is the one that gets updated with a new build, so a stale file left in
-     * the data folder from an older deployment must not silently win over it.
-     */
-    private static final Path[] BUNDLED_FIRST_DATA_PATHS = {DATA_DEFAULT_PATH, DATA_USER_PATH};
-
     public static Path getDataPathTsjJsonTsv(String filename) {
         return getDataPathTsjJsonTsv(filename, true);
     }
 
     public static Path getDataPathTsjJsonTsv(String filename, boolean fallback) {
         val name = getFilenameWithoutExtension(filename);
-        for (val data_path : DATA_PATHS) {
+        for (val data_path : Directories.DATA_PATHS) {
             for (val ext : TSJ_JSON_TSV) {
                 val path = data_path.resolve(name + "." + ext);
                 if (Files.exists(path)) return path;
             }
         }
         return fallback
-                ? DATA_USER_PATH.resolve(name + ".tsj")
+                ? Directories.DATA_USER_PATH.resolve(name + ".tsj")
                 : null; // Maybe they want to write to a new file
     }
 
     /** As {@link #getDataPathTsjJsonTsv(String)}, but the jar's copy wins over the data folder. */
     public static Path getBundledDataPathTsjJsonTsv(String filename) {
         val name = getFilenameWithoutExtension(filename);
-        for (val data_path : BUNDLED_FIRST_DATA_PATHS) {
+        for (val data_path : Directories.BUNDLED_FIRST_DATA_PATHS) {
             for (val ext : TSJ_JSON_TSV) {
                 val path = data_path.resolve(name + "." + ext);
                 if (Files.exists(path)) return path;
             }
         }
-        return DATA_USER_PATH.resolve(name + ".tsj");
+        return Directories.DATA_USER_PATH.resolve(name + ".tsj");
     }
 
     /** As {@link #getDataPath(String)}, but the jar's copy wins over the data folder. */
     public static Path getBundledDataPath(String path) {
-        Path defaultPath = DATA_DEFAULT_PATH.resolve(path);
+        Path defaultPath = Directories.DATA_DEFAULT_PATH.resolve(path);
         if (Files.exists(defaultPath)) return defaultPath;
-        return DATA_USER_PATH.resolve(path);
+        return Directories.DATA_USER_PATH.resolve(path);
     }
 
     public static Path getDataPath(String path) {
-        Path userPath = DATA_USER_PATH.resolve(path);
+        Path userPath = Directories.DATA_USER_PATH.resolve(path);
         if (Files.exists(userPath)) return userPath;
-        Path defaultPath = DATA_DEFAULT_PATH.resolve(path);
+        Path defaultPath = Directories.DATA_DEFAULT_PATH.resolve(path);
         if (Files.exists(defaultPath)) return defaultPath;
         return userPath; // Maybe they want to write to a new file
     }
 
     public static Path getDataUserPath(String path) {
-        return DATA_USER_PATH.resolve(path);
+        return Directories.DATA_USER_PATH.resolve(path);
     }
 
     public static Path getCachePath(String path) {
-        return CACHE_PATH.resolve(path);
+        return Directories.CACHE_PATH.resolve(path);
     }
 
     public static Path getPacketPath(String path) {
-        return PACKETS_PATH.resolve(path);
+        return Directories.PACKETS_PATH.resolve(path);
     }
 
     public static Path getPluginPath(String path) {
-        return PLUGINS_PATH.resolve(path);
+        return Directories.PLUGINS_PATH.resolve(path);
     }
 
     public static Path getResourcePath(String path) {
-        return RESOURCES_PATH.resolve(path);
+        return Resources.RESOURCES_PATH.resolve(path);
     }
 
     public static Path getExcelPath(String filename) {
-        Path p = getTsjJsonTsv(RESOURCES_PATH.resolve("Server"), filename);
+        Path p = getTsjJsonTsv(Resources.RESOURCES_PATH.resolve("Server"), filename);
         return Files.exists(p)
                 ? p
-                : getTsjJsonTsv(RESOURCES_PATH.resolve("ExcelBinOutput"), filename);
+                : getTsjJsonTsv(Resources.RESOURCES_PATH.resolve("ExcelBinOutput"), filename);
     }
 
     // Gets path of a resource.
@@ -244,7 +216,7 @@ public final class FileUtils {
     }
 
     public static Path getScriptPath(String path) {
-        return SCRIPTS_PATH.resolve(path);
+        return Resources.SCRIPTS_PATH.resolve(path);
     }
 
     public static void write(String dest, byte[] bytes) {
@@ -319,7 +291,7 @@ public final class FileUtils {
     public static List<Path> getPathsFromResource(String folder) throws URISyntaxException {
         var resource = Grasscutter.class.getResource(folder);
         if (resource != null) {
-            try (var files = Files.walk(Path.of(resource.toURI()))) {
+            try (var files = Files.walk(classpathPath(resource.toURI()))) {
                 return files.filter(Files::isRegularFile).collect(Collectors.toList());
             } catch (IOException ignored) {
                 // Eclipse can place unpacked resources in the working directory.

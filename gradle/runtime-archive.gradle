@@ -61,9 +61,15 @@ tasks.named('jar') {
 // Check the assembled archive against its actual dependencies on every platform, including
 // when a dependency upgrade changes the number or names of service providers.
 def serverArchive = tasks.named('jar', Jar).flatMap { it.archiveFile }
-tasks.register('verifyServerJar') {
+tasks.register('verifyServerJar', JavaExec) {
     group = 'verification'
     description = 'Check the executable JAR for lost classes, providers and license notices.'
+    // Use a fresh JVM and the actual fat JAR. Only the probe class comes from test output.
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    mainClass = 'emu.grasscutter.utils.lang.StandaloneStartupProbe'
+    classpath = files(serverArchive, sourceSets.test.output.classesDirs)
+    workingDir layout.buildDirectory.dir('startup-probe').get().asFile
+    doFirst { workingDir.mkdirs() }
     inputs.file(serverArchive)
     inputs.files(libraries).withPathSensitivity(PathSensitivity.NAME_ONLY)
     doLast {

@@ -1,6 +1,5 @@
 package emu.grasscutter.utils.lang;
 
-import static emu.grasscutter.config.Configuration.FALLBACK_LANGUAGE;
 import static emu.grasscutter.utils.FileUtils.*;
 
 import com.google.gson.*;
@@ -26,7 +25,6 @@ public final class Language {
     // Bumped so the caches written before names were filled in are thrown away once.
     private static final int TEXTMAP_CACHE_VERSION = 0x9CCACE07;
     private static final Pattern TEXT_MAP_KEY = Pattern.compile("\"(\\d+)\"\\s*:\\s*\"");
-    private static final Path TEXTMAP_CACHE_PATH = getCachePath("TextMap/TextMapCache.bin");
     private static final TextMapCache TEXT_MAPS = new TextMapCache(Language::readTextMaps);
     private final String languageCode;
     private final Map<String, String> translations = new ConcurrentHashMap<>();
@@ -41,8 +39,8 @@ public final class Language {
                     .forEach(entry ->
                             putFlattenedKey(translations, entry.getKey(), entry.getValue()));
         } catch (Exception exception) {
-            Grasscutter.getLogger()
-                    .warn("Failed to load language file: " + languageCode, exception);
+            org.slf4j.LoggerFactory.getLogger(Language.class)
+                    .warn("Failed to load language file {}", languageCode, exception);
         }
     }
 
@@ -54,35 +52,37 @@ public final class Language {
      */
     public static Language getLanguage(String langCode) {
         var cached = cachedLanguages.get(langCode);
-        return cached != null ? cached : loadLanguage(langCode);
+        if (cached != null) return cached;
+
+        var locale = Locale.forLanguageTag(langCode.replace('_', '-'));
+        var language = loadBundled(Utils.getLanguageCode(locale));
+        if (language == null) {
+            // A bundled locale can be used by standalone tools without booting the server.
+            // Consult the operator's preference only when an actual fallback is needed.
+            var fallback = Grasscutter.getConfig().language.fallback;
+            language = loadBundled(Utils.getLanguageCode(fallback));
+        }
+        if (language == null) language = loadBundled("en-US");
+        if (language == null) {
+            throw new IllegalStateException(
+                    "No requested, fallback or en-US language file is available");
+        }
+        // Commands may supply arbitrary aliases. Never retain an unlimited set of them.
+        if (!langCode.equals(language.languageCode)
+                && langCode.length() <= 32
+                && cachedLanguages.size() < 128) {
+            cachedLanguages.putIfAbsent(langCode, language);
+        }
+        return language;
     }
 
-    /** Only first loads contend. Cache both the real locale and its fallback aliases. */
-    private static synchronized Language loadLanguage(String requested) {
-        var cached = cachedLanguages.get(requested);
-        if (cached != null) return cached;
-        var locale = Locale.forLanguageTag(requested.replace('_', '-'));
-        var code = Utils.getLanguageCode(locale);
-        var fallback = Utils.getLanguageCode(FALLBACK_LANGUAGE);
-        for (var candidate : new String[] {code, fallback, "en-US"}) {
-            var language = cachedLanguages.get(candidate);
-            if (language == null) {
-                var stream =
-                        Grasscutter.class.getResourceAsStream("/languages/" + candidate + ".json");
-                if (stream == null) continue;
-                language = new Language(candidate, stream);
-                cachedLanguages.put(candidate, language);
-            }
-            // Commands may supply arbitrary aliases. Never retain an unlimited set of them.
-            if (!requested.equals(candidate)
-                    && requested.length() <= 32
-                    && cachedLanguages.size() < 128) {
-                cachedLanguages.put(requested, language);
-            }
-            return language;
-        }
-        throw new IllegalStateException(
-                "No requested, fallback or en-US language file is available");
+    private static Language loadBundled(String code) {
+        return cachedLanguages.computeIfAbsent(
+                code,
+                key -> {
+                    var stream = Language.class.getResourceAsStream("/languages/" + key + ".json");
+                    return stream == null ? null : new Language(key, stream);
+                });
     }
 
     /**
@@ -390,10 +390,11 @@ public final class Language {
     }
 
     private static Int2ObjectMap<TextStrings> readTextMaps(boolean bypassCache) {
+        var cachePath = getCachePath("TextMap/TextMapCache.bin");
         if (!bypassCache) {
             try {
-                if (cacheIsNewer(TEXTMAP_CACHE_PATH, getResourcePath("TextMap"))) {
-                    return loadTextMapsCache(TEXTMAP_CACHE_PATH);
+                if (cacheIsNewer(cachePath, getResourcePath("TextMap"))) {
+                    return loadTextMapsCache(cachePath);
                 }
             } catch (NoSuchFileException ignored) {
                 // First run or no tables installed.
@@ -454,7 +455,7 @@ public final class Language {
         nameWhatTheTextMapsMissed(textMapStrings);
         if (!loaded.hasFiles()) return textMapStrings;
         try {
-            saveTextMapsCache(TEXTMAP_CACHE_PATH, textMapStrings);
+            saveTextMapsCache(cachePath, textMapStrings);
         } catch (IOException e) {
             Grasscutter.getLogger().error("Failed to save TextMap cache: ", e);
         }
