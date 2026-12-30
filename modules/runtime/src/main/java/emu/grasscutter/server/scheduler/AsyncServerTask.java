@@ -1,18 +1,17 @@
 package emu.grasscutter.server.scheduler;
 
+import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
-import javax.annotation.Nullable;
-import lombok.Getter;
 
 /** A server task that should be run asynchronously. */
 public final class AsyncServerTask implements Runnable {
     /* The runnable to run. */
     private final Runnable task;
     /* This ID is assigned by the scheduler. */
-    @Getter private final int taskId;
+    private final int taskId;
     /* The result callback to run. */
-    @Nullable private final Runnable callback;
+    private final Runnable callback;
 
     private enum State {
         PENDING,
@@ -23,7 +22,7 @@ public final class AsyncServerTask implements Runnable {
     }
 
     private final AtomicReference<State> state = new AtomicReference<>(State.PENDING);
-    @Nullable private volatile Object result;
+    private volatile Object result;
 
     /**
      * For tasks without a callback.
@@ -40,10 +39,14 @@ public final class AsyncServerTask implements Runnable {
      * @param task The task to run.
      * @param callback The task to run after the task is complete.
      */
-    public AsyncServerTask(Runnable task, @Nullable Runnable callback, int taskId) {
-        this.task = task;
+    public AsyncServerTask(Runnable task, Runnable callback, int taskId) {
+        this.task = Objects.requireNonNull(task);
         this.callback = callback;
         this.taskId = taskId;
+    }
+
+    public int getTaskId() {
+        return taskId;
     }
 
     /** A submitted task is already claimed, even if its worker has not started yet. */
@@ -98,7 +101,7 @@ public final class AsyncServerTask implements Runnable {
      *
      * @return The result, or null if it has not been set.
      */
-    @Nullable public Object getResult() {
+    public Object getResult() {
         return this.result;
     }
 
@@ -107,7 +110,7 @@ public final class AsyncServerTask implements Runnable {
      *
      * @param result The result of the async task.
      */
-    public void setResult(@Nullable Object result) {
+    public void setResult(Object result) {
         this.result = result;
     }
 }

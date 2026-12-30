@@ -1,34 +1,52 @@
 package emu.grasscutter.server.scheduler;
 
-import emu.grasscutter.Grasscutter;
-import lombok.Getter;
+import java.util.Objects;
+import java.util.function.Consumer;
 
 /** This class works the same as a runnable, except with more information. */
 public final class ServerTask implements Runnable {
     /* The runnable to run. */
     private final Runnable runnable;
     /* This ID is assigned by the scheduler. */
-    @Getter private final int taskId;
+    private final int taskId;
     private final int period;
-    private int ticksUntilRun;
+    private volatile int ticksUntilRun;
+    private volatile boolean cancelled;
+    private volatile Consumer<ServerTask> remove;
 
     /** Elapsed scheduler ticks, including the initial delay. */
-    @Getter private int ticks;
+    private volatile int ticks;
 
     public ServerTask(Runnable runnable, int taskId, int period, int delay) {
+        this(runnable, taskId, period, delay, null);
+    }
+
+    ServerTask(Runnable runnable, int taskId, int period, int delay, Consumer<ServerTask> remove) {
+        this.remove = remove;
         if (period != -1 && period <= 0) {
             throw new IllegalArgumentException("Task period must be positive or -1 for a one-shot");
         }
-        this.runnable = runnable;
+        this.runnable = Objects.requireNonNull(runnable);
         this.taskId = taskId;
         this.period = period;
         // A delay of -1 uses the period as the initial delay. Zero starts on the next tick.
         this.ticksUntilRun = Math.max(1, delay == -1 ? period : delay);
     }
 
+    public int getTaskId() {
+        return taskId;
+    }
+
+    public int getTicks() {
+        return ticks;
+    }
+
     /** Cancels the task from running the next time. */
     public void cancel() {
-        Grasscutter.getGameServer().getScheduler().cancelTask(this.taskId);
+        cancelled = true;
+        var owner = remove;
+        remove = null;
+        if (owner != null) owner.accept(this);
     }
 
     /**
@@ -37,6 +55,7 @@ public final class ServerTask implements Runnable {
      * @return True if the task should run, false otherwise.
      */
     public boolean shouldRun() {
+        if (cancelled) return false;
         ++this.ticks;
         if (this.ticksUntilRun == 0 || --this.ticksUntilRun > 0) return false;
 
@@ -51,17 +70,18 @@ public final class ServerTask implements Runnable {
      * @return True if the task should be canceled, false otherwise.
      */
     public boolean shouldCancel() {
-        return this.ticksUntilRun == 0;
+        return cancelled || this.ticksUntilRun == 0;
     }
 
     /** Runs the task. */
     @Override
     public void run() {
-        // Run the runnable.
+        if (cancelled) return;
         try {
             this.runnable.run();
         } catch (Exception ex) {
-            Grasscutter.getLogger().error("Exception during task: ", ex);
+            System.getLogger(ServerTask.class.getName())
+                    .log(System.Logger.Level.ERROR, "Exception during task " + taskId, ex);
         }
     }
 }
