@@ -1,7 +1,7 @@
 package emu.grasscutter.server.http.objects;
 
 public class LoginAccountRequestJson {
-    /** Carries "account&&password" when integration passwords are on. */
+    /** Carries {@code account&&password} when integration passwords are on. */
     public String account;
 
     public String password;
@@ -17,7 +17,7 @@ public class LoginAccountRequestJson {
      * back to treating the whole string as the account name: the password box is not consulted on
      * this path, so such a fallback would log the player in on the strength of a username alone.
      *
-     * <p>Only the first separator splits, so a password may itself contain "&&".
+     * <p>Only the first separator splits, so a password may itself contain {@code &&}.
      */
     public void parse() {
         if (this.account != null) {

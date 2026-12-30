@@ -1,12 +1,9 @@
 package emu.grasscutter.database;
 
-import static com.mongodb.client.model.Filters.eq;
-
 import at.favre.lib.crypto.bcrypt.BCrypt;
 import com.mongodb.MongoWriteException;
 import dev.morphia.Datastore;
 import dev.morphia.mapping.codec.writer.DocumentWriter;
-import dev.morphia.query.*;
 import dev.morphia.query.filters.Filters;
 import emu.grasscutter.*;
 import emu.grasscutter.game.Account;
@@ -25,25 +22,18 @@ import emu.grasscutter.game.mail.Mail;
 import emu.grasscutter.game.player.Player;
 import emu.grasscutter.game.quest.GameMainQuest;
 import emu.grasscutter.game.world.SceneGroupInstance;
-import emu.grasscutter.server.threading.ManagedThreadPoolExecutor;
-import emu.grasscutter.server.threading.ThreadPoolConfig;
-import emu.grasscutter.server.threading.ThreadPoolConfigResolver;
-import emu.grasscutter.server.threading.ThreadPoolType;
 import emu.grasscutter.utils.objects.Returnable;
-import io.netty.util.concurrent.FastThreadLocalThread;
 import java.time.Duration;
-import java.util.ConcurrentModificationException;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
-import lombok.Getter;
 import org.bson.Document;
 
+/** Compatibility facade for the server and existing plugins. */
 public final class DatabaseHelper {
     private static final AccountCreationService.Store ACCOUNT_CREATION_STORE =
             new AccountCreationService.Store() {
@@ -71,165 +61,83 @@ public final class DatabaseHelper {
                 }
             };
 
-    public static final int AVAILABLE_PROCESSORS = Runtime.getRuntime().availableProcessors();
+    public static final int AVAILABLE_PROCESSORS = DatabaseWriterPools.PROCESSORS;
+    public static final int DEFAULT_QUEUE_CAPACITY = DatabaseWriterPools.DEFAULT_CAPACITY;
+    public static final int ACCOUNT_QUEUE_CAPACITY = DatabaseWriterPools.ACCOUNT_CAPACITY;
+    public static final int ITEM_QUEUE_CAPACITY = DatabaseWriterPools.ITEM_CAPACITY;
+    public static final int GROUP_QUEUE_CAPACITY = DatabaseWriterPools.GROUP_CAPACITY;
 
-    /** Long enough that a pool which idles between logins does not churn its threads. */
-    private static final int DEFAULT_KEEP_ALIVE_SECONDS = 600;
+    // Reading status or a document must not initialize four managed pools or load configuration.
+    private static volatile DatabaseWrites activeWrites;
+    private static boolean closedBeforeFirstWrite;
 
-    /**
-     * Queue bounds, sized per pool against how much traffic each one actually carries.
-     *
-     * <p>They are bounds rather than the unbounded queue this used to use. An unbounded queue never
-     * rejects, so a database that cannot keep up simply grows the queue until the heap is gone,
-     * with nothing in the logs until it is too late. A bound turns that into backpressure the
-     * server can see and report.
-     */
-    public static final int DEFAULT_QUEUE_CAPACITY =
-            Math.min(Math.max(AVAILABLE_PROCESSORS * 512, 1024), 8192);
-
-    public static final int ACCOUNT_QUEUE_CAPACITY =
-            Math.min(Math.max(AVAILABLE_PROCESSORS * 64, 256), 2048);
-
-    public static final int ITEM_QUEUE_CAPACITY =
-            Math.min(Math.max(AVAILABLE_PROCESSORS * 1024, 2048), 16384);
-
-    public static final int GROUP_QUEUE_CAPACITY =
-            Math.min(Math.max(AVAILABLE_PROCESSORS * 512, 1024), 8192);
-
-    private static int coreThreads(int divisor) {
-        return Math.max(1, AVAILABLE_PROCESSORS / divisor);
+    private static DatabaseWrites writes() {
+        var active = activeWrites;
+        return active != null ? active : initializeWrites();
     }
 
-    private static int maxThreads(int divisor) {
-        return Math.max(coreThreads(divisor), AVAILABLE_PROCESSORS / divisor + 1);
+    private static synchronized DatabaseWrites initializeWrites() {
+        if (closedBeforeFirstWrite) {
+            throw new RejectedExecutionException("Database writers shut down");
+        }
+        if (activeWrites == null) {
+            activeWrites =
+                    new DatabaseWrites(
+                            DatabaseWriterPools.open(),
+                            DatabaseManager::getGameDatastore,
+                            DatabaseManager::getAccountDatastore);
+        }
+        return activeWrites;
     }
 
-    /**
-     * Netty thread-locals only work on its own thread type, which is why these are not plain
-     * threads.
-     */
-    private static ThreadFactory databaseThreadFactory(String name) {
-        var counter = new AtomicInteger();
-        return runnable -> {
-            var thread =
-                    new FastThreadLocalThread(runnable, name + "-" + counter.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        };
+    /** No client access or waiting. Empty before first use or while the admission lock is busy. */
+    public static Optional<DatabaseWriterManager.Snapshot> writerSnapshot() {
+        var active = activeWrites;
+        return active == null ? Optional.empty() : active.manager.trySnapshot();
     }
 
-    private static ThreadPoolConfig databasePoolConfig(
-            String name, int coreThreads, int maxThreads, int queueCapacity) {
-        return ThreadPoolConfigResolver.resolve(
-                name,
-                ThreadPoolType.DATABASE,
-                coreThreads,
-                maxThreads,
-                queueCapacity,
-                DEFAULT_KEEP_ALIVE_SECONDS);
+    public static ExecutorService getEventExecutor() {
+        return writes().pools.general();
     }
 
-    private static LinkedBlockingDeque<Runnable> databaseQueue(
-            ThreadPoolConfig config, int fallbackCapacity) {
-        int capacity = config.queueCapacity() > 0 ? config.queueCapacity() : fallbackCapacity;
-        return new LinkedBlockingDeque<>(capacity);
+    public static ExecutorService getEventExecutorAccount() {
+        return writes().pools.account();
     }
 
-    private static final ThreadPoolConfig DEFAULT_POOL_CONFIG =
-            databasePoolConfig(
-                    "DATABASE_DEFAULT",
-                    coreThreads(3),
-                    Math.max(coreThreads(3), AVAILABLE_PROCESSORS),
-                    DEFAULT_QUEUE_CAPACITY);
-    private static final ThreadPoolConfig ACCOUNT_POOL_CONFIG =
-            databasePoolConfig(
-                    "DATABASE_ACCOUNT",
-                    coreThreads(4),
-                    Math.max(coreThreads(4), AVAILABLE_PROCESSORS / 2 + 1),
-                    ACCOUNT_QUEUE_CAPACITY);
-    private static final ThreadPoolConfig ITEM_POOL_CONFIG =
-            databasePoolConfig("DATABASE_ITEM", coreThreads(3), maxThreads(2), ITEM_QUEUE_CAPACITY);
-    private static final ThreadPoolConfig GROUP_POOL_CONFIG =
-            databasePoolConfig(
-                    "DATABASE_GROUP", coreThreads(3), maxThreads(2), GROUP_QUEUE_CAPACITY);
+    public static ExecutorService getEventExecutorItem() {
+        return writes().pools.item();
+    }
 
-    /*
-     * Four pools rather than one, so the traffic classes cannot starve each other: a burst of item
-     * writes used to sit in front of the account save that a login was waiting on.
-     *
-     * All four use AbortPolicy internally so shutdown rejection is observable. DatabaseWriterManager
-     * restores caller-runs backpressure for queue saturation while admission is still open.
-     */
-    @Getter
-    private static final ExecutorService eventExecutor =
-            new ManagedThreadPoolExecutor(
-                    DEFAULT_POOL_CONFIG,
-                    databaseQueue(DEFAULT_POOL_CONFIG, DEFAULT_QUEUE_CAPACITY),
-                    databaseThreadFactory("database-default"),
-                    new ThreadPoolExecutor.AbortPolicy());
-
-    /** Low volume, but a login blocks on it. */
-    @Getter
-    private static final ExecutorService eventExecutorAccount =
-            new ManagedThreadPoolExecutor(
-                    ACCOUNT_POOL_CONFIG,
-                    databaseQueue(ACCOUNT_POOL_CONFIG, ACCOUNT_QUEUE_CAPACITY),
-                    databaseThreadFactory("database-account"),
-                    new ThreadPoolExecutor.AbortPolicy());
-
-    /** The highest-volume traffic on the server. */
-    @Getter
-    private static final ExecutorService eventExecutorItem =
-            new ManagedThreadPoolExecutor(
-                    ITEM_POOL_CONFIG,
-                    databaseQueue(ITEM_POOL_CONFIG, ITEM_QUEUE_CAPACITY),
-                    databaseThreadFactory("database-item"),
-                    new ThreadPoolExecutor.AbortPolicy());
-
-    /** Scene scripts frequently save the same instance. The writer folds queued saves together. */
-    @Getter
-    private static final ExecutorService eventExecutorGroup =
-            new ManagedThreadPoolExecutor(
-                    GROUP_POOL_CONFIG,
-                    databaseQueue(GROUP_POOL_CONFIG, GROUP_QUEUE_CAPACITY),
-                    databaseThreadFactory("database-group"),
-                    new ThreadPoolExecutor.AbortPolicy());
-
-    private static final DatabaseWriterManager databaseWriters =
-            new DatabaseWriterManager(
-                    Map.of(
-                            "default", eventExecutor,
-                            "account", eventExecutorAccount,
-                            "item", eventExecutorItem,
-                            "group", eventExecutorGroup));
-
-    private static final ItemPersistenceService itemWrites =
-            new ItemPersistenceService(
-                    databaseWriters,
-                    eventExecutorItem,
-                    DatabaseHelper::saveWithRetry,
-                    item -> DatabaseManager.getGameDatastore().delete(item));
+    public static ExecutorService getEventExecutorGroup() {
+        return writes().pools.group();
+    }
 
     static DatabaseWriterManager getWriterManager() {
-        return databaseWriters;
+        return writes().manager;
     }
 
-    /** Runs a direct write through the same admission gate as asynchronous persistence. */
     public static void runSynchronousDatabaseWrite(Runnable task) {
-        databaseWriters.runSynchronous(task);
+        getWriterManager().runSynchronous(task);
     }
 
-    /** Returns a direct write's result while honoring shutdown and administrative barriers. */
     public static <T> T callSynchronousDatabaseWrite(Supplier<T> task) {
-        return databaseWriters.callSynchronous(task);
-    }
-
-    private static void submitDatabaseWrite(ExecutorService executor, Runnable task) {
-        databaseWriters.submit(executor, task);
+        return getWriterManager().callSynchronous(task);
     }
 
     public static DatabaseWriterManager.ShutdownResult shutdownWriters(Duration timeout) {
-        return databaseWriters.shutdown(timeout);
+        if (timeout.isNegative()) throw new IllegalArgumentException("Timeout must not be negative");
+        DatabaseWrites active;
+        synchronized (DatabaseHelper.class) {
+            active = activeWrites;
+            if (active == null) {
+                // An idle dispatch node must not register four pools just to stop them.
+                closedBeforeFirstWrite = true;
+                return new DatabaseWriterManager.ShutdownResult(
+                        true, Thread.currentThread().isInterrupted(), List.of());
+            }
+        }
+        // Never hold the initialization monitor while admitted tasks finish nested writes.
+        return active.manager.shutdown(timeout);
     }
 
     /**
@@ -255,8 +163,7 @@ public final class DatabaseHelper {
     private static final String LEGACY_IP_BAN_REASON_PREFIX = "IP\u5df2\u5c01\u7981: ";
 
     public static void saveBannedIp(BannedIp bannedIp) {
-        submitDatabaseWrite(
-                eventExecutorAccount, () -> DatabaseManager.getAccountDatastore().save(bannedIp));
+        writes().saveAccount(bannedIp);
     }
 
     public static BannedIp getBannedIp(String ip) {
@@ -356,18 +263,8 @@ public final class DatabaseHelper {
     public static void saveAccountFields(Account account, String... fields) {
         var datastore = DatabaseManager.getAccountDatastore();
         var update = accountFieldUpdate(datastore, account, fields);
-        databaseWriters.submitOrderedUncapped(
-                eventExecutorAccount,
-                new AccountKey(account.getId()),
-                () ->
-                        datastore
-                                .getDatabase()
-                                .getCollection("accounts")
-                                .updateOne(eq("_id", account.getId()), update));
+        writes().updateAccountFields(datastore, account, update);
     }
-
-    /** Orders one account's writes; whole-document saves and field updates share it. */
-    private record AccountKey(String accountId) {}
 
     /**
      * Kept for callers of the earlier synchronous form; {@link #saveAccountFields} is queued
@@ -399,125 +296,24 @@ public final class DatabaseHelper {
      * @param object The object to save.
      */
     public static void saveAccountAsync(Object object) {
-        if (object instanceof Account account) {
-            submitAccountSave(account, () -> DatabaseManager.getAccountDatastore().save(account));
-            return;
-        }
-        submitDatabaseWrite(
-                eventExecutorAccount, () -> DatabaseManager.getAccountDatastore().save(object));
+        writes().saveAccount(object);
     }
 
-    private static void submitAccountSave(Account account, Runnable save) {
-        if (account.getId() == null) {
-            submitDatabaseWrite(eventExecutorAccount, save);
-        } else {
-            databaseWriters.submitOrderedUncapped(
-                    eventExecutorAccount, new AccountKey(account.getId()), save);
-        }
-    }
-
-    /**
-     * Saves an object on the game datastore, on the pool that matches what it is.
-     *
-     * @param object The object to save.
-     */
     public static void saveGameAsync(Object object) {
-        if (object == null) return;
-
-        // The three types are unrelated, so the order of these tests carries no meaning.
-        if (object instanceof GameItem gameItem) {
-            itemWrites.save(gameItem);
-        } else if (object instanceof SceneGroupInstance groupInstance) {
-            databaseWriters.submitSave(
-                    eventExecutorGroup, groupInstance, () -> saveWithRetry(groupInstance));
-        } else if (object instanceof Account account) {
-            submitAccountSave(account, () -> saveWithRetry(account));
-        } else {
-            databaseWriters.submitSave(eventExecutor, object, () -> saveWithRetry(object));
-        }
+        if (object != null) writes().saveGame(object);
     }
 
     private static void deleteGameAsync(Object object) {
-        databaseWriters.submitDelete(
-                eventExecutor, object, () -> DatabaseManager.getGameDatastore().delete(object));
+        writes().deleteGame(object);
     }
 
-    /**
-     * Saves on the executor, retrying the two failures that are races rather than real errors.
-     *
-     * <p>An unguarded save swallows both: a duplicate key means something else inserted the entity
-     * first, and a ConcurrentModificationException means a player collection was being mutated on
-     * another thread while Morphia walked it - typically during login. Both used to lose the write
-     * silently, so progress simply disappeared.
-     */
-    private static void saveWithRetry(Object object) {
-        var name = object.getClass().getSimpleName();
-        try {
-            DatabaseManager.getGameDatastore().save(object);
-        } catch (MongoWriteException e) {
-            if (e.getError() == null || e.getError().getCode() != 11000) {
-                Grasscutter.getLogger().error("Failed to save {}.", name, e);
-                return;
-            }
-            // The id is reflected back onto the object by the failed insert, so the retry
-            // becomes a replace.
-            try {
-                DatabaseManager.getGameDatastore().save(object);
-            } catch (Throwable t) {
-                Grasscutter.getLogger().error("Failed to save {} after a duplicate key.", name, t);
-            }
-        } catch (ConcurrentModificationException e) {
-            for (var attempt = 0; attempt < 8; attempt++) {
-                try {
-                    Thread.sleep(100);
-                    DatabaseManager.getGameDatastore().save(object);
-                    return;
-                } catch (ConcurrentModificationException ignored) {
-                    // The other thread has not settled yet.
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    return;
-                } catch (Throwable t) {
-                    Grasscutter.getLogger().error("Failed to save {}.", name, t);
-                    return;
-                }
-            }
-            Grasscutter.getLogger().error("Failed to save {} - it kept being modified.", name, e);
-        } catch (Throwable t) {
-            Grasscutter.getLogger().error("Failed to save {}.", name, t);
-        }
-    }
-
-    /**
-     * Runs a runnable on the event executor. Should be limited to database-related operations.
-     *
-     * @param runnable The runnable to run.
-     */
+    /** Runs a runnable on the default database pool. */
     public static void asyncOperation(Runnable runnable) {
-        submitDatabaseWrite(eventExecutor, runnable);
+        writes().submit(runnable);
     }
 
-    /**
-     * Fetches an object asynchronously.
-     *
-     * @param task The task to run.
-     * @return The future.
-     */
     public static <T> CompletableFuture<T> fetchAsync(Returnable<T> task) {
-        var future = new CompletableFuture<T>();
-
-        // Run the task on the event executor.
-        submitDatabaseWrite(
-                eventExecutor,
-                () -> {
-                    try {
-                        future.complete(task.invoke());
-                    } catch (Exception e) {
-                        future.completeExceptionally(e);
-                    }
-                });
-
-        return future;
+        return writes().fetch(() -> task.invoke());
     }
 
     public static Account createAccount(String username) {
@@ -757,7 +553,7 @@ public final class DatabaseHelper {
     }
 
     public static void deleteItem(GameItem item) {
-        itemWrites.delete(item);
+        writes().deleteItem(item);
     }
 
     /**
@@ -814,16 +610,8 @@ public final class DatabaseHelper {
 
     public static List<GachaRecord> getGachaRecords(
             int ownerId, int page, int gachaType, int pageSize) {
-        return DatabaseManager.getGameDatastore()
-                .find(
-                        GachaRecord.class,
-                        new FindOptions()
-                                .sort(Sort.descending("transactionDate"))
-                                .skip(pageSize * page)
-                                .limit(pageSize))
-                .filter(Filters.eq("ownerId", ownerId), Filters.eq("gachaType", gachaType))
-                .iterator()
-                .toList();
+        return new GachaRecordRepository(DatabaseManager.getGameDatastore())
+                .page(ownerId, gachaType, page, pageSize);
     }
 
     public static long getGachaRecordsMaxPage(int ownerId, int page, int gachaType) {
@@ -831,12 +619,8 @@ public final class DatabaseHelper {
     }
 
     public static long getGachaRecordsMaxPage(int ownerId, int page, int gachaType, int pageSize) {
-        long count =
-                DatabaseManager.getGameDatastore()
-                        .find(GachaRecord.class)
-                        .filter(Filters.eq("ownerId", ownerId), Filters.eq("gachaType", gachaType))
-                        .count();
-        return count / 10 + (count % 10 > 0 ? 1 : 0);
+        return new GachaRecordRepository(DatabaseManager.getGameDatastore())
+                .pageCount(ownerId, gachaType, pageSize);
     }
 
     public static void saveGachaRecord(GachaRecord gachaRecord) {

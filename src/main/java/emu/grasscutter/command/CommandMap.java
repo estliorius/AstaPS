@@ -56,9 +56,13 @@ public final class CommandMap {
     }
 
     public CommandMap(boolean scan) {
+        this(scan, true);
+    }
+
+    public CommandMap(boolean scan, boolean interactive) {
         if (scan) {
             this.scan();
-            this.installConsoleCompleter();
+            if (interactive) this.installConsoleCompleter();
         }
     }
 

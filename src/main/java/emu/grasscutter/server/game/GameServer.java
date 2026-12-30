@@ -69,7 +69,10 @@ public final class GameServer extends KcpServer implements Iterable<Player> {
     private volatile long maxTickDurationMillis;
     private Timer gameLoop;
 
-    @Setter private DispatchClient dispatchClient;
+    @Getter(AccessLevel.NONE)
+    private final GameTransport transport = new GameTransport();
+
+    @Setter private volatile DispatchClient dispatchClient;
 
     // Server systems
     private final InventorySystem inventorySystem;
@@ -170,7 +173,6 @@ public final class GameServer extends KcpServer implements Iterable<Player> {
 
         // Extra
         this.scheduler = new ServerTaskScheduler();
-        this.taskMap = new TaskMap(true);
 
         // Create game systems
         this.inventorySystem = new InventorySystem(this);
@@ -190,8 +192,10 @@ public final class GameServer extends KcpServer implements Iterable<Player> {
         this.questSystem = new QuestSystem(this);
         this.talkSystem = new TalkSystem(this);
 
-        // Chata manager
         this.chatManager = new ChatSystem(this);
+
+        // Quartz starts worker threads. Acquire it last so no later constructor can leak them.
+        this.taskMap = new TaskMap(true);
     }
 
     private static InetSocketAddress getAdapterInetSocketAddress() {
@@ -317,6 +321,8 @@ public final class GameServer extends KcpServer implements Iterable<Player> {
     }
 
     public synchronized void onTick() {
+        // Timer.cancel cannot recall a task already waiting to enter this monitor.
+        if (transport.isClosing()) return;
         // Nothing that happens in a tick can be recorded while the database is unreachable, and
         // every save it would queue just piles up behind a connection that is not coming back.
         // The watchdog clears this as soon as the database answers again.
@@ -455,7 +461,7 @@ public final class GameServer extends KcpServer implements Iterable<Player> {
 
         if (Grasscutter.getRunMode() == ServerRunMode.GAME_ONLY) {
             // Connect to dispatch server.
-            this.dispatchClient.connect();
+            transport.ifOpen(this.dispatchClient::connect);
         }
 
         // Settle which Spiral Abyss rotation is live now that the resources are in. Doing it here
@@ -509,23 +515,62 @@ public final class GameServer extends KcpServer implements Iterable<Player> {
         }
     }
 
-    /** Saves every player and world before the transport stops. Leaves any interrupt set. */
-    public void onServerShutdown() {
+    /** A delayed reconnect must not replace a newer client or race admission shutdown. */
+    public void reconnectDispatch(DispatchClient previous) {
+        transport.ifOpen(() -> {
+            if (dispatchClient != previous) return;
+            dispatchClient = new DispatchClient(getDispatchUrl());
+            dispatchClient.connect();
+        });
+    }
+
+    /** KCP also installs a JVM hook that calls this method independently of our hook. */
+    @Override
+    public void stop() {
+        transport.stopKcp(getChannelManager() != null, super::stop);
+    }
+
+    /** Stop new work before unloading plugins or draining persistence queues. */
+    public void stopAdmission() {
         GameSessionManager.closeAdmission();
+        if (transport.closeAdmission() && dispatchClient != null) {
+            Utils.runAll("Dispatch client shutdown", dispatchClient::shutdown);
+        }
         if (gameLoop != null) {
             gameLoop.cancel();
             synchronized (this) {
-            } // Waits for a running tick; onTick is synchronized.
+                // Wait for an in-progress tick before the task scheduler is closed.
+            }
         }
+    }
+
+    /** Saves every player and world before the transport stops. Leaves any interrupt set. */
+    public void onServerShutdown() {
+        stopAdmission();
+        transport.shutdown(getChannelManager() != null, this::saveSessions, super::stop, this::stopLogic);
+    }
+
+    private void stopLogic() {
+        var logicThread = GameSessionManager.getLogicThread();
+        logicThread.shutdownGracefully();
+        try {
+            if (!logicThread.awaitTermination(5, TimeUnit.SECONDS)) {
+                Grasscutter.getLogger().error("Logic thread did not terminate!");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void saveSessions() {
         Utils.runAll(
                 "Server stop event",
                 () -> new ServerStopEvent(ServerEvent.Type.GAME, OffsetDateTime.now()).call());
 
         // Log players out on the logic thread, which owns their state; the writer drain saves them.
         boolean interrupted = false;
-        var logicThread = GameSessionManager.getLogicThread();
         try {
-            logicThread
+            GameSessionManager.getLogicThread()
                     .submit(() -> {
                         var sessions =
                                 this.getPlayers().values().stream()
@@ -541,18 +586,11 @@ public final class GameServer extends KcpServer implements Iterable<Player> {
         } catch (ExecutionException | TimeoutException e) {
             Grasscutter.getLogger().error("Not every player was logged out before shutdown.", e);
         }
-        this.getWorlds().forEach(world -> Utils.runAll("World save", world::save));
-
-        this.stop(); // Stop the server.
-        logicThread.shutdownGracefully();
         try {
-            if (!logicThread.awaitTermination(5, TimeUnit.SECONDS)) {
-                Grasscutter.getLogger().error("Logic thread did not terminate!");
-            }
-        } catch (InterruptedException e) {
-            interrupted = true;
+            this.getWorlds().forEach(world -> Utils.runAll("World save", world::save));
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
-        if (interrupted) Thread.currentThread().interrupt();
     }
 
     @NotNull @Override

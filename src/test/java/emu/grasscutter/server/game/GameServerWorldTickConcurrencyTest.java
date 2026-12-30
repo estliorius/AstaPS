@@ -351,6 +351,7 @@ public final class GameServerWorldTickConcurrencyTest {
 
     private static GameServer server() throws Exception {
         var server = allocate(GameServer.class);
+        set(server, GameServer.class, "transport", new GameTransport());
         set(server, GameServer.class, "worlds", Collections.synchronizedSet(new LinkedHashSet<>()));
         set(
                 server,

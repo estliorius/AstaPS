@@ -9,7 +9,7 @@ import java.util.LinkedHashSet;
 
 /**
  * Per-scene unlock+unhide+areas. Only points in the player's unlocked set are unlocked; everything
- * else stays locked (so map fog / waypoints follow statue & manual unlocks).
+ * else stays locked (so map fog / waypoints follow statue and manual unlocks).
  */
 public class PacketGetScenePointRsp extends BasePacket {
 

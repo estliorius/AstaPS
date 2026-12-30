@@ -75,6 +75,17 @@ public interface StartupArguments {
                 }
             };
 
+    /** Use the same last-option-wins policy for preflight and actual startup. */
+    static void selectRunMode(String[] args) {
+        for (var input : args) {
+            int separator = input.indexOf('=');
+            String option = (separator < 0 ? input : input.substring(0, separator)).toLowerCase(Locale.ROOT);
+            if (option.equals("-game") || option.equals("-dispatch")) {
+                argumentHandlers.get(option).apply(null);
+            }
+        }
+    }
+
     /**
      * Parses the provided start-up arguments.
      *

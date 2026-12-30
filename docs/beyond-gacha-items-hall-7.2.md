@@ -72,5 +72,5 @@ creates empty startup directories; it does not supply those tables.
 A fresh checkout can run the resource-independent checks with
 `./gradlew -PexcludeTags=integration -PskipHandbook=1 test`.
 With the matching pack installed, run the audits explicitly with
-`./gradlew -PskipHandbook=1 test --tests '*Beyond*'` (without the exclusion).
+`./gradlew -PskipHandbook=1 :test --tests '*Beyond*'` (without the exclusion).
 These resource audits and a real client session are separate validation steps.

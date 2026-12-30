@@ -1,0 +1,9 @@
+plugins { id 'java-library' }
+
+apply from: rootProject.file('gradle/library.gradle')
+
+dependencies {
+    api project(':runtime')
+    implementation project(':data-io')
+    api rootProject.coordinates.gson
+}

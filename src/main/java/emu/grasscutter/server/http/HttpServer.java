@@ -5,6 +5,9 @@ import static emu.grasscutter.utils.lang.Language.translate;
 
 import emu.grasscutter.Grasscutter;
 import emu.grasscutter.Grasscutter.ServerDebugMode;
+import emu.grasscutter.server.http.dispatch.*;
+import emu.grasscutter.server.http.documentation.*;
+import emu.grasscutter.server.http.handlers.*;
 import emu.grasscutter.utils.FileUtils;
 import io.javalin.Javalin;
 import io.javalin.config.RoutesConfig;
@@ -118,11 +121,32 @@ public final class HttpServer {
             var routerInstance = constructor.newInstance(args);
             // Javalin 7 keeps the router live, so plugins may still register routes here
             // even when they are enabled after the server has started.
-            routerInstance.applyRoutes(this.javalin.unsafe.routes);
+            install(routerInstance);
         } catch (Exception exception) {
             Grasscutter.getLogger().warn(translate("messages.dispatch.router_error"), exception);
         }
         return this;
+    }
+
+    /** Installation failures in required routes must abort startup before we signal readiness. */
+    public void installBuiltIns() {
+        // Add HTTP routes after loading plugins.
+        install(new HttpServer.UnhandledRequestRouter());
+        install(new HttpServer.DefaultRequestRouter());
+        install(new RegionHandler());
+        install(new LogHandler());
+        install(new GenericHandler());
+        install(new AnnouncementsHandler());
+        install(new AuthenticationHandler());
+        install(new GachaHandler());
+        install(new DocumentationServerHandler());
+        install(new HandbookHandler());
+        install(new emu.grasscutter.server.http.api.ApiHandler());
+        install(new emu.grasscutter.server.http.console.WebConsoleHandler());
+    }
+
+    private void install(Router router) {
+        router.applyRoutes(this.javalin.unsafe.routes);
     }
 
     public synchronized void start() throws UnsupportedEncodingException {

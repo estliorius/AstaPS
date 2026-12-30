@@ -22,7 +22,18 @@ public final class TaskMap {
 
     public TaskMap(boolean scan) {
         this(new StdSchedulerFactory());
-        if (scan) this.scan();
+        if (scan) {
+            try {
+                this.scan();
+            } catch (RuntimeException | Error failure) {
+                try {
+                    shutdown();
+                } catch (RuntimeException | Error cleanup) {
+                    if (cleanup != failure) failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+        }
     }
 
     TaskMap(SchedulerFactory schedulerFactory) {

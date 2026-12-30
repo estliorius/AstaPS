@@ -6,27 +6,26 @@ services:
       - "127.0.0.1:${MONGO_RUN_PORT:-27017}:27017"  # Optional: host access for database tools
     volumes:
       - ./docker_volumes/mongodb-run:/data/db
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+    healthcheck: &mongo-healthcheck
+      test: ["CMD", "mongosh", "--quiet", "--norc", "--eval", "quit(db.adminCommand('ping').ok === 1 ? 0 : 1)"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   mongodb-dev:
     profiles: ["dev"]
+    networks: [dev]
     image: ${MONGO_IMAGE:-mongo:7.0}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MONGO_DEV_PORT:-27018}:27017"  # Optional: host access for database tools
     volumes:
       - ./docker_volumes/mongodb-dev:/data/db
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+    healthcheck: *mongo-healthcheck
 
   astaps-run:
+    # Let JVM shutdown hooks finish session saves and drain accepted writes.
+    stop_grace_period: 60s
     build:
       context: .
       dockerfile: Dockerfile
@@ -46,15 +45,17 @@ services:
       - ./docker_volumes/astaps-run:/runtime
       - ./resources:/runtime/resources:ro
       - ./data:/runtime/data
-    ports:
-      - "${ASTAPS_HTTP_PORT:-8088}:8088"
-      - "${ASTAPS_GAME_PORT:-22101}:22101/tcp"
-      - "${ASTAPS_GAME_PORT:-22101}:22101/udp"
+    # Add the IP and its separator only when ASTAPS_BIND_ADDRESS has a value.
+    ports: &server-ports
+      - "${ASTAPS_BIND_ADDRESS:-}${ASTAPS_BIND_ADDRESS:+:}${ASTAPS_HTTP_PORT:-8088}:8088"
+      - "${ASTAPS_BIND_ADDRESS:-}${ASTAPS_BIND_ADDRESS:+:}${ASTAPS_GAME_PORT:-22101}:22101/tcp"
+      - "${ASTAPS_BIND_ADDRESS:-}${ASTAPS_BIND_ADDRESS:+:}${ASTAPS_GAME_PORT:-22101}:22101/udp"
     stdin_open: true
     tty: true
 
   astaps-dev:
     profiles: ["dev"]
+    networks: [dev]
     build:
       context: .
       dockerfile: Dockerfile
@@ -75,10 +76,11 @@ services:
       - .:/workspace
       - ./docker_volumes/astaps-dev/gradle-cache:/home/gradle/.gradle
       - ./docker_volumes/astaps-dev/handbook-node-modules:/workspace/src/handbook/node_modules
-    ports:
-      - "${ASTAPS_HTTP_PORT:-8088}:8088"
-      - "${ASTAPS_GAME_PORT:-22101}:22101/tcp"
-      - "${ASTAPS_GAME_PORT:-22101}:22101/udp"
+    ports: *server-ports
     stdin_open: true
     tty: true
     command: ["bash"]
+
+# Keep run services on the project default network for existing integrations.
+networks:
+  dev: {}

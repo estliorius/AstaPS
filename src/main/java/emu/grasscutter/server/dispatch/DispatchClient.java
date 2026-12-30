@@ -29,8 +29,12 @@ public final class DispatchClient extends WebSocketClient implements IDispatcher
 
     @Getter private final Map<Integer, List<Consumer<JsonElement>>> callbacks = new HashMap<>();
 
+    private volatile boolean stopping;
+
     public DispatchClient(URI serverUri) {
         super(serverUri);
+        // Connecting to an unavailable peer must not keep a failed startup alive.
+        setDaemon(true);
 
         // Mark this client as authenticated.
         this.setAttachment(true);
@@ -175,6 +179,10 @@ public final class DispatchClient extends WebSocketClient implements IDispatcher
 
     @Override
     public void onOpen(ServerHandshake handshake) {
+        if (stopping) {
+            close();
+            return;
+        }
         // Attempt to handshake with the server.
         this.sendMessage(PacketIds.LoginNotify, DISPATCH_INFO.dispatchKey);
 
@@ -195,22 +203,22 @@ public final class DispatchClient extends WebSocketClient implements IDispatcher
     public void onClose(int code, String reason, boolean remote) {
         this.getLogger().info("Dispatch connection closed.");
 
-        // Attempt to reconnect.
-        new Thread(
-                        () -> {
-                            try {
-                                // Wait 5 seconds before reconnecting.
-                                Thread.sleep(5000L);
-                            } catch (Exception ignored) {
-                            }
+        if (stopping) return;
+        Thread.ofVirtual().name("dispatch-reconnect").start(() -> {
+            try {
+                Thread.sleep(5000L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (!stopping) Grasscutter.getGameServer().reconnectDispatch(this);
+        });
+    }
 
-                            // Attempt to reconnect.
-                            Grasscutter.getGameServer()
-                                    .setDispatchClient(
-                                            new DispatchClient(GameServer.getDispatchUrl()));
-                            Grasscutter.getGameServer().getDispatchClient().connect();
-                        })
-                .start();
+    /** Suppress both the close callback and any retry already sleeping. */
+    public void shutdown() {
+        stopping = true;
+        close();
     }
 
     @Override

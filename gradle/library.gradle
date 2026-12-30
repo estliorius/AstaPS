@@ -1,0 +1,56 @@
+// Shared conventions. The libraries do not inherit the application's classpath.
+group = rootProject.group
+version = rootProject.version
+
+repositories { mavenCentral() }
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release.set(21)
+    options.encoding = 'UTF-8'
+    options.compilerArgs.addAll(['-proc:none', '-Xlint:all', '-Werror'])
+}
+
+dependencies {
+    testImplementation rootProject.coordinates.junitApi
+    testImplementation rootProject.coordinates.junitParams
+    testRuntimeOnly rootProject.coordinates.junitEngine
+    testRuntimeOnly rootProject.coordinates.junitLauncher
+}
+
+test {
+    useJUnitPlatform()
+    testLogging { events 'failed' }
+}
+
+// Compile against only the declared lower layers. Check direct edges even if no
+// source currently imports a type from the newly added dependency.
+def shared = rootProject.coordinates
+def permitted = [
+    configuration: [':data-io', ':runtime', shared.gson],
+    'data-io': [shared.gson, shared.slf4j],
+    protocol: [shared.protobuf]
+].get(project.name, [])
+def libraryId = project.path
+tasks.register('verifyModuleBoundaries') {
+    group = 'verification'
+    def edges = [configurations.compileClasspath, configurations.runtimeClasspath].collectMany {
+        it.allDependencies.collect { dependency ->
+            if (dependency instanceof ProjectDependency) return dependency.path
+            // Include external and file dependencies so JDK-only modules stay independent.
+            return "${dependency.group}:${dependency.name}:${dependency.version}".toString()
+        }
+    }.unique().toSorted()
+    inputs.property('edges', edges)
+    inputs.property('permitted', permitted)
+    doLast {
+        def unexpected = edges - permitted
+        if (unexpected) {
+            throw new GradleException("Unexpected dependencies from ${libraryId}: ${unexpected}")
+        }
+    }
+}
+tasks.named('check') { dependsOn 'verifyModuleBoundaries' }

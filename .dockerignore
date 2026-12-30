@@ -3,6 +3,11 @@
 !.git/**
 !src/
 !src/**
+!modules/
+!modules/*/
+!modules/*/build.gradle
+!modules/*/src/
+!modules/*/src/**
 !gradle/
 !gradle/**
 !tools/
@@ -17,3 +22,5 @@
 !lombok.config
 src/handbook/node_modules/
 **/node_modules/
+modules/*/build/
+**/__pycache__/

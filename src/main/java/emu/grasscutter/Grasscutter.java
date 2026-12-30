@@ -1,48 +1,29 @@
 package emu.grasscutter;
 
 import static emu.grasscutter.config.Configuration.SERVER;
-import static emu.grasscutter.utils.lang.Language.translate;
 
 import ch.qos.logback.classic.*;
 import emu.grasscutter.auth.*;
 import emu.grasscutter.command.*;
 import emu.grasscutter.config.ConfigContainer;
 import emu.grasscutter.config.ConfigFile;
-import emu.grasscutter.data.ResourceLoader;
-import emu.grasscutter.database.*;
-import emu.grasscutter.game.managers.cooking.CookingCompoundManager;
-import emu.grasscutter.game.managers.cooking.CookingManager;
 import emu.grasscutter.plugin.PluginManager;
-import emu.grasscutter.plugin.api.ServerHelper;
+import emu.grasscutter.runtime.ServerLifecycle;
+import emu.grasscutter.runtime.StartupPlan;
 import emu.grasscutter.server.dispatch.DispatchServer;
 import emu.grasscutter.server.game.GameServer;
 import emu.grasscutter.server.http.HttpServer;
-import emu.grasscutter.server.http.dispatch.*;
-import emu.grasscutter.server.http.documentation.*;
-import emu.grasscutter.server.http.handlers.*;
-import emu.grasscutter.server.threading.ManagedScheduledThreadPoolExecutor;
-import emu.grasscutter.server.threading.ServerHealthSnapshot;
-import emu.grasscutter.server.threading.ServerRuntimeSnapshot;
-import emu.grasscutter.server.threading.ThreadPoolConfigResolver;
-import emu.grasscutter.server.threading.ThreadPoolManager;
-import emu.grasscutter.server.threading.ThreadPoolSnapshot;
-import emu.grasscutter.server.threading.ThreadPoolType;
-import emu.grasscutter.tools.Tools;
 import emu.grasscutter.utils.*;
 import emu.grasscutter.utils.lang.Language;
 import io.netty.util.concurrent.FastThreadLocalThread;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.time.Duration;
 import java.util.Calendar;
-import java.util.Locale;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import javax.annotation.Nullable;
 import lombok.*;
-import org.jline.reader.*;
-import org.jline.terminal.*;
+import org.jline.reader.LineReader;
 import org.reflections.Reflections;
 import org.reflections.util.ConfigurationBuilder;
 import org.reflections.util.FilterBuilder;
@@ -73,16 +54,16 @@ public final class Grasscutter {
     @Setter private static ServerRunMode runModeOverride = null; // Config override for run mode
     @Setter private static boolean noConsole = false;
 
-    @Getter private static HttpServer httpServer;
-    @Getter private static GameServer gameServer;
+    @Getter @Setter(AccessLevel.PACKAGE) private static HttpServer httpServer;
+    @Getter @Setter(AccessLevel.PACKAGE) private static GameServer gameServer;
     @Getter private static DispatchServer dispatchServer;
-    @Getter private static PluginManager pluginManager;
-    @Getter private static CommandMap commandMap;
+    @Getter @Setter(AccessLevel.PACKAGE) private static PluginManager pluginManager;
+    @Getter @Setter(AccessLevel.PACKAGE) private static CommandMap commandMap;
 
     @Getter @Setter private static AuthenticationSystem authenticationSystem;
     @Getter @Setter private static PermissionHandler permissionHandler;
 
-    private static LineReader consoleLineReader = null;
+    private static final ServerConsole console = new ServerConsole(logger);
 
     @Getter
     private static final ExecutorService threadPool =
@@ -112,210 +93,36 @@ public final class Grasscutter {
         Grasscutter.loadLanguage();
     }
 
+    private static final ServerLifecycle lifecycle = new ServerLifecycle();
+    private static final RuntimeMonitor monitor = new RuntimeMonitor(logger);
+
+    public static ServerLifecycle.Snapshot getLifecycleSnapshot() {
+        return lifecycle.snapshot();
+    }
+
+    public static ServerLifecycle.Phase getLifecyclePhase() {
+        return getLifecycleSnapshot().phase();
+    }
+
     public static void main(String[] args) throws Exception {
-        // A preflight that can exit the JVM must only run at the server entry point. A
-        // utility or plugin reading a configured path can initialize this class first.
+        // Resolve command-line mode before deciding which resource directories are required.
+        StartupArguments.selectRunMode(args);
         Utils.startupCheck();
-        Crypto.loadKeys(); // Load keys from buffers.
+        Crypto.loadKeys();
+        if (StartupArguments.parse(args)) return;
 
-        // Parse start-up arguments.
-        if (StartupArguments.parse(args)) {
-            System.exit(0); // Exit early.
-        }
-
-        // Get the server run mode.
-        var runMode = Grasscutter.getRunMode();
-
-        // Create command map.
-        commandMap = new CommandMap(true);
-
-        // Initialize server.
-        logger.info(translate("messages.status.starting"));
-        logger.info(translate("messages.status.game_version", GameConstants.VERSION));
-        logger.info(translate("messages.status.version", GameConstants.VERSION, "Asta"));
-        logger.info("Commit: {} | Built: {}", BuildConfig.GIT_HASH, BuildConfig.BUILD_DATETIME);
-
-        // Initialize database.
-        DatabaseManager.initialize();
-        try {
-            Runtime.getRuntime().addShutdownHook(new Thread(Grasscutter::onShutdown, "shutdown"));
-            startServers(runMode);
-            Grasscutter.startConsole();
-        } catch (Exception | Error failure) {
-            // A partially started server may have live threads that keep the JVM running.
-            Utils.runAll("Startup cleanup", Grasscutter::onShutdown);
-            throw failure;
-        }
+        var plan = new StartupPlan(
+                StartupPlan.Mode.valueOf(getRunMode().name()), config.server.http.startImmediately);
+        new ServerApplication(lifecycle, plan, monitor).run();
     }
 
-    private static void startServers(ServerRunMode runMode) throws Exception {
-        // Initialize the default systems.
-        authenticationSystem = new DefaultAuthentication();
-        permissionHandler = new DefaultPermissionHandler();
-
-        // Create server instances.
-        if (runMode == ServerRunMode.HYBRID || runMode == ServerRunMode.GAME_ONLY)
-            Grasscutter.gameServer = new GameServer();
-        if (runMode == ServerRunMode.HYBRID || runMode == ServerRunMode.DISPATCH_ONLY)
-            Grasscutter.httpServer = new HttpServer();
-
-        // Create a server hook instance with both servers.
-        new ServerHelper(gameServer, httpServer);
-
-        // Create plugin manager instance.
-        pluginManager = new PluginManager();
-
-        if (runMode != ServerRunMode.GAME_ONLY) {
-            // Add HTTP routes after loading plugins.
-            httpServer.addRouter(HttpServer.UnhandledRequestRouter.class);
-            httpServer.addRouter(HttpServer.DefaultRequestRouter.class);
-            httpServer.addRouter(RegionHandler.class);
-            httpServer.addRouter(LogHandler.class);
-            httpServer.addRouter(GenericHandler.class);
-            httpServer.addRouter(AnnouncementsHandler.class);
-            httpServer.addRouter(AuthenticationHandler.class);
-            httpServer.addRouter(GachaHandler.class);
-            httpServer.addRouter(DocumentationServerHandler.class);
-            httpServer.addRouter(HandbookHandler.class);
-            httpServer.addRouter(emu.grasscutter.server.http.api.ApiHandler.class);
-            httpServer.addRouter(emu.grasscutter.server.http.console.WebConsoleHandler.class);
-        }
-
-        // Check if the HTTP server should start.
-        var started = runMode != ServerRunMode.GAME_ONLY && config.server.http.startImmediately;
-        if (started) {
-            Grasscutter.getLogger().info("HTTP server is starting...");
-            Grasscutter.startDispatch();
-
-            Grasscutter.getLogger().info("Game server is starting...");
-        }
-
-        // Load resources.
-        if (runMode != ServerRunMode.DISPATCH_ONLY) {
-            // Load all resources.
-            Grasscutter.updateDayOfWeek();
-            ResourceLoader.loadAll();
-
-            // Item identities are available only after ExcelBinOutput has been loaded.
-            // CSS and YAML own ordinary chest and scene-point activation rewards.
-            emu.grasscutter.game.reward.RewardConfiguration.load();
-
-            // GameServer is constructed before resources load, so cooking/compound default-unlock
-            // tables were empty at that point. Rebuild them now that ExcelBinOutput is available.
-            CookingManager.initialize();
-            CookingCompoundManager.initialize();
-
-            // GachaSystem is constructed before resources load as well. Build its item-derived
-            // 4-star pools and resolve the banner fallback pools now that item data exists.
-            emu.grasscutter.game.gacha.GachaEpitomizedCompanionHelper.loadGlobalPools();
-            if (gameServer != null) gameServer.getGachaSystem().refreshFallbackPools();
-
-            // The game server, and with it the shop system, is built before the resources are, so
-            // reload the shop catalog (Excel shop goods + artifact shop) now that game data exists.
-            if (gameServer != null) gameServer.getShopSystem().load();
-
-            // Generate handbooks.
-            Tools.createGmHandbooks(false);
-            // Generate gacha mappings.
-            Tools.generateGachaMappings();
-        }
-
-        // Start servers.
-        if (runMode == ServerRunMode.HYBRID) {
-            if (!started) Grasscutter.startDispatch();
-            gameServer.start();
-        } else if (runMode == ServerRunMode.DISPATCH_ONLY) {
-            if (!started) Grasscutter.startDispatch();
-        } else if (runMode == ServerRunMode.GAME_ONLY) {
-            gameServer.start();
-        } else {
-            logger.error(translate("messages.status.run_mode_error", runMode));
-            logger.error(translate("messages.status.run_mode_help"));
-            logger.error(translate("messages.status.shutdown"));
-            System.exit(1);
-        }
-
-        // Stamp the game version into the built-in login Lua shell.
-        emu.grasscutter.utils.LuaShell.addLoginLuaShell();
-
-        // Start the periodic status readout.
-        startRuntimeMonitor();
-
-        // Start the database monitor and, if configured, the timed restart.
-        emu.grasscutter.server.ServerWatchdog.start();
-
-        // Enable all plugins.
-        pluginManager.enablePlugins();
-    }
-
-    private static final AtomicBoolean shuttingDown = new AtomicBoolean();
-
-    /** Server shutdown event. */
-    private static void onShutdown() {
-        if (!shuttingDown.compareAndSet(false, true)) return;
-        // Stop sources of new work before unloading plugins or draining accepted writes.
-        if (runtimeMonitor != null) runtimeMonitor.shutdownNow();
-        Utils.runAll("Watchdog shutdown", emu.grasscutter.server.ServerWatchdog::stop);
-        if (httpServer != null) Utils.runAll("HTTP shutdown", httpServer::stop);
-        if (dispatchServer != null) {
-            try {
-                dispatchServer.stop(2_000);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            } catch (RuntimeException failure) {
-                logger.error("Dispatch shutdown failed.", failure);
-            }
-        }
-        if (gameServer != null && gameServer.getTaskMap() != null) {
-            Utils.runAll("Job shutdown", gameServer.getTaskMap()::shutdown);
-        }
-
-        // Disable all plugins.
-        if (pluginManager != null) Utils.runAll("Plugin shutdown", pluginManager::disablePlugins);
-        // Shutdown the game server.
-        if (gameServer != null) Utils.runAll("Game server shutdown", gameServer::onServerShutdown);
-
-        // Held until the database writers have drained, so its waits are not cut short.
-        boolean interrupted = Thread.interrupted();
-        try {
-            // Wait for Grasscutter's thread pool to finish.
-            var executor = Grasscutter.getThreadPool();
-            executor.shutdown();
-            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException ignored) {
-            // Still drain accepted database writes before restoring the shutdown hook's interrupt.
-            Grasscutter.getThreadPool().shutdownNow();
-            interrupted = true;
-        }
-
-        // Stop admission first, then drain every database writer against one shared deadline.
-        try {
-            var databaseShutdown = DatabaseHelper.shutdownWriters(Duration.ofSeconds(5));
-            if (!databaseShutdown.completed()) {
-                logger.error(
-                        "Database shutdown incomplete: {} active at timeout, {} accepted tasks never started, interrupted={}; pools={}",
-                        databaseShutdown.activeAtTimeoutTaskCount(),
-                        databaseShutdown.notStartedTaskCount(),
-                        databaseShutdown.interrupted(),
-                        databaseShutdown.pools());
-            }
-        } finally {
-            // The writer drain may have restored an interrupt. Let the driver close first.
-            interrupted |= Thread.interrupted();
-            Utils.runAll("MongoDB client shutdown", DatabaseManager::shutdown);
-            if (interrupted) Thread.currentThread().interrupt();
-        }
-    }
-
-    /** Utility method for starting the: - SDK server - Dispatch server */
+    /** Start the HTTP and, in dispatch-only mode, internal WebSocket listeners. */
     public static void startDispatch() throws Exception {
-        httpServer.start(); // Start the SDK/HTTP server.
-
-        if (Grasscutter.getRunMode() == ServerRunMode.DISPATCH_ONLY) {
-            dispatchServer = new DispatchServer("0.0.0.0", 1111); // Create the dispatch server.
-            dispatchServer.start(); // Start the dispatch server.
+        httpServer.start();
+        if (getRunMode() == ServerRunMode.DISPATCH_ONLY) {
+            var settings = config.server.dispatch;
+            dispatchServer = new DispatchServer(settings.bindAddress, settings.bindPort);
+            dispatchServer.startAndAwait();
         }
     }
 
@@ -333,13 +140,7 @@ public final class Grasscutter {
      */
 
     static ConfigContainer createDefaultConfig(String mongoHost) {
-        var defaults = new ConfigContainer();
-        if (mongoHost != null && !mongoHost.isBlank()) {
-            String uri = "mongodb://" + mongoHost + ":27017";
-            defaults.databaseInfo.server.connectionUri = uri;
-            defaults.databaseInfo.game.connectionUri = uri;
-        }
-        return defaults;
+        return ConfigFile.defaults(mongoHost);
     }
 
     /** Attempts to load the configuration from a file. */
@@ -348,9 +149,16 @@ public final class Grasscutter {
         if (Files.notExists(configFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             getLogger()
                     .info("config.json could not be found. Generating a default configuration ...");
-            config = createDefaultConfig(System.getenv("ASTAPS_DEFAULT_MONGO_HOST"));
-            Grasscutter.saveConfig(config);
-            return;
+            var defaults = createDefaultConfig(System.getenv("ASTAPS_DEFAULT_MONGO_HOST"));
+            try {
+                ConfigFile.create(configFile.toPath(), defaults);
+                config = defaults;
+                return;
+            } catch (java.nio.file.FileAlreadyExistsException concurrentCreator) {
+                // Another process installed a complete file. Use its settings and keys.
+            } catch (IOException | RuntimeException failure) {
+                throw new IllegalStateException("Cannot create config.json");
+            }
         }
 
         // If the file already exists, we attempt to load it.
@@ -361,7 +169,7 @@ public final class Grasscutter {
                     .error(
                             "Cannot load config.json ({}). Check file access and JSON syntax.",
                             exception.getClass().getSimpleName());
-            System.exit(1);
+            throw new IllegalStateException("Cannot load config.json");
         }
     }
 
@@ -392,24 +200,16 @@ public final class Grasscutter {
         return Grasscutter.runModeOverride != null ? Grasscutter.runModeOverride : SERVER.runMode;
     }
 
-    public static synchronized LineReader getConsole() {
-        if (consoleLineReader == null) {
-            Terminal terminal = null;
-            try {
-                terminal = TerminalBuilder.builder().jni(true).build();
-            } catch (Exception e) {
-                try {
-                    // Fallback to a dumb jline terminal.
-                    terminal = TerminalBuilder.builder().dumb(true).build();
-                } catch (Exception ignored) {
-                    // When dumb is true, build() never throws.
-                }
-            }
+    public static LineReader getConsole() {
+        return console.reader();
+    }
 
-            consoleLineReader = LineReaderBuilder.builder().terminal(terminal).build();
-        }
+    static boolean consoleEnabled() {
+        return !noConsole && config.server.game.enableConsole;
+    }
 
-        return consoleLineReader;
+    static void closeConsole() throws IOException {
+        console.close();
     }
 
     /*
@@ -423,56 +223,7 @@ public final class Grasscutter {
     }
 
     public static void startConsole() {
-        // Console should not start in dispatch only mode.
-        if (Grasscutter.getRunMode() == ServerRunMode.DISPATCH_ONLY && Grasscutter.noConsole) {
-            logger.info(translate("messages.dispatch.no_commands_error"));
-            return;
-        } else if (!config.server.game.enableConsole) {
-            // The loop below never runs, so saying "type help" would be an invitation to type at a
-            // prompt that is not there.
-            logger.info("Done! The console is disabled; set server.game.enableConsole to use it.");
-            return;
-        } else {
-            logger.info(translate("messages.status.done"));
-        }
-
-        String input = null;
-        var isLastInterrupted = false;
-        while (config.server.game.enableConsole) {
-            try {
-                input = consoleLineReader.readLine(commandMap.getConsolePrompt());
-            } catch (UserInterruptException e) {
-                if (!isLastInterrupted) {
-                    isLastInterrupted = true;
-                    logger.info("Press Ctrl-C again to shutdown.");
-                    continue;
-                } else {
-                    Runtime.getRuntime().exit(0);
-                }
-            } catch (EndOfFileException e) {
-                // Nothing is attached to stdin - a redirect, a service, a background launch. Asking
-                // again just returns EOF again, so the loop span the CPU and filled the log with
-                // its
-                // own complaints. Stop reading; the server's own threads keep it running.
-                logger.info("No console attached, running without commands.");
-                return;
-            } catch (IOError e) {
-                logger.error("An IO error occurred while trying to read from console.", e);
-                return;
-            } catch (IllegalStateException e) {
-                // `stop` closes the terminal from the shutdown hook while this thread is back in
-                // readLine; JLine then throws "Terminal has been closed". Nothing is left to read.
-                return;
-            }
-
-            isLastInterrupted = false;
-
-            try {
-                commandMap.invoke(null, null, input);
-            } catch (Exception e) {
-                logger.error(translate("messages.game.command_error"), e);
-            }
-        }
+        console.run(commandMap, Grasscutter::consoleEnabled, () -> Runtime.getRuntime().exit(0));
     }
 
     /*
@@ -493,162 +244,8 @@ public final class Grasscutter {
         NONE
     }
 
-    /**
-     * How often the status readout is logged. Short enough to catch a backlog, long enough to
-     * ignore.
-     */
-    private static final long MONITOR_INTERVAL_MINUTES = 3;
-
-    /** The last status verdict printed, so an unchanged one is not repeated at INFO. */
-    private static String lastReportedVerdict = null;
-
-    private static ScheduledExecutorService runtimeMonitor;
-
-    /**
-     * Logs CPU, memory and every managed thread pool on a fixed interval.
-     *
-     * <p>The numbers exist whether or not anyone looks at them; printing them periodically is what
-     * makes a queue backing up visible before it turns into players being refused at login.
-     */
-    private static void startRuntimeMonitor() {
-        if (runtimeMonitor != null) return;
-
-        var config =
-                ThreadPoolConfigResolver.resolve(
-                        "RUNTIME_MONITOR", ThreadPoolType.SCHEDULER, 1, 1, 0, 60);
-        runtimeMonitor =
-                new ManagedScheduledThreadPoolExecutor(
-                        config,
-                        runnable -> {
-                            var thread = new Thread(runnable, "runtime-monitor");
-                            thread.setDaemon(true);
-                            return thread;
-                        });
-        runtimeMonitor.scheduleAtFixedRate(
-                Grasscutter::logRuntimeStatus,
-                MONITOR_INTERVAL_MINUTES,
-                MONITOR_INTERVAL_MINUTES,
-                TimeUnit.MINUTES);
-    }
-
-    /** One pass of the status readout. */
+    /** Compatibility entry point for callers requesting an immediate sample. */
     public static void logRuntimeStatus() {
-        try {
-            var runtime = ServerRuntimeSnapshot.collect();
-            var pools = ThreadPoolManager.getInstance().snapshots();
-            var health = ServerHealthSnapshot.from(runtime, pools);
-
-            // Twenty-two lines every three minutes buries everything else in the console, and
-            // a healthy server repeats the same twenty-two lines forever. Say it out loud only
-            // when the verdict actually changes; otherwise it is still there at debug.
-            var verdict =
-                    health.health()
-                            + "/"
-                            + health.bottleneck()
-                            + "/"
-                            + health.diagnosisText()
-                            + "/"
-                            + pools.stream()
-                                    .map(pool -> pool.name() + ":" + pool.health())
-                                    .toList();
-            var changed = !verdict.equals(lastReportedVerdict);
-            lastReportedVerdict = verdict;
-            if (!changed && !logger.isDebugEnabled()) return;
-
-            log(
-                    changed,
-                    """
-                    ---------------------------- server status ----------------------------
-                    health:      {}
-                    CPU:         process {} / system {}
-                    JVM memory:  {}MB / {}MB ({})
-                    host memory: {}MB / {}MB ({})
-                    started:     {}
-                    sampled:     {}
-                    uptime:      {}
-                    GC:          {} collections / {} ms
-                    bottleneck:  {}
-                    diagnosis:   {}
-                    suggestion:  {}\
-                    """,
-                    health.health(),
-                    formatPercent(runtime.processCpuLoad()),
-                    formatPercent(runtime.systemCpuLoad()),
-                    runtime.usedJvmMemory() / 1024 / 1024,
-                    runtime.maxJvmMemory() / 1024 / 1024,
-                    formatPercent(health.jvmMemoryUsage()),
-                    usedSystemMemoryMegabytes(runtime),
-                    runtime.totalSystemMemory() / 1024 / 1024,
-                    formatPercent(health.systemMemoryUsage()),
-                    runtime.startedAtText(),
-                    runtime.sampledAtText(),
-                    runtime.uptimeText(),
-                    runtime.gcCount(),
-                    runtime.gcTimeMillis(),
-                    health.bottleneck(),
-                    health.diagnosisText(),
-                    health.suggestion());
-
-            pools.forEach(pool -> logThreadPool(pool, changed));
-            log(changed, "-----------------------------------------------------------------------");
-        } catch (Throwable t) {
-            // A monitor that kills its own schedule by throwing is worse than no monitor:
-            // scheduleAtFixedRate cancels the task on the first exception and never says so.
-            logger.warn("Failed to log the server status.", t);
-        }
-    }
-
-    private static long usedSystemMemoryMegabytes(ServerRuntimeSnapshot runtime) {
-        if (runtime.totalSystemMemory() < 0 || runtime.freeSystemMemory() < 0) return -1L;
-        return (runtime.totalSystemMemory() - runtime.freeSystemMemory()) / 1024 / 1024;
-    }
-
-    /** Negative means the figure was not available, not that it was zero. */
-    private static String formatPercent(double value) {
-        return value < 0 ? "sampling" : String.format(Locale.ROOT, "%.2f%%", value * 100D);
-    }
-
-    private static String formatCapacity(int capacity) {
-        return capacity < 0 ? "unbounded" : Integer.toString(capacity);
-    }
-
-    /** Logs at INFO when this readout says something new, and at DEBUG when it repeats. */
-    private static void log(boolean newsworthy, String format, Object... args) {
-        if (newsworthy) {
-            logger.info(format, args);
-        } else {
-            logger.debug(format, args);
-        }
-    }
-
-    private static void logThreadPool(ThreadPoolSnapshot snapshot, boolean newsworthy) {
-        log(
-                newsworthy,
-                """
-                pool {}
-                  type {} / health {} / {}
-                  threads: active {} / live {} / core {} / max {}
-                  queue:   {} / {}
-                  tasks:   submitted {} / completed {} / failed {} / rejected {}
-                  timing:  average {}ms / longest {}ms
-                  {}\
-                """,
-                snapshot.name(),
-                snapshot.type(),
-                snapshot.health(),
-                snapshot.lifecycleState(),
-                snapshot.activeCount(),
-                snapshot.currentPoolSize(),
-                snapshot.corePoolSize(),
-                snapshot.maximumPoolSize(),
-                snapshot.queueSize(),
-                formatCapacity(snapshot.queueCapacity()),
-                snapshot.submittedTaskCount(),
-                snapshot.completedTaskCount(),
-                snapshot.failedTaskCount(),
-                snapshot.rejectedTaskCount(),
-                snapshot.averageExecutionMillis(),
-                snapshot.maxExecutionMillis(),
-                snapshot.diagnosisText());
+        monitor.logRuntimeStatus();
     }
 }

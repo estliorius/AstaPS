@@ -11,7 +11,7 @@
 <!-- List the commands and checks you ran locally. -->
 
 - [ ] `./gradlew jar -PskipHandbook=1` (or `sh gradlew jar -PskipHandbook=1`)
-- [ ] Relevant unit tests (`sh gradlew test --tests "..." -PskipHandbook=1`)
+- [ ] Relevant unit tests (`sh gradlew :test --tests "..." -PskipHandbook=1 -PexcludeTags=integration` or `sh gradlew :runtime:test --tests "..."`)
 
 ## Checklist
 

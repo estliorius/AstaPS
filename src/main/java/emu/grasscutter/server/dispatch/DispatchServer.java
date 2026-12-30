@@ -11,6 +11,8 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.*;
 import lombok.Getter;
 import org.java_websocket.WebSocket;
@@ -21,6 +23,14 @@ import org.slf4j.Logger;
 /* Internal communications server. */
 public final class DispatchServer extends WebSocketServer implements IDispatcher {
     @Getter private final Logger logger = Grasscutter.getLogger();
+
+    private final CompletableFuture<Void> listening = new CompletableFuture<>();
+
+    /** The WebSocket library starts asynchronously. A failed bind must fail the boot plan. */
+    public void startAndAwait() throws Exception {
+        start();
+        listening.get(15, TimeUnit.SECONDS);
+    }
 
     @Getter
     private final Map<Integer, BiConsumer<WebSocket, JsonElement>> handlers = new HashMap<>();
@@ -142,6 +152,7 @@ public final class DispatchServer extends WebSocketServer implements IDispatcher
 
     @Override
     public void onStart() {
+        listening.complete(null);
         this.getLogger().info("Dispatch server started on port {}.", this.getPort());
     }
 
@@ -172,6 +183,7 @@ public final class DispatchServer extends WebSocketServer implements IDispatcher
 
     @Override
     public void onError(WebSocket conn, Exception ex) {
+        if (conn == null) listening.completeExceptionally(ex);
         this.getLogger().warn("Dispatch server error.", ex);
     }
 }

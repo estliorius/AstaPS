@@ -297,11 +297,11 @@ org.gradle.kotlin.dsl.provider.kotlin-version=${release.wrapperKotlinVersion ?: 
             log.lifecycle('Dependencies')
 
             // Every `configuration 'group:artifact:version'` with a literal version,
-            // including the parenthesised form and a trailing `{ exclude ... }` block.
+            // including parentheses, shared map entries and a trailing `{ exclude ... }` block.
             // Platform/BOM imports and version-less declarations carry no literal pin,
             // so they simply do not match and are left alone.
             def pin = java.util.regex.Pattern.compile(
-                    /(?m)^(\s*\w+\s*\(?\s*)(['"])([\w.\-]+):([\w.\-]+):([^'"]+)\2/)
+                    /(?m)^(\s*\w+\s*[(:]?\s*)(['"])([\w.\-]+):([\w.\-]+):([^'"]+)\2/)
             def declarations = [:].withDefault { [] }
             scripts.each { script ->
                 def matcher = script.getText('UTF-8') =~ pin
@@ -357,7 +357,7 @@ org.gradle.kotlin.dsl.provider.kotlin-version=${release.wrapperKotlinVersion ?: 
                         // The coordinate and the old version are captured, so the rewrite
                         // reuses the text already in the file instead of restating it.
                         def exact = java.util.regex.Pattern.compile(
-                                "(\\s*\\w+\\s*\\(?\\s*)(['\"])(${java.util.regex.Pattern.quote(coordinates)}):" +
+                                "(\\s*\\w+\\s*[(:]?\\s*)(['\"])(${java.util.regex.Pattern.quote(coordinates)}):" +
                                         "${java.util.regex.Pattern.quote(version)}\\2")
                         rewriteAll(files, exact, { match ->
                             "${match.group(1)}${match.group(2)}${match.group(3)}:${latest}${match.group(2)}" as String

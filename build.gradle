@@ -35,6 +35,7 @@ spotless {
                 fileTree('src/main/java') {
                     include '**/*.java'
                 },
+                fileTree('modules') { include '*/src/**/*.java' },
                 fileTree('src/test/java') { include '**/*.java' },
                 fileTree('tools/protocol/java') { include '**/*.java' }
         )
@@ -53,7 +54,7 @@ compileJava {
 	options.encoding = "UTF-8"
 	options.fork = 'true'
 	options.forkOptions.with {
-		// Protocol Java is generated at build time; keep enough heap for a full clean compile.
+		// Keep enough heap for a full clean application compile.
 		memoryMaximumSize = providers.gradleProperty('compilerHeap').orElse('6g').get()
 	}
 	// Lombok reads these while compiling, so a change to one must not reuse cached classes.
@@ -83,14 +84,33 @@ repositories {
     mavenCentral()
 }
 
+// Keep each shared version in one place, including the protoc/runtime pair.
+ext.coordinates = [
+    gson: 'com.google.code.gson:gson:2.15.0',
+    fastutil: 'it.unimi.dsi:fastutil:8.5.19',
+    slf4j: 'org.slf4j:slf4j-api:2.0.20',
+    protobuf: 'com.google.protobuf:protobuf-java:4.36.2',
+    junitApi: 'org.junit.jupiter:junit-jupiter-api:6.1.3',
+    junitEngine: 'org.junit.jupiter:junit-jupiter-engine:6.1.3',
+    junitParams: 'org.junit.jupiter:junit-jupiter-params:6.1.3',
+    junitLauncher: 'org.junit.platform:junit-platform-launcher:6.1.3',
+].asImmutable()
+
 dependencies {
+    api project(':runtime')
+    api project(':telemetry')
+    api project(':persistence')
+    api project(':protocol')
+    implementation project(':configuration')
+    api project(':data-io') // Includes the existing public AtomicFiles API.
+
     // Additional JAR libraries.
     implementation fileTree(dir: 'lib', include: ['*.jar'])
 
-    implementation 'it.unimi.dsi:fastutil:8.5.19'
+    implementation coordinates.fastutil
 
     // Logging libraries.
-    implementation 'org.slf4j:slf4j-api:2.0.20'
+    implementation coordinates.slf4j
     implementation 'ch.qos.logback:logback-core:1.6.8'
     implementation 'ch.qos.logback:logback-classic:1.6.8'
 
@@ -112,10 +132,10 @@ dependencies {
     implementation 'io.netty:netty-transport-native-kqueue:4.2.21.Final'
 
     // Serialization.
-    implementation 'com.google.code.gson:gson:2.15.0'
+    implementation coordinates.gson
     implementation 'org.tomlj:tomlj:2.2.0'
     implementation 'org.snakeyaml:snakeyaml-engine:3.2'
-    implementation 'com.google.protobuf:protobuf-java:4.36.2'
+    implementation coordinates.protobuf
     implementation 'com.github.os72:protobuf-dynamic:1.0.1'
 
     implementation platform('com.fasterxml.jackson:jackson-bom:2.23.0')
@@ -149,11 +169,11 @@ dependencies {
     implementation 'net.openhft:zero-allocation-hashing:2026.0'
 
     // Testing libraries.
-    testImplementation 'org.junit.jupiter:junit-jupiter-api:6.1.3'
-    testImplementation 'org.junit.jupiter:junit-jupiter-params:6.1.3'
-    testImplementation 'org.junit.jupiter:junit-jupiter-engine:6.1.3'
+    testImplementation coordinates.junitApi
+    testImplementation coordinates.junitParams
+    testImplementation coordinates.junitEngine
     // Gradle 9 no longer supplies the JUnit Platform launcher on the test runtime classpath.
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
+    testRuntimeOnly coordinates.junitLauncher
     testImplementation 'org.ow2.asm:asm:9.11.1'
 
     // HTTP client library for testing.
@@ -212,7 +232,7 @@ def excludedTags = providers.gradleProperty('excludeTags').getOrElse('')
         .split(',').collect { it.trim() }.findAll { it }
 def standaloneDirectory = layout.buildDirectory.dir('standalone-test')
 def standaloneInputs = fileTree('.') {
-    include 'src/main/java/**/*.java', 'src/main/proto/*.proto'
+    include 'src/main/java/**/*.java', 'src/main/proto/*.proto', 'modules/*/src/main/java/**/*.java'
     include 'src/main/resources/defaults/data/ActivityConfig.json'
     include 'src/test/resources/native-snapshots/**'
     include 'data/ChestDrop.json', 'data/DungeonDrop.json'
@@ -293,15 +313,11 @@ publishing {
     publications {
         mavenJava(MavenPublication) {
             artifactId = 'grasscutter'
-            from components.java
-            versionMapping {
-                usage('java-api') {
-                    fromResolutionOf('runtimeClasspath')
-                }
-                usage('java-runtime') {
-                    fromResolutionResult()
-                }
-            }
+            // The executable is self-contained. Publishing the Java component would
+            // advertise six private projects as separately resolvable dependencies.
+            artifact tasks.named('jar')
+            artifact tasks.named('sourcesJar')
+            artifact tasks.named('javadocJar')
 
             pom {
                 name = 'Grasscutter'
@@ -367,6 +383,11 @@ signing {
 }
 
 javadoc {
+    // The published API docs include the moved plugin-facing types. The protocol is generated.
+    subprojects.findAll { it.name != 'protocol' }.each { library ->
+        source library.file('src/main/java')
+    }
+    maxMemory = providers.gradleProperty('javadocHeap').orElse('2g').get()
     options.encoding = 'UTF-8'
     if (JavaVersion.current().isJava9Compatible()) {
         options.addBooleanOption('html5', true)
@@ -395,8 +416,9 @@ def buildMetadataTask = tasks.register('generateBuildMetadata') {
     inputs.property('version', buildVersion)
     inputs.property('gitHash', gitHash)
     inputs.property('sourceDateEpoch', sourceDateEpoch)
-    inputs.files(tasks.named('compileJava'), tasks.named('compileGeneratedProtocolJava'),
-            tasks.named('processResources')).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(tasks.named('compileJava'), tasks.named('processResources'))
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(configurations.runtimeClasspath).withPathSensitivity(PathSensitivity.NAME_ONLY)
     outputs.dir(buildMetadataDirectory)
     doLast {
         def epoch = sourceDateEpoch.get()
@@ -436,14 +458,24 @@ tasks.register('generateHandbook', Exec) {
     }
 }
 
-delombok {
-    dependsOn 'generateProtocolJava'
-}
-
 // For terminal interacting in IDEA running
 run {
     standardInput = System.in
 }
+
+// The executable archive merges the runtime dependencies. Keep their sources
+// available under the same paths in the optional sources archive as well.
+tasks.named('sourcesJar') {
+    mustRunAfter 'generateProtocolJava'
+    from 'src/generated/java'
+    subprojects.each { library -> from library.file('src/main/java') }
+}
+tasks.register('checkArchitecture') {
+    group = 'verification'
+    description = 'Compile all server libraries, check layer boundaries and run their isolated tests.'
+    dependsOn subprojects.collect { it.path + ':check' }
+}
+tasks.named('check') { dependsOn 'checkArchitecture' }
 
 apply from: 'gradle/protocol-generation.gradle'
 apply from: 'gradle/upgrade.gradle'
