@@ -10,6 +10,13 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 public final class ServerResourceFixture implements BeforeAllCallback {
     @Override
     public void beforeAll(ExtensionContext context) throws Exception {
+        initialize();
+    }
+
+    private static boolean initialized;
+
+    private static synchronized void initialize() throws Exception {
+        if (initialized) return;
         Path resources = Path.of("resources");
         Path config = Path.of("config.json");
         if (Files.exists(config)) {
@@ -27,5 +34,6 @@ public final class ServerResourceFixture implements BeforeAllCallback {
         Files.createDirectories(resources.resolve("ExcelBinOutput"));
         // Configuration references Grasscutter during initialization; initialize the owner first.
         Class.forName("emu.grasscutter.Grasscutter");
+        initialized = true;
     }
 }

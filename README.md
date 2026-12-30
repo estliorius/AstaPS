@@ -37,6 +37,15 @@ Make sure both `java -version` and `javac -version` point to **Java 21**, then r
 
 This builds `grasscutter-7.3.0.jar` in the project root. Omit `-PskipHandbook=1` only if you want to build the in-game handbook (requires Node.js; currently broken and not required to run the server).
 
+Check the build without starting a server or creating a configuration file.
+
+```sh
+java -jar grasscutter-7.3.0.jar --version
+./gradlew test persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
+```
+
+The checks run in isolated directories under `build/` and need only JDK 21 and the build dependencies. See [contributing](CONTRIBUTING.md) for MongoDB tests and [server operations and benchmarks (中文)](docs/server-optimization.md) for upgrade notes and measurements.
+
 ### 2. Run
 
 1. Start MongoDB.

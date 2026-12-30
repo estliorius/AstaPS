@@ -1,3 +1,5 @@
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import org.apache.tools.ant.taskdefs.condition.Os
 
 /*
@@ -32,7 +34,6 @@ spotless {
         target files(
                 fileTree('src/main/java') {
                     include '**/*.java'
-                    exclude 'emu/grasscutter/BuildConfig.java' // Generated during the build.
                 },
                 fileTree('src/test/java') { include '**/*.java' },
                 fileTree('tools/protocol/java') { include '**/*.java' }
@@ -117,9 +118,8 @@ dependencies {
     implementation 'com.google.protobuf:protobuf-java:4.36.2'
     implementation 'com.github.os72:protobuf-dynamic:1.0.1'
 
-    implementation 'com.fasterxml.jackson.core:jackson-databind:2.23.0'
-    implementation platform('com.fasterxml.jackson:jackson-bom:2.14.0')
-    implementation 'com.fasterxml.jackson.core:jackson-databind:2.23.0'
+    implementation platform('com.fasterxml.jackson:jackson-bom:2.23.0')
+    implementation 'com.fasterxml.jackson.core:jackson-databind'
 
     // Reflections libraries.
     implementation 'org.reflections:reflections:0.10.2'
@@ -172,7 +172,7 @@ configurations.configureEach {
 
 application {
     // Define the main class for the application
-    getMainClass().set('emu.grasscutter.Grasscutter')
+    mainClass = 'emu.grasscutter.ServerLauncher'
 }
 
 jar {
@@ -187,7 +187,7 @@ jar {
     }
 
     manifest {
-        attributes 'Main-Class': 'emu.grasscutter.Grasscutter'
+        attributes 'Main-Class': application.mainClass.get()
     }
 
     archiveBaseName = 'grasscutter'
@@ -197,14 +197,6 @@ jar {
         archiveFileName = "${jarFilename}.${archiveExtension.get()}"
     }
 
-    from {
-        configurations.runtimeClasspath.collect {
-            it.isDirectory() ? it : zipTree(it)
-        }
-    }
-
-    duplicatesStrategy = DuplicatesStrategy.INCLUDE
-
     from('src/main/java') {
         include '*.xml'
     }
@@ -212,23 +204,89 @@ jar {
     destinationDirectory = file('.')
 }
 
+apply from: 'gradle/runtime-archive.gradle'
+
+// Standalone tests must not create or migrate a developer's config.json or touch live data.
+// Some regression tests inspect source files and historical tables via relative paths.
+def excludedTags = providers.gradleProperty('excludeTags').getOrElse('')
+        .split(',').collect { it.trim() }.findAll { it }
+def standaloneDirectory = layout.buildDirectory.dir('standalone-test')
+def standaloneInputs = fileTree('.') {
+    include 'src/main/java/**/*.java', 'src/main/proto/*.proto'
+    include 'src/main/resources/defaults/data/ActivityConfig.json'
+    include 'src/test/resources/native-snapshots/**'
+    include 'data/ChestDrop.json', 'data/DungeonDrop.json'
+}
+interface TestWorkspace {
+    @Inject FileSystemOperations getFiles()
+}
+def workspace = objects.newInstance(TestWorkspace)
+
 test {
-    // Load the lightweight server resource fixture before server-backed unit test classes.
-    systemProperty 'junit.jupiter.extensions.autodetection.enabled', 'true'
+    if ('integration' in excludedTags && !project.hasProperty('useLocalTestData')) {
+        workingDir standaloneDirectory.get().asFile
+        inputs.files(standaloneInputs).withPathSensitivity(PathSensitivity.RELATIVE)
+        doFirst {
+            // Sync also removes stale config, logs and files from the previous test run.
+            workspace.files.sync {
+                from standaloneInputs
+                into standaloneDirectory
+            }
+        }
+    } else {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf('Depends on local operator data and external services') { true }
+    }
     useJUnitPlatform {
         // GrasscutterTest boots a real server, so it needs MongoDB and the resources pack, which
         // is gitignored. A fresh checkout cannot run it. Tagging lets CI ask for the tests that
         // stand on their own (-PexcludeTags=integration) while a plain `gradlew test` still runs
         // everything for anyone who has a working server checkout.
-        if (project.hasProperty('excludeTags')) {
-            excludeTags project.property('excludeTags').split(',')
-        }
-    }
-    // A JVM can exit before writing XML reports; log the last started test to diagnose it.
-    testLogging {
-        events 'failed'
+        if (excludedTags) excludeTags(excludedTags as String[])
     }
     setMaxHeapSize('4G')
+}
+
+tasks.withType(Test).configureEach {
+    systemProperty 'junit.jupiter.extensions.autodetection.enabled', 'true'
+    testLogging { events 'failed' }
+}
+
+// These tests temporarily replace a process-wide datastore. Run one class per JVM so the
+// fixtures cannot leak into the main test suite, even after a failed test.
+tasks.register('persistenceTest', Test) {
+    group = 'verification'
+    description = 'Run isolated persistence tests with in-memory datastore doubles.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'integration' }
+    filter {
+        includeTestsMatching 'emu.grasscutter.database.AccountPersistenceTest'
+        includeTestsMatching 'emu.grasscutter.database.AchievementReadFailureTest'
+        includeTestsMatching 'emu.grasscutter.game.entity.gadget.ChestConsumptionPersistenceTest'
+    }
+    forkEvery = 1
+    workingDir layout.buildDirectory.dir('persistence-test').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+
+// Explicitly opt in to the isolated, loopback-only MongoDB tests. The regular
+// server integration test requires a separate resource pack and is excluded here.
+tasks.register('mongoTest', Test) {
+    group = 'verification'
+    description = 'Run the disposable MongoDB integration tests on localhost:27017 and :27018.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'integration' }
+    filter { includeTestsMatching 'emu.grasscutter.database.*MongoTest' }
+    environment 'ASTAPS_DATABASE_MONGO_TEST', '1'
+    environment 'ASTAPS_CLONE_ID_MONGO_TEST', '1'
+    environment 'ASTAPS_REWARD_HISTORY_MONGO_TEST', '1'
+    environment 'ASTAPS_SCENE_GROUP_MONGO_TEST', '1'
+    workingDir layout.buildDirectory.dir('mongo-test').get().asFile
+    doFirst { workingDir.mkdirs() }
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf('Validates the running database') { true }
 }
 
 publishing {
@@ -323,84 +381,34 @@ javadoc {
     exclude 'src/handbook/**/*.*'
 }
 
-// Keep compiler inputs stable between commits. The Git revision is packaged as
-// a resource, not embedded into a generated Java constant.
+// Keep the clock out of Java sources and task inputs. Stamp a new artifact when its
+// revision or compiled inputs change, and allow reproducible builds from SOURCE_DATE_EPOCH.
 def buildVersion = project.version.toString()
-def buildConfigSource = layout.projectDirectory.file('src/main/java/emu/grasscutter/BuildConfig.java')
-def buildDateTime = providers.provider {
-    java.time.Instant.now()
-        .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
-        .toString()
-}
-tasks.register('generateBuildConfig') {
-    inputs.property('version', buildVersion)
-    inputs.property('buildDatetime', buildDateTime)
-    outputs.file(buildConfigSource)
-
-    doLast {
-        def target = buildConfigSource.asFile
-        def generated = """package emu.grasscutter;
-
-import java.io.IOException;
-import java.util.Properties;
-
-public final class BuildConfig {
-    public static final String VERSION = "${buildVersion}";
-    public static final String GIT_HASH = readGitHash();
-    public static final String BUILD_DATETIME = "${buildDateTime.get()}";
-
-    private BuildConfig() {}
-
-    private static String readGitHash() {
-        try (var stream = BuildConfig.class.getResourceAsStream("/META-INF/astaps-build.properties")) {
-            if (stream == null) {
-                return "GIT_NOT_FOUND";
-            }
-            var properties = new Properties();
-            properties.load(stream);
-            return properties.getProperty("gitHash", "GIT_NOT_FOUND");
-        } catch (IOException ignored) {
-            return "GIT_NOT_FOUND";
-        }
-    }
-}
-"""
-        if (!target.exists() || target.getText('UTF-8') != generated) {
-            target.parentFile.mkdirs()
-            target.setText(generated, 'UTF-8')
-        }
-    }
-}
-
-def gitHash = file('.git').isDirectory()
+def gitHash = file('.git').exists()
     ? providers.exec {
         commandLine 'git', 'rev-parse', '--verify', '--short', 'HEAD'
       }.standardOutput.asText.map { it.trim() }
     : providers.provider { 'unknown' }
-
+def sourceDateEpoch = providers.environmentVariable('SOURCE_DATE_EPOCH').orElse('')
 def buildMetadataDirectory = layout.buildDirectory.dir('generated/resources/buildMetadata')
 def buildMetadataTask = tasks.register('generateBuildMetadata') {
+    inputs.property('version', buildVersion)
     inputs.property('gitHash', gitHash)
+    inputs.property('sourceDateEpoch', sourceDateEpoch)
+    inputs.files(tasks.named('compileJava'), tasks.named('compileGeneratedProtocolJava'),
+            tasks.named('processResources')).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.dir(buildMetadataDirectory)
     doLast {
+        def epoch = sourceDateEpoch.get()
+        def timestamp = epoch ? Instant.ofEpochSecond(epoch.toLong()) : Instant.now().truncatedTo(ChronoUnit.SECONDS)
         def target = buildMetadataDirectory.get().file('META-INF/astaps-build.properties').asFile
         target.parentFile.mkdirs()
-        def metadata = "gitHash=${gitHash.get()}\n"
-        if (!target.exists() || target.getText('UTF-8') != metadata) {
-            target.setText(metadata, 'UTF-8')
-        }
+        target.setText("version=${buildVersion}\ngitHash=${gitHash.get()}\nbuildDatetime=${timestamp}\n", 'UTF-8')
     }
 }
 
 // The resource is available to application/run/test and included in the fat JAR.
 sourceSets.main.output.dir([builtBy: buildMetadataTask], buildMetadataDirectory)
-tasks.named('compileJava') {
-    dependsOn 'generateBuildConfig'
-}
-// The source archive reads BuildConfig.java generated directly into src/main/java.
-tasks.named('sourcesJar') {
-    dependsOn 'generateBuildConfig'
-}
 
 // Handbook dependencies are installed only when explicitly requested, not during configuration.
 tasks.register('generateHandbook', Exec) {

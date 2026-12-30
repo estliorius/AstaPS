@@ -37,6 +37,15 @@
 
 编译产物 `grasscutter-7.3.0.jar` 会生成在项目根目录。仅在需要编译游戏内手册时才去掉 `-PskipHandbook=1`（需要 Node.js，当前构建已损坏，运行服务端不依赖手册）。
 
+以下命令可查看构建版本并在 `build/` 下独立运行回归测试和打包检查。无需启动服务端、安装资源包或连接 MongoDB。Windows 下将 `./gradlew` 替换为 `.\gradlew.bat`。
+
+```sh
+java -jar grasscutter-7.3.0.jar --version
+./gradlew test persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
+```
+
+升级前请阅读[服务端优化与验证](docs/server-optimization.md)，了解配置迁移、MongoDB 索引冲突处理、独立数据库测试和性能复测方法。
+
 ### 2. 启动服务端
 
 1. 启动 MongoDB。

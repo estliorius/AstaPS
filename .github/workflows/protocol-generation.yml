@@ -47,11 +47,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      # gradlew is committed without the execute bit in the upstream tree.
-      - name: Make gradlew executable
-        if: runner.os != 'Windows'
-        run: chmod +x ./gradlew
-
       # Regenerate the protocol Java from src/main/proto and fail if it differs from the checked-in
       # copy, then compile it with -Xlint:all -Werror and build the jar.
       - name: Regenerate, lint, and build
@@ -82,5 +77,5 @@ jobs:
         with:
           name: protocol-grasscutter-${{ matrix.os }}
           path: grasscutter.jar
-          compression-level: 9
+          compression-level: 0
           retention-days: 14

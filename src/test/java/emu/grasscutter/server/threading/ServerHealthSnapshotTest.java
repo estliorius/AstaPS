@@ -142,6 +142,20 @@ public final class ServerHealthSnapshotTest {
     }
 
     @Test
+    void unavailableFreeMemoryIsNotReportedAsHostExhaustion() {
+        var health = ServerHealthSnapshot.from(runtime(0.1, 1, 100, -1, 1000), List.of());
+        assertEquals(-1D, health.systemMemoryUsage());
+        assertEquals(ThreadPoolHealth.NORMAL, health.health());
+    }
+
+    @Test
+    void uptimeUsesTheJvmCounterEvenIfTheWallClockMovesBackwards() {
+        var runtime =
+                new ServerRuntimeSnapshot(10L, 1000L, 1234L, 0D, 0D, 0L, 1L, 1L, 1L, 1L, 0L, 0L);
+        assertEquals("PT1.234S", runtime.uptimeText());
+    }
+
+    @Test
     @DisplayName("no pools at all still produces a verdict")
     public void noPools() {
         var health = ServerHealthSnapshot.from(calmHost(), List.of());

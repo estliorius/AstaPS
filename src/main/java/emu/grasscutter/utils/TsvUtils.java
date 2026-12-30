@@ -2,7 +2,6 @@ package emu.grasscutter.utils;
 
 import static emu.grasscutter.utils.Utils.nonRegexSplit;
 
-import com.google.gson.*;
 import com.google.gson.annotations.SerializedName;
 import emu.grasscutter.Grasscutter;
 import it.unimi.dsi.fastutil.Pair;
@@ -13,6 +12,7 @@ import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.*;
 import lombok.val;
@@ -52,7 +52,8 @@ public final class TsvUtils {
             value -> (int) Double.parseDouble(value); // Integer::parseInt;
     private static final Function<String, Object> parseLong =
             value -> (long) Double.parseDouble(value); // Long::parseLong;
-    private static final Map<Class<?>, Function<String, Object>> enumTypeParsers = new HashMap<>();
+    private static final Map<Class<?>, Function<String, Object>> enumTypeParsers =
+            new ConcurrentHashMap<>();
     private static final Map<Type, Function<String, Object>> primitiveTypeParsers =
             Map.ofEntries(
                     Map.entry(String.class, parseString),
@@ -67,9 +68,9 @@ public final class TsvUtils {
                     Map.entry(Boolean.class, Boolean::parseBoolean),
                     Map.entry(boolean.class, Boolean::parseBoolean));
     private static final Map<Type, Function<String, Object>> typeParsers =
-            new HashMap<>(primitiveTypeParsers);
+            new ConcurrentHashMap<>(primitiveTypeParsers);
     private static final Map<Class<?>, Map<String, FieldParser>> cachedClassFieldMaps =
-            new HashMap<>();
+            new ConcurrentHashMap<>();
 
     @SuppressWarnings("unchecked")
     private static <T> T parsePrimitive(Class<T> type, String string) {
@@ -141,7 +142,7 @@ public final class TsvUtils {
         return map::get;
     }
 
-    private static synchronized Function<String, Object> getEnumTypeParser(Class<?> enumType) {
+    private static Function<String, Object> getEnumTypeParser(Class<?> enumType) {
         if (enumType == null) {
             // System.out.println("Called getEnumTypeParser with null enumType");
             return null;
@@ -149,7 +150,7 @@ public final class TsvUtils {
         return enumTypeParsers.computeIfAbsent(enumType, TsvUtils::makeEnumTypeParser);
     }
 
-    private static synchronized Function<String, Object> getTypeParser(Type type) {
+    private static Function<String, Object> getTypeParser(Type type) {
         if (type == null) return parseString;
         return typeParsers.computeIfAbsent(type, t -> value -> JsonUtils.decode(value, t));
     }
@@ -189,62 +190,34 @@ public final class TsvUtils {
         return fieldMap;
     }
 
-    private static synchronized Map<String, FieldParser> getClassFieldMap(Class<?> classType) {
+    private static Map<String, FieldParser> getClassFieldMap(Class<?> classType) {
         return cachedClassFieldMaps.computeIfAbsent(classType, TsvUtils::makeClassFieldMap);
     }
 
     // Flat tab-separated value tables.
     // Arrays are represented as arrayName.0, arrayName.1, etc. columns.
     // Maps/POJOs are represented as objName.fieldOneName, objName.fieldTwoName, etc. columns.
-    // This is currently about 25x as slow as TSJ and Gson parsers, likely due to the tree spam.
     public static <T> List<T> loadTsvToListSetField(Path filename, Class<T> classType) {
         try (val fileReader = Files.newBufferedReader(filename, StandardCharsets.UTF_8)) {
-            // val fieldMap = getClassFieldMap(classType);
-            // val constructor = classType.getDeclaredConstructor();
+            var header = fileReader.readLine();
+            if (header == null) return List.of();
+            var names = nonRegexSplit(header, '\t');
+            var root = new Column();
+            for (int i = 0; i < names.size(); i++) {
+                root.addPath(names.get(i), i);
+            }
 
-            val headerNames = nonRegexSplit(fileReader.readLine(), '\t');
-            val columns = headerNames.size();
-            // If we just crawled through all fields to expand potential subobjects, we might hit
-            // recursive data structure explosions (e.g. if something has a Player object)
-            // So we'll only crawl through objects referenced by the header columns
-            val stringTree = new StringTree();
-            headerNames.forEach(stringTree::addPath);
-
+            // The column tree is read-only from here on. Only the tokens belong to a row.
             return fileReader
                     .lines()
                     .parallel()
                     .map(line -> {
-                        // return fileReader.lines().map(line -> {
-                        // System.out.println("Processing line of "+filename+" - "+line);
-                        val tokens = nonRegexSplit(line, '\t');
-                        val m = Math.min(tokens.size(), columns);
-                        int t = 0;
-                        StringValueTree tree = new StringValueTree(stringTree);
+                        var tokens = nonRegexSplit(line, '\t');
                         try {
-                            for (t = 0; t < m; t++) {
-                                String token = tokens.get(t);
-                                if (!token.isEmpty()) {
-                                    tree.setValue(headerNames.get(t), token);
-                                }
-                            }
-                            // return JsonUtils.decode(tree.toJson(), classType);
-                            return tree.toClass(classType, null);
+                            return root.toClass(classType, null, tokens);
                         } catch (Exception e) {
                             Grasscutter.getLogger()
-                                    .warn(
-                                            "Error deserializing an instance of class "
-                                                    + classType.getCanonicalName());
-                            Grasscutter.getLogger().warn("At token #" + t + " of #" + m);
-                            Grasscutter.getLogger().warn("Header names are: " + headerNames);
-                            Grasscutter.getLogger().warn("Tokens are: " + tokens);
-                            Grasscutter.getLogger().warn("Stacktrace is: ", e);
-                            // System.out.println("Error deserializing an instance of class
-                            // "+classType.getCanonicalName());
-                            // System.out.println("At token #"+t+" of #"+m);
-                            // System.out.println("Header names are: "+headerNames.toString());
-                            // System.out.println("Tokens are: "+tokens.toString());
-                            // System.out.println("Json is: "+tree.toJson().toString());
-                            // System.out.println("Stacktrace is: "+ e);
+                                    .warn("Error deserializing {} from {}", classType, filename, e);
                             return null;
                         }
                     })
@@ -263,7 +236,9 @@ public final class TsvUtils {
             val fieldMap = getClassFieldMap(classType);
             val constructor = classType.getDeclaredConstructor();
 
-            val headerNames = nonRegexSplit(fileReader.readLine(), '\t');
+            var header = fileReader.readLine();
+            if (header == null) return List.of();
+            val headerNames = nonRegexSplit(header, '\t');
             val columns = headerNames.size();
             val fieldParsers = headerNames.stream().map(fieldMap::get).toList();
 
@@ -490,87 +465,55 @@ public final class TsvUtils {
         }
     }
 
-    private static class StringTree {
-        public final Map<String, StringTree> children = new TreeMap<>();
-
-        public void addPath(String path) {
-            if (path.isEmpty()) return;
-
-            val firstDot = path.indexOf('.');
-            val fieldPath = (firstDot < 0) ? path : path.substring(0, firstDot);
-            val remainder = (firstDot < 0) ? "" : path.substring(firstDot + 1);
-            this.children.computeIfAbsent(fieldPath, k -> new StringTree()).addPath(remainder);
-        }
-    }
-
+    /** A named field or numeric array index, shared by every row of one TSV file. */
     @SuppressWarnings("unchecked")
-    private static class StringValueTree {
-        public final SortedMap<String, StringValueTree> children = new TreeMap<>();
-        public final Int2ObjectSortedMap<StringValueTree> arrayChildren =
-                new Int2ObjectRBTreeMap<>();
-        public String value;
+    private static final class Column {
+        private final Map<String, Column> children = new TreeMap<>();
+        private final Int2ObjectSortedMap<Column> arrayChildren = new Int2ObjectRBTreeMap<>();
+        private final IntList positions = new IntArrayList(1);
 
-        public StringValueTree(StringTree from) {
-            from.children.forEach((k, v) -> {
-                try {
-                    this.arrayChildren.put(Integer.parseInt(k), new StringValueTree(v));
-                } catch (NumberFormatException e) {
-                    this.children.put(k, new StringValueTree(v));
-                }
-            });
-        }
-
-        public void setValue(String path, String value) {
+        private void addPath(String path, int position) {
             if (path.isEmpty()) {
-                this.value = value;
+                positions.add(position);
                 return;
             }
 
-            val firstDot = path.indexOf('.');
-            val fieldPath = (firstDot < 0) ? path : path.substring(0, firstDot);
-            val remainder = (firstDot < 0) ? "" : path.substring(firstDot + 1);
+            int dot = path.indexOf('.');
+            String name = dot < 0 ? path : path.substring(0, dot);
+            Column child;
             try {
-                this.arrayChildren.get(Integer.parseInt(fieldPath)).setValue(remainder, value);
+                int index = Integer.parseInt(name);
+                child = arrayChildren.computeIfAbsent(index, key -> new Column());
             } catch (NumberFormatException e) {
-                this.children.get(fieldPath).setValue(remainder, value);
+                child = children.computeIfAbsent(name, key -> new Column());
             }
+            child.addPath(dot < 0 ? "" : path.substring(dot + 1), position);
         }
 
-        public JsonElement toJson() {
-            // Determine if this is an object, an array, or a value
-            if (this.value != null) { //
-                return new JsonPrimitive(this.value);
+        private String value(List<String> tokens) {
+            // Repeated columns overwrite earlier values only when the new cell is non-empty.
+            for (int i = positions.size() - 1; i >= 0; i--) {
+                int position = positions.getInt(i);
+                if (position < tokens.size() && !tokens.get(position).isEmpty()) {
+                    return tokens.get(position);
+                }
             }
-            if (!this.arrayChildren.isEmpty()) {
-                val arr = new JsonArray(this.arrayChildren.lastIntKey() + 1);
-                arrayChildren.forEach((k, v) -> arr.set(k, v.toJson()));
-                return arr;
-            } else if (this.children.isEmpty()) {
-                return JsonNull.INSTANCE;
-            } else {
-                val obj = new JsonObject();
-                children.forEach((k, v) -> {
-                    val j = v.toJson();
-                    if (j != JsonNull.INSTANCE) obj.add(k, v.toJson());
-                });
-                return obj;
-            }
+            return null;
         }
 
-        public <T> T toClass(Class<T> classType, Type type) {
-            // System.out.println("toClass called with Class: "+classType+" \tType: "+type);
+        private <T> T toClass(Class<T> classType, Type type, List<String> tokens) {
             if (type == null) type = class2Type(classType);
 
             if (primitiveTypeParsers.containsKey(classType)) {
-                return parsePrimitive(classType, this.value);
+                return parsePrimitive(classType, value(tokens));
             } else if (classType.isEnum()) {
-                return parseEnum(classType, this.value);
+                return parseEnum(classType, value(tokens));
             } else if (classType.isArray()) {
-                return this.toArray(classType);
+                return this.toArray(classType, tokens);
             } else if (List.class.isAssignableFrom(classType)) {
                 // if (type instanceof ParameterizedType)
                 val elementType = ((ParameterizedType) type).getActualTypeArguments()[0];
-                return (T) this.toList(type2Class(elementType), elementType);
+                return (T) this.toList(type2Class(elementType), elementType, tokens);
             } else if (Map.class.isAssignableFrom(classType)) {
                 // System.out.println("Class: "+classType+" \tClassTypeParams:
                 // "+Arrays.toString(classType.getTypeParameters())+" \tType: "+type+"
@@ -579,13 +522,14 @@ public final class TsvUtils {
                 // if (type instanceof ParameterizedType)
                 val keyType = ((ParameterizedType) type).getActualTypeArguments()[0];
                 val valueType = ((ParameterizedType) type).getActualTypeArguments()[1];
-                return (T) this.toMap(type2Class(keyType), type2Class(valueType), valueType);
+                return (T)
+                        this.toMap(type2Class(keyType), type2Class(valueType), valueType, tokens);
             } else {
-                return this.toObj(classType, type);
+                return this.toObj(classType, tokens);
             }
         }
 
-        private <T> T toObj(Class<T> objClass, Type objType) {
+        private <T> T toObj(Class<T> objClass, List<String> tokens) {
             try {
                 // val obj = objClass.getDeclaredConstructor().newInstance();
                 val obj = newObj(objClass);
@@ -595,13 +539,10 @@ public final class TsvUtils {
                     if (field == null) return;
                     try {
                         if (primitiveTypes.contains(field.type)) {
-                            if ((tree.value != null) && !tree.value.isEmpty())
-                                field.parse(obj, tree.value);
+                            var token = tree.value(tokens);
+                            if (token != null) field.parse(obj, token);
                         } else {
-                            val value = tree.toClass(field.classType, field.type);
-                            // System.out.println("Setting field "+name+" to "+value);
-                            field.field.set(obj, value);
-                            // field.field.set(obj, tree.toClass(field.classType, field.type));
+                            field.field.set(obj, tree.toClass(field.classType, field.type, tokens));
                         }
                     } catch (Exception e) {
                         // System.out.println("Exception while setting field "+name+" for class
@@ -629,7 +570,7 @@ public final class TsvUtils {
             }
         }
 
-        public <T> T toArray(Class<T> classType) {
+        private <T> T toArray(Class<T> classType, List<String> tokens) {
             // Primitives don't play so nice with generics, so we handle all of them individually.
             val containedClass = classType.getComponentType();
             // val arraySize = this.arrayChildren.size();  // Assume dense 0-indexed
@@ -640,56 +581,52 @@ public final class TsvUtils {
             if (containedClass == int.class) {
                 val output = new int[arraySize];
                 this.arrayChildren.forEach(
-                        (idx, tree) -> output[idx] = (int) parseNumber(tree.value));
+                        (idx, tree) -> output[idx] = (int) parseNumber(tree.value(tokens)));
                 return (T) output;
             } else if (containedClass == long.class) {
                 val output = new long[arraySize];
                 this.arrayChildren.forEach(
-                        (idx, tree) -> output[idx] = (long) parseNumber(tree.value));
+                        (idx, tree) -> output[idx] = (long) parseNumber(tree.value(tokens)));
                 return (T) output;
             } else if (containedClass == float.class) {
                 val output = new float[arraySize];
                 this.arrayChildren.forEach(
-                        (idx, tree) -> output[idx] = (float) parseNumber(tree.value));
+                        (idx, tree) -> output[idx] = (float) parseNumber(tree.value(tokens)));
                 return (T) output;
             } else if (containedClass == double.class) {
                 val output = new double[arraySize];
-                this.arrayChildren.forEach((idx, tree) -> output[idx] = parseNumber(tree.value));
+                this.arrayChildren.forEach(
+                        (idx, tree) -> output[idx] = parseNumber(tree.value(tokens)));
                 return (T) output;
             } else if (containedClass == byte.class) {
                 val output = new byte[arraySize];
                 this.arrayChildren.forEach(
-                        (idx, tree) -> output[idx] = (byte) parseNumber(tree.value));
+                        (idx, tree) -> output[idx] = (byte) parseNumber(tree.value(tokens)));
                 return (T) output;
             } else if (containedClass == char.class) {
                 val output = new char[arraySize];
                 this.arrayChildren.forEach(
-                        (idx, tree) -> output[idx] = (char) parseNumber(tree.value));
+                        (idx, tree) -> output[idx] = (char) parseNumber(tree.value(tokens)));
                 return (T) output;
             } else if (containedClass == short.class) {
                 val output = new short[arraySize];
                 this.arrayChildren.forEach(
-                        (idx, tree) -> output[idx] = (short) parseNumber(tree.value));
+                        (idx, tree) -> output[idx] = (short) parseNumber(tree.value(tokens)));
                 return (T) output;
             } else if (containedClass == boolean.class) {
                 val output = new boolean[arraySize];
-                this.arrayChildren.forEach((idx, tree) -> {
-                    val value =
-                            (tree.value != null)
-                                    && !tree.value.isEmpty()
-                                    && Boolean.parseBoolean(tree.value);
-                    output[idx] = value;
-                });
+                this.arrayChildren.forEach(
+                        (idx, tree) -> output[idx] = Boolean.parseBoolean(tree.value(tokens)));
                 return (T) output;
             } else {
                 val output = Array.newInstance(containedClass, arraySize);
                 this.arrayChildren.forEach((idx, tree) ->
-                        ((Object[]) output)[idx] = tree.toClass(containedClass, null));
+                        ((Object[]) output)[idx] = tree.toClass(containedClass, null, tokens));
                 return (T) output;
             }
         }
 
-        private <E> List<E> toList(Class<E> valueClass, Type valueType) {
+        private <E> List<E> toList(Class<E> valueClass, Type valueType, List<String> tokens) {
             val arraySize = this.arrayChildren.lastIntKey() + 1; // Could be sparse!
             // System.out.println("toList called with valueClass: "+valueClass+" \tvalueType:
             // "+valueType+" \tof size: "+arraySize);
@@ -697,16 +634,17 @@ public final class TsvUtils {
             // Safe sparse version
             for (int i = 0; i < arraySize; i++) list.add(null);
             this.arrayChildren.forEach(
-                    (idx, tree) -> list.set(idx, tree.toClass(valueClass, valueType)));
+                    (idx, tree) -> list.set(idx, tree.toClass(valueClass, valueType, tokens)));
             return list;
         }
 
-        private <K, V> Map<K, V> toMap(Class<K> keyClass, Class<V> valueClass, Type valueType) {
+        private <K, V> Map<K, V> toMap(
+                Class<K> keyClass, Class<V> valueClass, Type valueType, List<String> tokens) {
             val map = new HashMap<K, V>();
             val keyParser = getTypeParser(keyClass);
             this.children.forEach((key, tree) -> {
                 if ((key != null) && !key.isEmpty())
-                    map.put((K) keyParser.apply(key), tree.toClass(valueClass, valueType));
+                    map.put((K) keyParser.apply(key), tree.toClass(valueClass, valueType, tokens));
             });
             return map;
         }

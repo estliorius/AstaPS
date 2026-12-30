@@ -1,6 +1,5 @@
 package emu.grasscutter.utils.lang;
 
-import static emu.grasscutter.config.Configuration.FALLBACK_LANGUAGE;
 import static emu.grasscutter.utils.FileUtils.*;
 
 import com.google.gson.*;
@@ -16,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.*;
 import java.util.stream.*;
 import lombok.EqualsAndHashCode;
@@ -24,31 +24,23 @@ public final class Language {
     private static final Map<String, Language> cachedLanguages = new ConcurrentHashMap<>();
     // Bumped so the caches written before names were filled in are thrown away once.
     private static final int TEXTMAP_CACHE_VERSION = 0x9CCACE07;
-    private static final Pattern textMapKeyValueRegex = Pattern.compile("\"(\\d+)\": \"(.+)\"");
-    private static final Path TEXTMAP_CACHE_PATH = getCachePath("TextMap/TextMapCache.bin");
-    private static boolean scannedTextmaps =
-            false; // Ensure that we don't infinitely rescan on cache misses that don't exist
-    private static Int2ObjectMap<TextStrings> textMapStrings;
+    private static final Pattern TEXT_MAP_KEY = Pattern.compile("\"(\\d+)\"\\s*:\\s*\"");
+    private static final TextMapCache TEXT_MAPS = new TextMapCache(Language::readTextMaps);
     private final String languageCode;
     private final Map<String, String> translations = new ConcurrentHashMap<>();
 
     /** Reads a file and creates a language instance. */
-    private Language(LanguageStreamDescription description) {
-        languageCode = description.getLanguageCode();
+    private Language(String languageCode, InputStream stream) {
+        this.languageCode = languageCode;
 
         try {
-            var object =
-                    JsonUtils.decode(
-                            Utils.readFromInputStream(description.getLanguageFile()),
-                            JsonObject.class);
+            var object = JsonUtils.decode(Utils.readFromInputStream(stream), JsonObject.class);
             object.entrySet()
                     .forEach(entry ->
                             putFlattenedKey(translations, entry.getKey(), entry.getValue()));
         } catch (Exception exception) {
-            Grasscutter.getLogger()
-                    .warn(
-                            "Failed to load language file: " + description.getLanguageCode(),
-                            exception);
+            org.slf4j.LoggerFactory.getLogger(Language.class)
+                    .warn("Failed to load language file {}", languageCode, exception);
         }
     }
 
@@ -59,24 +51,38 @@ public final class Language {
      * @return A language instance.
      */
     public static Language getLanguage(String langCode) {
-        if (cachedLanguages.containsKey(langCode)) {
-            return cachedLanguages.get(langCode);
+        var cached = cachedLanguages.get(langCode);
+        if (cached != null) return cached;
+
+        var locale = Locale.forLanguageTag(langCode.replace('_', '-'));
+        var language = loadBundled(Utils.getLanguageCode(locale));
+        if (language == null) {
+            // A bundled locale can be used by standalone tools without booting the server.
+            // Consult the operator's preference only when an actual fallback is needed.
+            var fallback = Grasscutter.getConfig().language.fallback;
+            language = loadBundled(Utils.getLanguageCode(fallback));
         }
-
-        var fallbackLanguageCode = Utils.getLanguageCode(FALLBACK_LANGUAGE);
-        var description = getLanguageFileDescription(langCode, fallbackLanguageCode);
-        var actualLanguageCode = description.getLanguageCode();
-
-        Language languageInst;
-        if (description.getLanguageFile() != null) {
-            languageInst = new Language(description);
-            cachedLanguages.put(actualLanguageCode, languageInst);
-        } else {
-            languageInst = cachedLanguages.get(actualLanguageCode);
-            cachedLanguages.put(langCode, languageInst);
+        if (language == null) language = loadBundled("en-US");
+        if (language == null) {
+            throw new IllegalStateException(
+                    "No requested, fallback or en-US language file is available");
         }
+        // Commands may supply arbitrary aliases. Never retain an unlimited set of them.
+        if (!langCode.equals(language.languageCode)
+                && langCode.length() <= 32
+                && cachedLanguages.size() < 128) {
+            cachedLanguages.putIfAbsent(langCode, language);
+        }
+        return language;
+    }
 
-        return languageInst;
+    private static Language loadBundled(String code) {
+        return cachedLanguages.computeIfAbsent(
+                code,
+                key -> {
+                    var stream = Language.class.getResourceAsStream("/languages/" + key + ".json");
+                    return stream == null ? null : new Language(key, stream);
+                });
     }
 
     /**
@@ -87,28 +93,7 @@ public final class Language {
      * @return A translated value with arguments substituted.
      */
     public static String translate(String key, Object... args) {
-        String translated = Grasscutter.getLanguage().get(key);
-
-        for (int i = 0; i < args.length; i++) {
-            args[i] =
-                    switch (args[i].getClass().getSimpleName()) {
-                        case "String" -> args[i];
-                        case "TextStrings" ->
-                                ((TextStrings) args[i])
-                                        .get(0)
-                                        .replace(
-                                                "\\\\n",
-                                                "\\n"); // TODO: Change this to server language
-                        default -> args[i].toString();
-                    };
-        }
-
-        try {
-            return translated.formatted(args);
-        } catch (Exception exception) {
-            Grasscutter.getLogger().error("Failed to format string: " + key, exception);
-            return translated;
-        }
+        return format(Grasscutter.getLanguage(), key, null, args);
     }
 
     /**
@@ -125,26 +110,28 @@ public final class Language {
         }
 
         var langCode = Utils.getLanguageCode(locale);
-        var translated = getLanguage(langCode).get(key);
+        return format(getLanguage(langCode), key, langCode, args);
+    }
 
-        for (var i = 0; i < args.length; i++) {
-            args[i] =
-                    switch (args[i].getClass().getSimpleName()) {
-                        case "String" -> args[i];
-                        case "TextStrings" ->
-                                ((TextStrings) args[i])
-                                        .getGC(langCode)
-                                        .replace(
-                                                "\\\\n",
-                                                "\n"); // Note that we don't unescape \n for server
-                        // console
-                        default -> args[i].toString();
-                    };
+    private static String format(Language language, String key, String langCode, Object[] args) {
+        String translated = language.get(key);
+        if (translated.indexOf('%') < 0) return translated;
+
+        // Copy only when substituting TextStrings. A caller may reuse its arguments for
+        // multiple recipients with different locales.
+        var values = args;
+        for (int i = 0; i < args.length; i++) {
+            if (args[i] instanceof TextStrings strings) {
+                if (values == args) values = args.clone();
+                values[i] =
+                        langCode == null
+                                ? strings.get(0).replace("\\\\n", "\\n")
+                                : strings.getGC(langCode).replace("\\\\n", "\n");
+            }
         }
-
         try {
-            return translated.formatted(args);
-        } catch (Exception exception) {
+            return translated.formatted(values);
+        } catch (IllegalFormatException exception) {
             Grasscutter.getLogger().error("Failed to format string: " + key, exception);
             return translated;
         }
@@ -187,159 +174,201 @@ public final class Language {
         }
     }
 
-    /**
-     * create a LanguageStreamDescription
-     *
-     * @param languageCode The name of the language code.
-     * @param fallbackLanguageCode The name of the fallback language code.
-     */
-    private static LanguageStreamDescription getLanguageFileDescription(
-            String languageCode, String fallbackLanguageCode) {
-        var fileName = languageCode + ".json";
-        var fallback = fallbackLanguageCode + ".json";
-
-        String actualLanguageCode = languageCode;
-        InputStream file = Grasscutter.class.getResourceAsStream("/languages/" + fileName);
-
-        if (file == null) { // Provided fallback language.
-            Grasscutter.getLogger()
-                    .warn(
-                            "Failed to load language file: "
-                                    + fileName
-                                    + ", falling back to: "
-                                    + fallback);
-            actualLanguageCode = fallbackLanguageCode;
-            if (cachedLanguages.containsKey(actualLanguageCode)) {
-                return new LanguageStreamDescription(actualLanguageCode, null);
-            }
-
-            file = Grasscutter.class.getResourceAsStream("/languages/" + fallback);
-        }
-
-        if (file == null) { // Fallback the fallback language.
-            Grasscutter.getLogger()
-                    .warn(
-                            "Failed to load language file: "
-                                    + fallback
-                                    + ", falling back to: en-US.json");
-            actualLanguageCode = "en-US";
-            if (cachedLanguages.containsKey(actualLanguageCode)) {
-                return new LanguageStreamDescription(actualLanguageCode, null);
-            }
-
-            file = Grasscutter.class.getResourceAsStream("/languages/en-US.json");
-        }
-
-        if (file == null)
-            throw new RuntimeException(
-                    "Unable to load the primary, fallback, and 'en-US' language files.");
-
-        return new LanguageStreamDescription(actualLanguageCode, file);
-    }
-
     private static Int2ObjectMap<String> loadTextMapFile(String language, IntSet nameHashes) {
-        Int2ObjectMap<String> output = new Int2ObjectOpenHashMap<>();
-        try (BufferedReader file =
+        try (var file =
                 Files.newBufferedReader(
                         getResourcePath("TextMap/TextMap" + language + ".json"),
                         StandardCharsets.UTF_8)) {
-            Matcher matcher = textMapKeyValueRegex.matcher("");
-            return new Int2ObjectOpenHashMap<>(
-                    file.lines()
-                            .sequential()
-                            .map(matcher::reset) // Side effects, but it's faster than making a
-                            // new one
-                            .filter(Matcher::find)
-                            .filter(m ->
-                                    nameHashes.contains(
-                                            (int)
-                                                    Long.parseLong(
-                                                            m.group(1)))) // TODO: Cache this parse
-                            // somehow
-                            .collect(
-                                    Collectors.toMap(
-                                            m -> (int) Long.parseLong(m.group(1)),
-                                            m -> m.group(2).replace("\\\"", "\""))));
-        } catch (Exception e) {
-            Grasscutter.getLogger().error("Error loading textmap: " + language);
-            Grasscutter.getLogger().error(e.toString());
+            return readTextMap(file, nameHashes);
+        } catch (NoSuchFileException missing) {
+            // Some installations ship only a subset of the supported locales.
+            return null;
+        } catch (IOException e) {
+            Grasscutter.getLogger().error("Error reading text map {}", language, e);
+            return null;
+        }
+    }
+
+    static Int2ObjectMap<String> readTextMap(BufferedReader file, IntSet nameHashes)
+            throws IOException {
+        var output = new Int2ObjectOpenHashMap<String>();
+        var matcher = TEXT_MAP_KEY.matcher("");
+        String line;
+        while ((line = file.readLine()) != null) {
+            matcher.reset(line);
+            int next = 0;
+            while (matcher.find(next)) {
+                int start = matcher.end();
+                int end = start;
+                // Keep the existing escape conventions, including literal backslash-n. A
+                // minified table may have many entries on the same line.
+                while (end < line.length() && line.charAt(end) != '"') {
+                    if (line.charAt(end) == '\\') end++;
+                    end++;
+                }
+                if (end >= line.length()) break;
+                next = end + 1;
+                if (start == end) continue;
+                int key;
+                try {
+                    key = Integer.parseUnsignedInt(line, matcher.start(1), matcher.end(1), 10);
+                } catch (NumberFormatException outOfRange) {
+                    // An oversized key must not wrap around and overwrite a valid translation.
+                    continue;
+                }
+                if (nameHashes.contains(key)) {
+                    output.put(key, line.substring(start, end).replace("\\\"", "\""));
+                }
+            }
         }
         return output;
     }
 
-    private static Int2ObjectMap<TextStrings> loadTextMapFiles(IntSet nameHashes) {
-        Map<Integer, Int2ObjectMap<String>>
-                mapLanguageMaps = // Separate step to process the textmaps in parallel
-                TextStrings.LIST_LANGUAGES.parallelStream()
-                                .collect(
-                                        Collectors.toConcurrentMap(
-                                                s -> TextStrings.MAP_LANGUAGES.getInt(s),
-                                                s -> loadTextMapFile(s, nameHashes)));
-        List<Int2ObjectMap<String>> languageMaps =
-                IntStream.range(0, TextStrings.NUM_LANGUAGES)
-                        .mapToObj(i -> mapLanguageMaps.get(i))
-                        .collect(Collectors.toList());
+    private record LoadedMaps(Int2ObjectMap<TextStrings> strings, boolean hasFiles) {}
 
-        Map<TextStrings, TextStrings> canonicalTextStrings = new HashMap<>();
-        return new Int2ObjectOpenHashMap<TextStrings>(
-                nameHashes
-                        .intStream()
-                        .boxed()
-                        .collect(
-                                Collectors.toMap(
-                                        key -> key,
-                                        key -> {
-                                            TextStrings t =
-                                                    new TextStrings(
-                                                            IntStream.range(
-                                                                            0,
-                                                                            TextStrings
-                                                                                    .NUM_LANGUAGES)
-                                                                    .mapToObj(i ->
-                                                                            languageMaps
-                                                                                    .get(i)
-                                                                                    .get((int) key))
-                                                                    .collect(Collectors.toList()),
-                                                            key);
-                                            return canonicalTextStrings.computeIfAbsent(t, x -> t);
-                                        })));
+    private static LoadedMaps loadTextMapFiles(IntSet nameHashes) {
+        // Preserve language order even when the files complete out of order.
+        var languageMaps =
+                TextStrings.LIST_LANGUAGES.parallelStream()
+                        .map(language -> loadTextMapFile(language, nameHashes))
+                        .collect(Collectors.toCollection(ArrayList::new));
+        var missing = new ArrayList<String>();
+        for (int i = 0; i < languageMaps.size(); i++) {
+            if (languageMaps.get(i) != null) continue;
+            missing.add(TextStrings.LIST_LANGUAGES.get(i));
+            languageMaps.set(i, Int2ObjectMaps.emptyMap());
+        }
+        if (!missing.isEmpty()) {
+            Grasscutter.getLogger()
+                    .warn("Unavailable text maps, using fallback names for {}", missing);
+        }
+        return new LoadedMaps(
+                mergeTextMaps(nameHashes, languageMaps), missing.size() < languageMaps.size());
+    }
+
+    static Int2ObjectMap<TextStrings> mergeTextMaps(
+            IntSet nameHashes, List<Int2ObjectMap<String>> languageMaps) {
+        var canonical = new HashMap<TextStrings, TextStrings>();
+        var result = new Int2ObjectOpenHashMap<TextStrings>(nameHashes.size());
+        // TextStrings copies the values, so reuse the same row for every hash.
+        var row = new ArrayList<String>(TextStrings.NUM_LANGUAGES);
+        var keys = nameHashes.iterator();
+        while (keys.hasNext()) {
+            int key = keys.nextInt();
+            row.clear();
+            for (int i = 0; i < TextStrings.NUM_LANGUAGES; i++) {
+                row.add(languageMaps.get(i).get(key));
+            }
+            var strings = new TextStrings(row, key);
+            result.put(key, canonical.computeIfAbsent(strings, Function.identity()));
+        }
+        return result;
     }
 
     @SuppressWarnings("unchecked")
-    private static Int2ObjectMap<TextStrings> loadTextMapsCache() throws Exception {
-        try (ObjectInputStream file =
+    static Int2ObjectMap<TextStrings> loadTextMapsCache(Path path)
+            throws IOException, ClassNotFoundException {
+        try (var file =
                 new ObjectInputStream(
-                        new BufferedInputStream(
-                                Files.newInputStream(TEXTMAP_CACHE_PATH), 0x100000))) {
-            final int fileVersion = file.readInt();
-            if (fileVersion != TEXTMAP_CACHE_VERSION) throw new Exception("Invalid cache version");
-            return (Int2ObjectMap<TextStrings>) file.readObject();
+                        new BufferedInputStream(Files.newInputStream(path), 0x100000))) {
+            if (file.readInt() != TEXTMAP_CACHE_VERSION)
+                throw new IOException("Invalid cache version");
+            file.setObjectInputFilter(info -> {
+                var type = info.serialClass();
+                if (type == null) return ObjectInputFilter.Status.UNDECIDED;
+                // This locally generated cache contains only a fastutil int map and text rows.
+                if (type == Int2ObjectOpenHashMap.class
+                        || type == AbstractInt2ObjectMap.class
+                        || type == AbstractInt2ObjectFunction.class
+                        || type == TextStrings.class
+                        || type == String.class
+                        || (type == String[].class
+                                && info.arrayLength() <= TextStrings.NUM_LANGUAGES)) {
+                    return ObjectInputFilter.Status.ALLOWED;
+                }
+                return ObjectInputFilter.Status.REJECTED;
+            });
+            if (!(file.readObject() instanceof Int2ObjectOpenHashMap<?> rows)) {
+                throw new IOException("Invalid text map cache");
+            }
+            for (Object row : rows.values()) {
+                if (!(row instanceof TextStrings text)
+                        || text.strings == null
+                        || text.strings.length != TextStrings.NUM_LANGUAGES) {
+                    throw new IOException("Invalid text map row");
+                }
+            }
+            return (Int2ObjectMap<TextStrings>) rows;
         }
     }
 
-    private static void saveTextMapsCache(Int2ObjectMap<TextStrings> input) throws IOException {
-        Files.createDirectories(TEXTMAP_CACHE_PATH.getParent());
-        try (var file =
-                new ObjectOutputStream(
-                        new BufferedOutputStream(
-                                Files.newOutputStream(
-                                        TEXTMAP_CACHE_PATH, StandardOpenOption.CREATE),
-                                0x100000))) {
-            file.writeInt(TEXTMAP_CACHE_VERSION);
-            file.writeObject(input);
+    static void saveTextMapsCache(Path path, Int2ObjectMap<TextStrings> input) throws IOException {
+        Files.createDirectories(path.toAbsolutePath().getParent());
+        AtomicFiles.replace(
+                path,
+                temp -> {
+                    try (var file =
+                            new ObjectOutputStream(
+                                    new BufferedOutputStream(
+                                            Files.newOutputStream(temp), 0x100000))) {
+                        file.writeInt(TEXTMAP_CACHE_VERSION);
+                        file.writeObject(input);
+                    }
+                });
+    }
+
+    static boolean cacheIsNewer(Path cache, Path tables) throws IOException {
+        var stamp = Files.getLastModifiedTime(cache);
+        // Also notice added or removed files, even when their own timestamps are old.
+        if (Files.getLastModifiedTime(tables).compareTo(stamp) >= 0) return false;
+        boolean found = false;
+        try (var paths = Files.newDirectoryStream(tables, "*.json")) {
+            for (var path : paths) {
+                found = true;
+                if (Files.getLastModifiedTime(path).compareTo(stamp) >= 0) return false;
+            }
+        }
+        return found;
+    }
+
+    /** Publish a complete map once. A missing key never invalidates a loaded disk cache. */
+    static final class TextMapCache {
+        private final Function<Boolean, Int2ObjectMap<TextStrings>> loader;
+        private volatile Int2ObjectMap<TextStrings> current;
+        private boolean loading;
+
+        TextMapCache(Function<Boolean, Int2ObjectMap<TextStrings>> loader) {
+            this.loader = loader;
+        }
+
+        Int2ObjectMap<TextStrings> snapshot() {
+            var loaded = current;
+            if (loaded != null) return loaded;
+            synchronized (this) {
+                if (current == null) reload(false);
+                return current;
+            }
+        }
+
+        synchronized void reload(boolean bypassCache) {
+            // The monitor excludes other threads but lets the loader re-enter on this thread.
+            if (loading) throw new IllegalStateException("Recursive text map load");
+            loading = true;
+            try {
+                current = Objects.requireNonNull(loader.apply(bypassCache));
+            } finally {
+                loading = false;
+            }
         }
     }
 
     @Deprecated(forRemoval = true)
     public static Int2ObjectMap<TextStrings> getTextMapStrings() {
-        if (textMapStrings == null) loadTextMaps();
-        return textMapStrings;
+        return TEXT_MAPS.snapshot();
     }
 
     public static TextStrings getTextMapKey(int key) {
-        if ((textMapStrings == null) || (!scannedTextmaps && !textMapStrings.containsKey(key)))
-            loadTextMaps();
-        return textMapStrings.get(key);
+        return TEXT_MAPS.snapshot().get(key);
     }
 
     public static TextStrings getTextMapKey(long hash) {
@@ -357,46 +386,23 @@ public final class Language {
      * @param bypassCache Should the cache be bypassed?
      */
     public static void loadTextMaps(boolean bypassCache) {
-        // Check system timestamps on cache and resources
-        if (!bypassCache)
-            try {
-                long cacheModified = Files.getLastModifiedTime(TEXTMAP_CACHE_PATH).toMillis();
-                long textmapsModified;
-                try (var textmaps = Files.list(getResourcePath("TextMap"))) {
-                    textmapsModified =
-                            textmaps.filter(path -> path.toString().endsWith(".json"))
-                                    .map(path -> {
-                                        try {
-                                            return Files.getLastModifiedTime(path).toMillis();
-                                        } catch (Exception ignored) {
-                                            Grasscutter.getLogger()
-                                                    .debug(
-                                                            "Exception while checking modified time: ",
-                                                            path);
-                                            return Long.MAX_VALUE; // Don't use cache, something has
-                                            // gone wrong
-                                        }
-                                    })
-                                    .max(Long::compare)
-                                    .get();
-                }
+        TEXT_MAPS.reload(bypassCache);
+    }
 
-                Grasscutter.getLogger()
-                        .debug(
-                                "Cache modified %d, textmap modified %d"
-                                        .formatted(cacheModified, textmapsModified));
-                if (textmapsModified < cacheModified) {
-                    // Try loading from cache
-                    Grasscutter.getLogger().debug("Loading cached 'TextMaps'...");
-                    textMapStrings = loadTextMapsCache();
-                    return;
+    private static Int2ObjectMap<TextStrings> readTextMaps(boolean bypassCache) {
+        var cachePath = getCachePath("TextMap/TextMapCache.bin");
+        if (!bypassCache) {
+            try {
+                if (cacheIsNewer(cachePath, getResourcePath("TextMap"))) {
+                    return loadTextMapsCache(cachePath);
                 }
             } catch (NoSuchFileException ignored) {
-                // Cache doesn't exist, generate it.
+                // First run or no tables installed.
             } catch (Exception exception) {
-                Grasscutter.getLogger()
-                        .error("Error loading textmaps cache: " + exception.toString());
+                Grasscutter.getLogger().warn("Rebuilding unreadable text map cache ({})",
+                        exception.getClass().getSimpleName());
             }
+        }
 
         // Regenerate cache
         Grasscutter.getLogger().debug("Generating TextMaps cache");
@@ -444,14 +450,16 @@ public final class Language {
         for (var hash : usedHashes.toIntArray()) drifted.add(hash + HASH_DRIFT);
         usedHashes.addAll(drifted);
 
-        textMapStrings = loadTextMapFiles(usedHashes);
+        var loaded = loadTextMapFiles(usedHashes);
+        var textMapStrings = loaded.strings();
         nameWhatTheTextMapsMissed(textMapStrings);
-        scannedTextmaps = true;
+        if (!loaded.hasFiles()) return textMapStrings;
         try {
-            saveTextMapsCache(textMapStrings);
+            saveTextMapsCache(cachePath, textMapStrings);
         } catch (IOException e) {
             Grasscutter.getLogger().error("Failed to save TextMap cache: ", e);
         }
+        return textMapStrings;
     }
 
     /** Internal names that are not what the thing ended up being called. */
@@ -556,7 +564,8 @@ public final class Language {
      * @return The value (as a string) from a nested key.
      */
     public String get(String key) {
-        if (translations.containsKey(key)) return translations.get(key);
+        var translation = translations.get(key);
+        if (translation != null) return translation;
         String valueNotFoundPattern =
                 "This value does not exist. Please report this to the Discord: ";
         String result = valueNotFoundPattern + key;
@@ -567,24 +576,6 @@ public final class Language {
             }
         }
         return result;
-    }
-
-    private static class LanguageStreamDescription {
-        private final String languageCode;
-        private final InputStream languageFile;
-
-        public LanguageStreamDescription(String languageCode, InputStream languageFile) {
-            this.languageCode = languageCode;
-            this.languageFile = languageFile;
-        }
-
-        public String getLanguageCode() {
-            return languageCode;
-        }
-
-        public InputStream getLanguageFile() {
-            return languageFile;
-        }
     }
 
     @EqualsAndHashCode
@@ -628,20 +619,23 @@ public final class Language {
         }
 
         public TextStrings(List<String> strings, int key) {
-            // Some hashes don't have strings for some languages :(
-            String nullReplacement = "[N/A] %d".formatted((long) key & 0xFFFFFFFFL);
-            for (int i = 0; i < NUM_LANGUAGES; i++) { // Find first non-null if there is any
-                String s = strings.get(i);
-                if (s != null) {
-                    nullReplacement = "[%s] - %s".formatted(ARR_LANGUAGES[i], s);
-                    break;
-                }
-            }
+            String fallback = null;
             for (int i = 0; i < NUM_LANGUAGES; i++) {
-                String s = strings.get(i);
-                if (s != null) this.strings[i] = s;
-                else this.strings[i] = nullReplacement;
+                var value = strings.get(i);
+                if (value == null) {
+                    if (fallback == null) fallback = missingTranslation(strings, key);
+                    value = fallback;
+                }
+                this.strings[i] = value;
             }
+        }
+
+        private static String missingTranslation(List<String> strings, int key) {
+            for (int i = 0; i < NUM_LANGUAGES; i++) {
+                String value = strings.get(i);
+                if (value != null) return "[" + ARR_LANGUAGES[i] + "] - " + value;
+            }
+            return "[N/A] " + Integer.toUnsignedString(key);
         }
 
         public static List<Language> getLanguages() {

@@ -222,6 +222,88 @@ class DatabaseWriterManagerTest {
         }
     }
 
+    @Test
+    void pendingSaveReadsLatestStateAndCannotAbsorbASaveAcrossDelete() {
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var manager = new DatabaseWriterManager(Map.of("default", pool));
+            var writes = new CopyOnWriteArrayList<String>();
+            var value = new StringBuilder();
+            var release = new CompletableFuture<Void>();
+            pool.execute(release::join);
+            try {
+                Runnable save = () -> writes.add(value.toString());
+                manager.submitSave(pool, value, save);
+                value.append("updated");
+                manager.submitSave(pool, value, save);
+                manager.submitDelete(pool, value, () -> writes.add("delete"));
+                manager.submitSave(pool, value, save);
+                manager.submitSave(pool, value, save);
+            } finally {
+                release.complete(null);
+            }
+
+            assertTrue(manager.shutdown(Duration.ofSeconds(2)).completed());
+            assertEquals(List.of("updated", "delete", "updated"), writes);
+        }
+    }
+
+    @Test
+    void changesDuringWriteQueueOneSuccessorEvenAtCapacity() throws Exception {
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var manager = new DatabaseWriterManager(Map.of("item", pool), 1);
+            var writes = new CopyOnWriteArrayList<Integer>();
+            var value = new int[] {1};
+            var started = new CountDownLatch(1);
+            var release = new CompletableFuture<Void>();
+            manager.submitOrderedSave(
+                    pool,
+                    "key",
+                    value,
+                    () -> {
+                        writes.add(value[0]);
+                        started.countDown();
+                        release.join();
+                    });
+            try {
+                assertTrue(started.await(2, TimeUnit.SECONDS));
+                for (int i = 2; i <= 1000; i++) {
+                    value[0] = i;
+                    manager.submitOrderedSave(pool, "key", value, () -> writes.add(value[0]));
+                }
+                assertThrows(
+                        RejectedExecutionException.class,
+                        () -> manager.submitOrderedSave(pool, "key", new int[] {1000}, () -> {}));
+            } finally {
+                release.complete(null);
+            }
+
+            assertTrue(manager.shutdown(Duration.ofSeconds(2)).completed());
+            assertEquals(List.of(1, 1000), writes);
+        }
+    }
+
+    @Test
+    void equalInstancesSharingADurableKeyAreOrderedSeparately() {
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var manager = new DatabaseWriterManager(Map.of("item", pool));
+            var writes = new CopyOnWriteArrayList<String>();
+            var first = new String("same");
+            var second = new String("same");
+            var release = new CompletableFuture<Void>();
+            pool.execute(release::join);
+            try {
+                manager.submitOrderedSave(pool, "key", first, () -> writes.add("first"));
+                manager.submitOrderedSave(pool, "key", second, () -> writes.add("second"));
+                manager.submitOrderedSave(pool, "key", first, () -> writes.add("first again"));
+            } finally {
+                release.complete(null);
+            }
+
+            assertTrue(manager.shutdown(Duration.ofSeconds(2)).completed());
+            assertEquals(List.of("first", "second", "first again"), writes);
+        }
+    }
+
     private static final class Fixture implements AutoCloseable {
         final LinkedHashMap<String, ExecutorService> pools = new LinkedHashMap<>();
         final DatabaseWriterManager manager;

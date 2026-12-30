@@ -3,6 +3,7 @@ package emu.grasscutter.data;
 import emu.grasscutter.Grasscutter;
 import emu.grasscutter.utils.*;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import lombok.val;
@@ -32,16 +33,9 @@ public class DataLoader {
      * @throws FileNotFoundException
      * @see #load(String, boolean)
      */
-    public static InputStreamReader loadReader(String resourcePath)
-            throws IOException, FileNotFoundException {
-        try {
-            InputStream is = load(resourcePath, true);
-            // Always UTF-8: ChestDrop/MonsterDrop tags are Chinese. Platform
-            // default (GBK on CN Windows) mojibakes keys so handleBossChestDrop never matches.
-            return new InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8);
-        } catch (FileNotFoundException exception) {
-            throw exception;
-        }
+    public static InputStreamReader loadReader(String resourcePath) throws IOException {
+        // Several tables contain non-ASCII keys, irrespective of the platform encoding.
+        return new InputStreamReader(load(resourcePath), StandardCharsets.UTF_8);
     }
 
     /**
@@ -59,17 +53,13 @@ public class DataLoader {
                 useFallback
                         ? FileUtils.getDataPath(resourcePath)
                         : FileUtils.getDataUserPath(resourcePath);
-        if (Files.exists(path)) {
-            // Data is in the resource directory
-            try {
-                return Files.newInputStream(path);
-            } catch (IOException e) {
-                throw new FileNotFoundException(
-                        e.getMessage()); // This is evil but so is changing the function
-                // signature at this point
-            }
+        try {
+            return Files.newInputStream(path);
+        } catch (IOException e) {
+            var failure = new FileNotFoundException("Cannot open data file " + path);
+            failure.initCause(e);
+            throw failure;
         }
-        return null;
     }
 
     public static <T> T loadClass(String resourcePath, Class<T> classType) throws IOException {
@@ -100,7 +90,7 @@ public class DataLoader {
     public static <T> List<T> loadBundledTableToList(String resourcePath, Class<T> classType)
             throws IOException {
         val path = FileUtils.getBundledDataPathTsjJsonTsv(resourcePath);
-        Grasscutter.getLogger().trace("Loading bundled data table from: " + path);
+        Grasscutter.getLogger().trace("Loading bundled data table from: {}", path);
         return switch (FileUtils.getFileExtension(path)) {
             case "json" -> JsonUtils.loadToList(path, classType);
             case "tsj" -> TsvUtils.loadTsjToListSetField(path, classType);
@@ -123,7 +113,7 @@ public class DataLoader {
     public static <T> List<T> loadTableToList(String resourcePath, Class<T> classType)
             throws IOException {
         val path = FileUtils.getDataPathTsjJsonTsv(resourcePath);
-        Grasscutter.getLogger().trace("Loading data table from: " + path);
+        Grasscutter.getLogger().trace("Loading data table from: {}", path);
         return switch (FileUtils.getFileExtension(path)) {
             case "json" -> JsonUtils.loadToList(path, classType);
             case "tsj" -> TsvUtils.loadTsjToListSetField(path, classType);
@@ -132,35 +122,10 @@ public class DataLoader {
         };
     }
 
+    /** The defaults stay in the classpath. No per-file extraction or recursive scan is needed. */
     public static void checkAllFiles() {
-        try {
-            List<Path> filenames = FileUtils.getPathsFromResource("/defaults/data/");
-
-            if (filenames == null) {
-                Grasscutter.getLogger().error("We were unable to locate your default data files.");
-            } // else for (Path file : filenames) {
-            //     String relativePath =
-            // String.valueOf(file).split("defaults[\\\\\\/]data[\\\\\\/]")[1];
-
-            //     checkAndCopyData(relativePath);
-            // }
-        } catch (Exception e) {
-            Grasscutter.getLogger()
-                    .error("An error occurred while trying to check the data folder.", e);
-        }
-    }
-
-    private static void checkAndCopyData(String name) {
-        // TODO: Revisit this if default dumping is ever reintroduced
-        Path filePath = FileUtils.getDataPath(name);
-
-        if (!Files.exists(filePath)) {
-            var root = filePath.getParent();
-            if (root.toFile().mkdirs())
-                Grasscutter.getLogger().info("Created data folder '" + root + "'");
-
-            Grasscutter.getLogger().debug("Creating default '" + name + "' data");
-            FileUtils.copyResource("/defaults/data/" + name, filePath.toString());
+        if (Grasscutter.class.getResource("/defaults/data/") == null) {
+            Grasscutter.getLogger().error("We were unable to locate your default data files.");
         }
     }
 }

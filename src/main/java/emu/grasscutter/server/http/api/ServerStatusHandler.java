@@ -16,10 +16,12 @@ import emu.grasscutter.server.threading.ThreadPoolManager;
 import emu.grasscutter.server.threading.ThreadPoolSnapshot;
 import emu.grasscutter.utils.JsonUtils;
 import io.javalin.http.Context;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * Serves the same figures the periodic status log prints.
@@ -28,7 +30,38 @@ import java.util.Map;
  * and completed ticks so an idle but stalled game server is not reported as healthy.
  */
 public final class ServerStatusHandler {
+    private static final HostSampler HOST =
+            new HostSampler(
+                    System::nanoTime,
+                    () ->
+                            new HostSample(
+                                    ServerRuntimeSnapshot.collect(),
+                                    JvmDeadlockSnapshot.collect()));
+
     private ServerStatusHandler() {}
+
+    record HostSample(ServerRuntimeSnapshot runtime, JvmDeadlockSnapshot deadlock) {}
+
+    /** Coalesce JVM-wide lock scans and host probes during bursts of status requests. */
+    static final class HostSampler {
+        private final LongSupplier clock;
+        private final Supplier<HostSample> collect;
+        private HostSample sample;
+        private long sampledAt;
+
+        HostSampler(LongSupplier clock, Supplier<HostSample> collect) {
+            this.clock = clock;
+            this.collect = collect;
+        }
+
+        synchronized HostSample get() {
+            if (sample == null || clock.getAsLong() - sampledAt >= TimeUnit.SECONDS.toNanos(1)) {
+                sample = collect.get();
+                sampledAt = clock.getAsLong();
+            }
+            return sample;
+        }
+    }
 
     /** Player count from this process. A dispatch-only node has no game server and reports 0. */
     private static int onlinePlayers() {
@@ -41,14 +74,11 @@ public final class ServerStatusHandler {
     public static void serverStatus(Context ctx) {
         ctx.contentType("application/json; charset=UTF-8");
         try {
-            var runtime = ServerRuntimeSnapshot.collect();
-            var pools =
-                    ThreadPoolManager.getInstance().getAll().stream()
-                            .map(ThreadPoolManager.getInstance()::snapshot)
-                            .sorted(Comparator.comparing(ThreadPoolSnapshot::name))
-                            .toList();
+            var host = HOST.get();
+            var runtime = host.runtime();
+            var deadlock = host.deadlock();
+            var pools = ThreadPoolManager.getInstance().snapshots();
             var health = ServerHealthSnapshot.from(runtime, pools);
-            var deadlock = JvmDeadlockSnapshot.collect();
             var gameServer = Grasscutter.getGameServer();
             boolean hasGameServer = gameServer != null && gameServer.getPlayers() != null;
             long completedTicks = hasGameServer ? gameServer.getCompletedTickCount() : 0L;

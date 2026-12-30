@@ -2,9 +2,10 @@ package emu.grasscutter.server.threading;
 
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.stream.IntStream;
 
 /**
  * Per-pool task counters, written from the pool's own threads and read by status readouts.
@@ -16,7 +17,6 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class ThreadPoolStats {
     private static final int SLOW_TASK_LIMIT = 10;
 
-    private final AtomicLong taskIds = new AtomicLong();
     private final AtomicLong submittedTasks = new AtomicLong();
     private final AtomicLong startedTasks = new AtomicLong();
     private final AtomicLong completedTasks = new AtomicLong();
@@ -24,41 +24,30 @@ public final class ThreadPoolStats {
     private final AtomicLong rejectedTasks = new AtomicLong();
     private final AtomicLong totalExecutionNanos = new AtomicLong();
     private final AtomicLong maxExecutionNanos = new AtomicLong();
-    private final ConcurrentHashMap<Long, TaskTiming> activeTasks = new ConcurrentHashMap<>();
-    private final ConcurrentLinkedQueue<SlowTask> slowTasks = new ConcurrentLinkedQueue<>();
+    // Retain the last twenty completions, with constant time and space per update.
+    private final AtomicReferenceArray<SlowTask> recent =
+            new AtomicReferenceArray<>(SLOW_TASK_LIMIT * 2);
 
-    long recordSubmitted() {
-        long id = this.taskIds.incrementAndGet();
+    void recordSubmitted() {
         this.submittedTasks.incrementAndGet();
-        this.activeTasks.put(id, new TaskTiming(System.currentTimeMillis()));
-        return id;
     }
 
-    void recordStarted(long id) {
+    void recordStarted() {
         this.startedTasks.incrementAndGet();
-        TaskTiming timing = this.activeTasks.get(id);
-        if (timing != null) timing.startedAtMillis = System.currentTimeMillis();
     }
 
-    void recordRejected(long id) {
+    void recordRejected() {
         this.rejectedTasks.incrementAndGet();
-        this.activeTasks.remove(id);
     }
 
-    void recordCompleted(long id, long nanos, boolean failed) {
-        TaskTiming timing = this.activeTasks.remove(id);
-        if (timing != null) timing.completedAtMillis = System.currentTimeMillis();
-        this.completedTasks.incrementAndGet();
+    void recordCompleted(long nanos, boolean failed) {
+        long index = this.completedTasks.getAndIncrement();
         if (failed) this.failedTasks.incrementAndGet();
         this.totalExecutionNanos.addAndGet(nanos);
         this.maxExecutionNanos.accumulateAndGet(nanos, Math::max);
-        this.addSlowTask(nanos, failed);
-    }
-
-    private void addSlowTask(long nanos, boolean failed) {
-        this.slowTasks.add(new SlowTask(System.currentTimeMillis(), nanos, failed));
-        // Kept at twice the reported limit so slowestTasks() still has a pool to sort from.
-        while (this.slowTasks.size() > SLOW_TASK_LIMIT * 2) this.slowTasks.poll();
+        this.recent.set(
+                Math.floorMod(index, this.recent.length()),
+                new SlowTask(System.currentTimeMillis(), nanos, failed));
     }
 
     public long submittedTasks() {
@@ -91,20 +80,12 @@ public final class ThreadPoolStats {
     }
 
     public List<SlowTask> slowestTasks() {
-        return this.slowTasks.stream()
+        return IntStream.range(0, recent.length())
+                .mapToObj(recent::get)
+                .filter(Objects::nonNull)
                 .sorted(Comparator.comparingLong(SlowTask::executionNanos).reversed())
                 .limit(SLOW_TASK_LIMIT)
                 .toList();
-    }
-
-    private static final class TaskTiming {
-        private final long submittedAtMillis;
-        private volatile long startedAtMillis;
-        private volatile long completedAtMillis;
-
-        private TaskTiming(long submittedAtMillis) {
-            this.submittedAtMillis = submittedAtMillis;
-        }
     }
 
     public record SlowTask(long completedAtMillis, long executionNanos, boolean failed) {

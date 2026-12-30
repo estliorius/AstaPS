@@ -1,0 +1,118 @@
+import java.util.zip.ZipFile
+
+// A fat JAR has one namespace. ServiceLoader only sees one descriptor at a given
+// path, and identical license filenames must not overwrite one another.
+def libraries = configurations.runtimeClasspath
+def metadata = layout.buildDirectory.dir('generated/resources/runtimeMetadata')
+def mergeRuntimeMetadata = tasks.register('mergeRuntimeMetadata') {
+    inputs.files(libraries).withPathSensitivity(PathSensitivity.NAME_ONLY)
+    inputs.property('classpathOrder', libraries.elements.map { files -> files.collect { it.asFile.name } })
+    outputs.dir(metadata)
+    doLast {
+        def root = metadata.get().asFile
+        if (root.exists() && !root.deleteDir()) throw new GradleException("Cannot clear ${root}")
+        root.mkdirs()
+        libraries.files.each { library ->
+            if (library.isDirectory()) return
+            new ZipFile(library).withCloseable { zip ->
+                zip.entries().each { entry ->
+                    def name = entry.name
+                    if (entry.directory) return
+                    // Only extract the named metadata files. Never resolve arbitrary entry paths.
+                    if (name ==~ /META-INF\/services\/[A-Za-z0-9_.$-]+/ ||
+                            name == 'META-INF/io.netty.versions.properties') {
+                        def target = new File(root, name)
+                        target.parentFile.mkdirs()
+                        zip.getInputStream(entry).withCloseable { input ->
+                            target.append(input.getText('UTF-8') + '\n', 'UTF-8')
+                        }
+                    } else if (name ==~ /META-INF\/(LICENSE|NOTICE)(\.txt|\.md)?/ ||
+                            name in ['META-INF/native-image/native-image.properties',
+                                     'META-INF/native-image/reflect-config.json']) {
+                        def dir = name.startsWith('META-INF/native-image/') ? 'native-image' : 'licenses'
+                        def target = new File(root, "META-INF/${dir}/${library.name}/${new File(name).name}")
+                        target.parentFile.mkdirs()
+                        zip.getInputStream(entry).withCloseable { input -> target.bytes = input.bytes }
+                    }
+                }
+            }
+        }
+    }
+}
+
+tasks.named('jar') {
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(mergeRuntimeMetadata)
+    from('LICENSE') { into 'META-INF' }
+    from({
+        libraries.collect { it.isDirectory() ? it : zipTree(it) }
+    }) {
+        // Dependency manifests, indexes and module descriptors describe the original archives.
+        exclude 'META-INF/MANIFEST.MF', 'META-INF/INDEX.LIST', '**/module-info.class'
+        exclude 'META-INF/services/*', 'META-INF/io.netty.versions.properties'
+        exclude 'META-INF/LICENSE', 'META-INF/LICENSE.txt', 'META-INF/LICENSE.md'
+        exclude 'META-INF/NOTICE', 'META-INF/NOTICE.txt', 'META-INF/NOTICE.md'
+        exclude 'META-INF/native-image/native-image.properties', 'META-INF/native-image/reflect-config.json'
+        // quartz-jobs 2.5.2 also bundles a byte-identical copy of the Quartz core.
+        filesMatching('org/quartz/**') { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
+    }
+}
+
+// Check the assembled archive against its actual dependencies on every platform, including
+// when a dependency upgrade changes the number or names of service providers.
+def serverArchive = tasks.named('jar', Jar).flatMap { it.archiveFile }
+tasks.register('verifyServerJar', JavaExec) {
+    group = 'verification'
+    description = 'Check the executable JAR for lost classes, providers and license notices.'
+    // Use a fresh JVM and the actual fat JAR. Only the probe class comes from test output.
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    mainClass = 'emu.grasscutter.utils.lang.StandaloneStartupProbe'
+    classpath = files(serverArchive, sourceSets.test.output.classesDirs)
+    workingDir layout.buildDirectory.dir('startup-probe').get().asFile
+    doFirst { workingDir.mkdirs() }
+    inputs.file(serverArchive)
+    inputs.files(libraries).withPathSensitivity(PathSensitivity.NAME_ONLY)
+    doLast {
+        def providers = { zip, entry ->
+            zip.getInputStream(entry).withCloseable { stream ->
+                stream.getText('UTF-8').readLines().collect { it.split('#', 2)[0].trim() }
+                        .findAll { it } as Set
+            }
+        }
+        new java.util.jar.JarFile(serverArchive.get().asFile).withCloseable { archive ->
+            def main = archive.manifest?.mainAttributes?.getValue('Main-Class')
+            if (!main || !archive.getEntry(main.replace('.', '/') + '.class') ||
+                    !archive.getEntry('META-INF/astaps-build.properties') ||
+                    !archive.getEntry('META-INF/LICENSE')) {
+                throw new GradleException('Server entry point, metadata or license is missing')
+            }
+            def paths = new HashSet<String>()
+            archive.entries().each {
+                if (!paths.add(it.name)) throw new GradleException("Duplicate path: ${it.name}")
+            }
+            libraries.files.each { library ->
+                if (library.isDirectory()) return
+                new ZipFile(library).withCloseable { zip ->
+                    zip.entries().each { entry ->
+                        def name = entry.name
+                        if (entry.directory || name == 'module-info.class' ||
+                                name.endsWith('/module-info.class')) return
+                        if (name.startsWith('META-INF/services/')) {
+                            def combined = archive.getEntry(name)
+                            if (!combined || !providers(archive, combined).containsAll(providers(zip, entry))) {
+                                throw new GradleException("Lost provider from ${library.name}: ${name}")
+                            }
+                        } else if (name.endsWith('.class') || name ==~ /META-INF\/(LICENSE|NOTICE)(\.txt|\.md)?/) {
+                            def path = name.endsWith('.class') ? name :
+                                    "META-INF/licenses/${library.name}/${new File(name).name}"
+                            def packed = archive.getEntry(path.toString())
+                            if (!packed || packed.size != entry.size || packed.crc != entry.crc) {
+                                throw new GradleException("Missing or conflicting ${name} from ${library.name}")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

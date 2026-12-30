@@ -27,6 +27,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.*;
 import javax.script.*;
@@ -34,7 +35,7 @@ import lombok.*;
 
 public final class ResourceLoader {
 
-    private static final Set<String> loadedResources = new CopyOnWriteArraySet<>();
+    private static final Set<String> loadedResources = ConcurrentHashMap.newKeySet();
     private static boolean loadedAll = false;
 
     public static List<Class<?>> getResourceDefClasses() {
@@ -71,8 +72,9 @@ public final class ResourceLoader {
         return List.copyOf(map.values());
     }
 
+    /** A first HTTP request may race startup. Publish the fully populated tables only once. */
     @SneakyThrows
-    public static void loadAll() {
+    public static synchronized void loadAll() {
         if (loadedAll) return;
         Grasscutter.getLogger().info(translate("messages.status.resources.loading"));
 
@@ -568,21 +570,30 @@ public final class ResourceLoader {
     }
 
     private static void loadTalents() {
-
-        try (var paths = Files.walk(getResourcePath("BinOutput/Talent/AvatarTalents/"))) {
-            paths.filter(Files::isDirectory)
-                    .forEach(folderPath -> {
-                        try (var paths2 = Files.walk(folderPath)) {
-                            paths2.filter(Files::isRegularFile)
-                                    .filter(path -> path.toString().endsWith(".json"))
-                                    .forEach(ResourceLoader::loadTalent);
-                        } catch (IOException e) {
-                            Grasscutter.getLogger().error("Error loading talents: ", e);
-                        }
-                    });
-        } catch (IOException e) {
+        try {
+            forEachJsonByDirectory(
+                    getResourcePath("BinOutput/Talent/AvatarTalents/"), ResourceLoader::loadTalent);
+        } catch (IOException | UncheckedIOException e) {
             Grasscutter.getLogger().error("Error loading talents: ", e);
         }
+    }
+
+    static void forEachJsonByDirectory(Path root, Consumer<Path> load) throws IOException {
+        // Each directory used to re-read its whole subtree. Keep the same final override order
+        // (parent files first, then child directories in traversal order) with a single walk.
+        var byDirectory = new LinkedHashMap<Path, List<Path>>();
+        try (var paths = Files.walk(root)) {
+            paths.forEachOrdered(path -> {
+                if (path.toString().endsWith(".json") && Files.isRegularFile(path)) {
+                    byDirectory
+                            .computeIfAbsent(path.getParent(), dir -> new ArrayList<>())
+                            .add(path);
+                } else if (Files.isDirectory(path)) {
+                    byDirectory.put(path, new ArrayList<>());
+                }
+            });
+        }
+        byDirectory.values().forEach(files -> files.forEach(load));
     }
 
     private static void loadTalent(Path path) {

@@ -1,14 +1,14 @@
 name: Build
 
 on:
-  # Every in-repo branch is covered here, and GitHub attaches these runs to any PR opened from one,
-  # so a pull_request trigger would only build the same commit a second time.
   push:
     branches:
       - "**"
-      # main is covered by the release workflow, which builds the same way.
       - "!main"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -16,36 +16,68 @@ concurrency:
 
 jobs:
   build:
-    name: Build
+    name: Test and verify server
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+          - 27018:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
-          # AstaPS uses Java 21 APIs and emits Java 21 bytecode.
           java-version: "21"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
-      # gradlew is committed without the execute bit.
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
+      - name: Run standalone and database tests and check the packaged server
+        run: >-
+          ./gradlew test persistenceTest mongoTest verifyServerJar
+          -PexcludeTags=integration -PskipHandbook=1 -PcompilerHeap=8g
+          --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g --continue
 
-      - name: Build jar
+      - name: Verify startup metadata without server resources
         run: |
-          ./gradlew jar -PskipHandbook=1 -PcompilerHeap=12g --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g
-          ls -lh grasscutter-7.3.0.jar
+          jar="$PWD/grasscutter-7.3.0.jar"
+          expected="Grasscutter version: 7.3.0-$(git rev-parse --short HEAD)"
+          cd "$(mktemp -d)"
+          actual=$(java -jar "$jar" --version)
+          echo "$actual"
+          test "$actual" = "$expected"
+          test -z "$(ls -A)"
 
-      - name: Upload jar
-        uses: actions/upload-artifact@v4
+      - name: Verify two isolated dispatch-only boots and configuration migration
+        run: tools/smoke-dispatch.sh
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-test-reports
+          path: build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload verified JAR
+        uses: actions/upload-artifact@v7
         with:
           name: grasscutter
           path: grasscutter-7.3.0.jar
-          compression-level: 9
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 14

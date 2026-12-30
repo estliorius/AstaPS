@@ -15,6 +15,18 @@ public final class PluginConfig {
      */
     @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     public boolean validate() {
-        return name != null && description != null && mainClass != null && api != null;
+        // The name becomes a single directory under the configured plugin directory.
+        return name != null
+                && !name.isBlank()
+                && !name.equals(".")
+                && !name.equals("..")
+                && name.indexOf('/') < 0
+                && name.indexOf('\\') < 0
+                && name.indexOf(':') < 0
+                && name.indexOf(0) < 0
+                && description != null
+                && mainClass != null
+                && !mainClass.isBlank()
+                && api != null;
     }
 }

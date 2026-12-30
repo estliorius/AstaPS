@@ -1,5 +1,7 @@
 package emu.grasscutter.server.scheduler;
 
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 import lombok.Getter;
 
@@ -12,12 +14,16 @@ public final class AsyncServerTask implements Runnable {
     /* The result callback to run. */
     @Nullable private final Runnable callback;
 
-    /* Has the task already been started? */
-    private boolean started = false;
-    /* Has the task finished execution? */
-    private boolean finished = false;
-    /* The result produced in the async task. */
-    @Nullable private Object result = null;
+    private enum State {
+        PENDING,
+        QUEUED,
+        RUNNING,
+        FINISHED,
+        CANCELLED
+    }
+
+    private final AtomicReference<State> state = new AtomicReference<>(State.PENDING);
+    @Nullable private volatile Object result;
 
     /**
      * For tasks without a callback.
@@ -40,35 +46,45 @@ public final class AsyncServerTask implements Runnable {
         this.taskId = taskId;
     }
 
-    /**
-     * Returns the state of the task.
-     *
-     * @return True if the task has been started, false otherwise.
-     */
+    /** A submitted task is already claimed, even if its worker has not started yet. */
     public boolean hasStarted() {
-        return this.started;
+        var current = state.get();
+        return current != State.PENDING && current != State.CANCELLED;
     }
 
-    /**
-     * Returns the state of the task.
-     *
-     * @return True if the task has finished execution, false otherwise.
-     */
     public boolean isFinished() {
-        return this.finished;
+        return state.get() == State.FINISHED;
     }
 
-    /** Runs the task. */
+    void submit(Executor executor) {
+        if (!state.compareAndSet(State.PENDING, State.QUEUED)) return;
+        try {
+            executor.execute(this::runSubmitted);
+        } catch (RuntimeException | Error failure) {
+            state.compareAndSet(State.QUEUED, State.PENDING);
+            throw failure;
+        }
+    }
+
+    /** Suppress work that has not begun without interrupting an active worker. */
+    void cancel() {
+        if (!state.compareAndSet(State.PENDING, State.CANCELLED)) {
+            state.compareAndSet(State.QUEUED, State.CANCELLED);
+        }
+    }
+
     @Override
     public void run() {
-        // Declare the task as started.
-        this.started = true;
+        submit(Runnable::run);
+    }
 
-        // Run the runnable.
-        this.task.run();
-
-        // Declare the task as finished.
-        this.finished = true;
+    private void runSubmitted() {
+        if (!state.compareAndSet(State.QUEUED, State.RUNNING)) return;
+        try {
+            task.run();
+        } finally {
+            state.set(State.FINISHED);
+        }
     }
 
     /** Runs the callback. */

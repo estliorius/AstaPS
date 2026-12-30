@@ -6,12 +6,13 @@ import emu.grasscutter.Grasscutter;
 import emu.grasscutter.server.event.*;
 import emu.grasscutter.utils.*;
 import java.io.*;
-import java.lang.reflect.Method;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.*;
-import java.util.jar.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.jar.JarFile;
 import javax.annotation.Nullable;
-import lombok.*;
 
 /** Manages the server's plugins and the event system. */
 public final class PluginManager {
@@ -24,230 +25,205 @@ public final class PluginManager {
 
     /* All loaded plugins. */
     private final Map<String, Plugin> plugins = new LinkedHashMap<>();
-    /* All currently registered listeners per plugin. */
+    // Dispatch reads one immutable snapshot. Registration changes only its own event type.
     private final Map<Class<? extends Event>, List<EventHandler<? extends Event>>> handlers =
-            new LinkedHashMap<>();
+            new ConcurrentHashMap<>();
+
+    private final Path pluginsDir;
+    private URLClassLoader classLoader;
+    private boolean shutDown;
 
     public PluginManager() {
-        this.loadPlugins(); // Load all plugins from the plugins directory.
+        this(FileUtils.getPluginPath(""));
     }
 
-    /** Loads plugins from the config-specified directory. */
+    PluginManager(Path pluginsDir) {
+        this.pluginsDir = pluginsDir;
+        this.loadPlugins();
+    }
+
     private void loadPlugins() {
-        File pluginsDir = FileUtils.getPluginPath("").toFile();
-        if (!pluginsDir.exists() && !pluginsDir.mkdirs()) {
+        var directory = pluginsDir.toFile();
+        if (!directory.exists() && !directory.mkdirs()) {
             Grasscutter.getLogger()
-                    .error(translate("plugin.directory_failed", pluginsDir.getAbsolutePath()));
+                    .error(translate("plugin.directory_failed", directory.getAbsolutePath()));
             return;
         }
 
-        File[] files = pluginsDir.listFiles();
-        if (files == null) {
-            // The directory is empty, there aren't any plugins to load.
-            return;
-        }
+        File[] files =
+                directory.listFiles(file -> file.isFile() && file.getName().endsWith(".jar"));
+        if (files == null || files.length == 0) return;
+        // Filesystem enumeration order varies across hosts. Resolve peers and duplicate
+        // names consistently before applying the explicit loadAfter constraints.
+        Arrays.sort(files, Comparator.comparing(File::getName));
 
-        List<File> plugins =
-                Arrays.stream(files).filter(file -> file.getName().endsWith(".jar")).toList();
-
-        URL[] pluginNames = new URL[plugins.size()];
-        plugins.forEach(plugin -> {
-            try {
-                pluginNames[plugins.indexOf(plugin)] = plugin.toURI().toURL();
-            } catch (MalformedURLException exception) {
-                Grasscutter.getLogger().warn(translate("plugin.unable_to_load"), exception);
-            }
-        });
-
-        // Create a class loader for the plugins.
-        URLClassLoader classLoader = new URLClassLoader(pluginNames);
-        // Create a list of plugins that require dependencies.
-        List<PluginData> dependencies = new ArrayList<>();
-
-        // Initialize all plugins.
-        for (var plugin : plugins) {
-            try {
-                URL url = plugin.toURI().toURL();
-                try (URLClassLoader loader = new URLClassLoader(new URL[] {url})) {
-                    // Find the plugin.json file for each plugin.
-                    URL configFile = loader.findResource("plugin.json");
-                    // Open the config file for reading.
-                    InputStreamReader fileReader = new InputStreamReader(configFile.openStream());
-
-                    // Create a plugin config instance from the config file.
-                    PluginConfig pluginConfig =
-                            JsonUtils.loadToClass(fileReader, PluginConfig.class);
-                    // Check the plugin's API version.
-                    if (pluginConfig.api == null) {
-                        Grasscutter.getLogger()
-                                .warn(
-                                        translate(
-                                                "plugin.invalid_api.not_present",
-                                                plugin.getName()));
-                        continue;
-                    } else if (pluginConfig.api != API_VERSION) {
-                        Grasscutter.getLogger()
-                                .warn(
-                                        translate(
-                                                "plugin.invalid_api.lower",
-                                                plugin.getName(),
-                                                pluginConfig.api,
-                                                API_VERSION));
-                        continue;
-                    }
-
-                    // Check if the plugin config is valid.
-                    if (!pluginConfig.validate()) {
-                        Grasscutter.getLogger()
-                                .warn(translate("plugin.invalid_config", plugin.getName()));
-                        continue;
-                    }
-
-                    // Create a JAR file instance from the plugin's URL.
-                    JarFile jarFile = new JarFile(plugin);
-                    // Load all class files from the JAR file.
-                    Enumeration<JarEntry> entries = jarFile.entries();
-                    while (entries.hasMoreElements()) {
-                        JarEntry entry = entries.nextElement();
-                        if (entry.isDirectory()
-                                || !entry.getName().endsWith(".class")
-                                || entry.getName().contains("module-info")) continue;
-                        String className = entry.getName().replace(".class", "").replace("/", ".");
-                        classLoader.loadClass(
-                                className); // Use the same class loader for ALL plugins.
-                    }
-
-                    // Create a plugin instance.
-                    Class<?> pluginClass = classLoader.loadClass(pluginConfig.mainClass);
-                    Plugin pluginInstance =
-                            (Plugin) pluginClass.getDeclaredConstructor().newInstance();
-                    // Close the file reader.
-                    fileReader.close();
-
-                    // Check if the plugin has alternate dependencies.
-                    if (pluginConfig.loadAfter != null && pluginConfig.loadAfter.length > 0) {
-                        // Add the plugin to a "load later" list.
-                        dependencies.add(
-                                new PluginData(
-                                        pluginInstance,
-                                        PluginIdentifier.fromPluginConfig(pluginConfig),
-                                        loader,
-                                        pluginConfig.loadAfter));
-                        continue;
-                    }
-
-                    // Load the plugin.
-                    this.loadPlugin(
-                            pluginInstance,
-                            PluginIdentifier.fromPluginConfig(pluginConfig),
-                            loader);
-                } catch (ClassNotFoundException ignored) {
+        // Keep library JARs on the shared class path, even when they have no plugin.json.
+        var urls = new ArrayList<URL>(files.length);
+        var pending = new LinkedHashMap<URL, PluginConfig>();
+        for (var file : files) {
+            try (var jar = new JarFile(file)) {
+                URL url = file.toURI().toURL();
+                urls.add(url);
+                var entry = jar.getJarEntry("plugin.json");
+                if (entry == null) {
                     Grasscutter.getLogger()
-                            .warn(translate("plugin.invalid_main_class", plugin.getName()));
-                } catch (FileNotFoundException ignored) {
+                            .warn(translate("plugin.missing_config", file.getName()));
+                    continue;
+                }
+
+                PluginConfig config;
+                try (var reader =
+                        new InputStreamReader(jar.getInputStream(entry), StandardCharsets.UTF_8)) {
+                    config = JsonUtils.loadToClass(reader, PluginConfig.class);
+                }
+                if (config == null) {
                     Grasscutter.getLogger()
-                            .warn(translate("plugin.missing_config", plugin.getName()));
+                            .warn(translate("plugin.invalid_config", file.getName()));
+                } else if (config.api == null) {
+                    Grasscutter.getLogger()
+                            .warn(translate("plugin.invalid_api.not_present", file.getName()));
+                } else if (config.api != API_VERSION) {
+                    Grasscutter.getLogger()
+                            .warn(translate(
+                                    "plugin.invalid_api.lower",
+                                    file.getName(),
+                                    config.api,
+                                    API_VERSION));
+                } else if (!config.validate()) {
+                    Grasscutter.getLogger()
+                            .warn(translate("plugin.invalid_config", file.getName()));
+                } else {
+                    pending.put(url, config);
                 }
             } catch (Exception exception) {
                 Grasscutter.getLogger()
                         .error(
-                                translate("plugin.failed_to_load_plugin", plugin.getName()),
+                                translate("plugin.failed_to_load_plugin", file.getName()),
                                 exception);
             }
         }
 
-        // Load plugins with dependencies.
-        int depth = 0;
-        final int maxDepth = 30;
-        while (!dependencies.isEmpty()) {
-            // Check if the depth is too high.
-            if (depth >= maxDepth) {
+        if (pending.isEmpty()) return;
+        classLoader = new URLClassLoader(urls.toArray(URL[]::new), Plugin.class.getClassLoader());
+
+        // Preserve the initial pass for plugins without dependencies. On later passes, a
+        // missing or cyclic dependency must not block unrelated plugins behind it.
+        boolean firstPass = true;
+        while (!pending.isEmpty()) {
+            int previousSize = pending.size();
+            var iterator = pending.entrySet().iterator();
+            while (iterator.hasNext()) {
+                var entry = iterator.next();
+                var config = entry.getValue();
+                if (config.loadAfter != null && config.loadAfter.length > 0) {
+                    if (firstPass || !plugins.keySet().containsAll(Arrays.asList(config.loadAfter))) {
+                        continue;
+                    }
+                }
+
+                iterator.remove();
+                loadPlugin(entry.getKey(), config);
+            }
+            firstPass = false;
+            if (pending.size() == previousSize) {
                 Grasscutter.getLogger().error(translate("plugin.failed_to_load_dependencies"));
                 break;
             }
-
-            try {
-                // Get the next plugin to load.
-                var pluginData = dependencies.get(0);
-
-                // Check if the plugin's dependencies are loaded.
-                if (!this.plugins.keySet().containsAll(List.of(pluginData.getDependencies()))) {
-                    depth++; // Increase depth counter.
-                    continue; // Continue to next plugin.
-                }
-
-                // Remove the plugin from the list of dependencies.
-                dependencies.remove(pluginData);
-
-                // Load the plugin.
-                this.loadPlugin(
-                        pluginData.getPlugin(),
-                        pluginData.getIdentifier(),
-                        pluginData.getClassLoader());
-            } catch (Exception exception) {
-                Grasscutter.getLogger().error(translate("plugin.failed_to_load"), exception);
-                depth++;
-            }
         }
+        if (plugins.isEmpty()) closeClassLoader();
     }
 
-    /**
-     * Load the specified plugin.
-     *
-     * @param plugin The plugin instance.
-     */
-    private void loadPlugin(
-            Plugin plugin, PluginIdentifier identifier, URLClassLoader classLoader) {
-        Grasscutter.getLogger().info(translate("plugin.loading_plugin", identifier.name));
-
-        // Add the plugin's identifier.
-        try {
-            Class<Plugin> pluginClass = Plugin.class;
-            Method method =
-                    pluginClass.getDeclaredMethod(
-                            "initializePlugin", PluginIdentifier.class, URLClassLoader.class);
-            method.setAccessible(true);
-            method.invoke(plugin, identifier, classLoader);
-            method.setAccessible(false);
-        } catch (Exception ignored) {
-            Grasscutter.getLogger().warn(translate("plugin.failed_add_id", identifier.name));
+    private void loadPlugin(URL jar, PluginConfig config) {
+        if (plugins.containsKey(config.name)) {
+            Grasscutter.getLogger().warn("Duplicate plugin name {}", config.name);
+            return;
         }
 
-        // Add the plugin to the list of loaded plugins.
-        this.plugins.put(identifier.name, plugin);
-
-        // Call the plugin's onLoad method.
+        // Resolve only the entry point. Optional classes may require dependencies absent here.
+        Plugin plugin;
         try {
+            plugin =
+                    classLoader
+                            .loadClass(config.mainClass)
+                            .asSubclass(Plugin.class)
+                            .getDeclaredConstructor()
+                            .newInstance();
+        } catch (ClassNotFoundException | ClassCastException exception) {
+            Grasscutter.getLogger().warn(translate("plugin.invalid_main_class", config.name));
+            return;
+        } catch (Exception | LinkageError exception) {
+            Grasscutter.getLogger()
+                    .error(translate("plugin.failed_to_load_plugin", config.name), exception);
+            return;
+        }
+
+        Grasscutter.getLogger().info(translate("plugin.loading_plugin", config.name));
+        try {
+            plugin.initializePlugin(
+                    PluginIdentifier.fromPluginConfig(config),
+                    jar,
+                    pluginsDir.resolve(config.name).toFile());
+            this.plugins.put(config.name, plugin);
             plugin.onLoad();
         } catch (Throwable exception) {
             Grasscutter.getLogger()
-                    .error(translate("plugin.failed_to_load_plugin", identifier.name), exception);
+                    .error(translate("plugin.failed_to_load_plugin", config.name), exception);
+            if (this.plugins.remove(config.name) != null) this.disablePlugin(plugin);
+            plugin.closeResources();
         }
     }
 
     /** Enables all registered plugins. */
     public void enablePlugins() {
-        this.plugins.forEach((name, plugin) -> {
+        // A bulk shutdown released both loaders. Rebuild them only on an explicit restart.
+        if (shutDown) {
+            shutDown = false;
+            loadPlugins();
+        }
+
+        var iterator = this.plugins.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            var name = entry.getKey();
+            var plugin = entry.getValue();
             Grasscutter.getLogger().info(translate("plugin.enabling_plugin", name));
             try {
                 plugin.onEnable();
-                return;
+                continue;
             } catch (NoSuchMethodError ignored) {
                 Grasscutter.getLogger().error(translate("plugin.invalid_api.outdated", name));
             } catch (Throwable exception) {
                 Grasscutter.getLogger().error(translate("plugin.enabling_failed", name), exception);
             }
 
+            iterator.remove();
             this.disablePlugin(plugin);
-        });
+            plugin.closeResources();
+        }
+        if (plugins.isEmpty()) closeClassLoader();
     }
 
-    /** Disables all registered plugins. */
+    /** Shuts down plugins in reverse load order, keeping dependencies available to their users. */
     public void disablePlugins() {
-        this.plugins.forEach((name, plugin) -> {
-            Grasscutter.getLogger().info(translate("plugin.disabling_plugin", name));
+        for (var plugin : new ArrayList<>(plugins.values()).reversed()) {
+            Grasscutter.getLogger().info(translate("plugin.disabling_plugin", plugin.getName()));
             this.disablePlugin(plugin);
-        });
+            plugin.closeResources();
+        }
+        this.plugins.clear();
+        this.handlers.clear();
+        closeClassLoader();
+        shutDown = true;
+    }
+
+    private void closeClassLoader() {
+        if (classLoader == null) return;
+        try {
+            classLoader.close();
+        } catch (IOException e) {
+            Grasscutter.getLogger().warn("Failed to close plugin class loader", e);
+        }
+        classLoader = null;
     }
 
     /**
@@ -256,66 +232,29 @@ public final class PluginManager {
      * @param listener The event listener.
      */
     public void registerListener(EventHandler<? extends Event> listener) {
-        // Check if the handlers map contains the event type.
-        if (!this.handlers.containsKey(listener.handles()))
-            this.handlers.put(listener.handles(), new LinkedList<>());
-
-        // Add the listener to the list of handlers.
-        this.handlers.get(listener.handles()).add(listener);
-
-        this.sortListeners(); // Sort the listeners by priority.
+        handlers.compute(listener.handles(), (event, current) -> {
+            var updated = new ArrayList<EventHandler<? extends Event>>();
+            if (current != null) updated.addAll(current);
+            updated.add(listener);
+            // Stable sorting preserves registration order for listeners with equal priority.
+            updated.sort(Comparator.comparingInt(handler -> handler.getPriority().ordinal()));
+            return List.copyOf(updated);
+        });
     }
 
-    /**
-     * Removes all event listeners registered by the specified plugin.
-     *
-     * @param plugin The plugin.
-     */
+    /** Removes this plugin's listeners without invalidating in-progress event dispatch. */
     public void removeListeners(Plugin plugin) {
-        var newMap = new HashMap<Class<? extends Event>, List<EventHandler<? extends Event>>>();
-
-        // Remove the plugin's listeners.
-        this.handlers.forEach((event, handlers) -> {
-            // Add the event to the new map.
-            newMap.put(event, new LinkedList<>());
-
-            // Remove the plugin's listeners.
-            handlers.forEach(handler -> {
-                if (!handler.registrar().equals(plugin)) newMap.get(event).add(handler);
+        for (var type : handlers.keySet()) {
+            handlers.computeIfPresent(type, (event, current) -> {
+                if (current.stream().noneMatch(handler -> handler.registrar() == plugin)) {
+                    return current;
+                }
+                var remaining =
+                        current.stream().filter(handler -> handler.registrar() != plugin).toList();
+                // Release the event class too, since it can belong to the unloaded plugin.
+                return remaining.isEmpty() ? null : remaining;
             });
-        });
-
-        // Replace the old map with the new one.
-        this.handlers.clear();
-        this.handlers.putAll(newMap);
-    }
-
-    /**
-     * Sorts the event listeners by priority. This method should be called after a listener has been
-     * registered.
-     */
-    private void sortListeners() {
-        // Create a new map to store the sorted listeners.
-        var newMap = new HashMap<Class<? extends Event>, List<EventHandler<? extends Event>>>();
-
-        // Sort the listeners by priority.
-        this.handlers.forEach((event, handlers) -> {
-            // Add the event to the new map.
-            newMap.put(event, new LinkedList<>());
-
-            // Sort the handlers by priority.
-            var sorted =
-                    handlers.stream()
-                            .sorted(
-                                    Comparator.comparingInt(
-                                            handler -> handler.getPriority().ordinal()))
-                            .toList();
-            newMap.get(event).addAll(sorted);
-        });
-
-        // Replace the old map with the new one.
-        this.handlers.clear();
-        this.handlers.putAll(newMap);
+        }
     }
 
     /**
@@ -364,7 +303,7 @@ public final class PluginManager {
         try {
             // Call the plugin's onDisable method.
             plugin.onDisable();
-        } catch (Exception exception) {
+        } catch (Throwable exception) {
             Grasscutter.getLogger()
                     .error(translate("plugin.disabling_failed", plugin.getName()), exception);
         }
@@ -383,15 +322,5 @@ public final class PluginManager {
     private <T extends Event> void invokeHandler(Event event, EventHandler<T> handler) {
         if (!event.isCanceled() || (event.isCanceled() && handler.ignoresCanceled()))
             handler.getCallback().consume((T) event);
-    }
-
-    /* Data about an unloaded plugin. */
-    @AllArgsConstructor
-    @Getter
-    static class PluginData {
-        private Plugin plugin;
-        private PluginIdentifier identifier;
-        private URLClassLoader classLoader;
-        private String[] dependencies;
     }
 }

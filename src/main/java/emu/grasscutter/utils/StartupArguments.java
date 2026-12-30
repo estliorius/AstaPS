@@ -24,7 +24,7 @@ public interface StartupArguments {
                                         return true;
                                     },
                                     "-version",
-                                    StartupArguments::printVersion,
+                                    parameter -> printVersion(),
                                     "-debug",
                                     StartupArguments::enableDebug,
                                     "-lang",
@@ -62,9 +62,11 @@ public interface StartupArguments {
 
                                     // Aliases.
                                     "-v",
-                                    StartupArguments::printVersion));
+                                    parameter -> printVersion()));
                     putAll(
                             Map.of(
+                                    "--version",
+                                    parameter -> printVersion(),
                                     "-debugall",
                                     parameter -> {
                                         StartupArguments.enableDebug("all");
@@ -84,26 +86,24 @@ public interface StartupArguments {
 
         // Parse the arguments.
         for (var input : args) {
-            var containsParameter = input.contains("=");
-
-            var argument = containsParameter ? input.split("=")[0] : input;
-            var handler = argumentHandlers.get(argument.toLowerCase());
-
+            int separator = input.indexOf('=');
+            String argument = separator < 0 ? input : input.substring(0, separator);
+            var handler = argumentHandlers.get(argument.toLowerCase(Locale.ROOT));
             if (handler != null) {
-                exitEarly |= handler.apply(containsParameter ? input.split("=")[1] : null);
+                exitEarly |= handler.apply(separator < 0 ? null : input.substring(separator + 1));
             }
         }
 
         return exitEarly;
     }
 
-    /**
-     * Prints the server version.
-     *
-     * @param parameter Additional parameters.
-     * @return True to exit early.
-     */
-    private static boolean printVersion(String parameter) {
+    static boolean isVersionFlag(String argument) {
+        return "-v".equalsIgnoreCase(argument)
+                || "-version".equalsIgnoreCase(argument)
+                || "--version".equalsIgnoreCase(argument);
+    }
+
+    static boolean printVersion() {
         System.out.println(
                 "Grasscutter version: " + BuildConfig.VERSION + "-" + BuildConfig.GIT_HASH);
         return true;
@@ -150,17 +150,17 @@ public interface StartupArguments {
      */
     private static boolean dump(String parameter) {
         // Parse the parameter.
-        if (!parameter.contains(",")) {
+        var split = parameter == null ? new String[0] : parameter.split(",", -1);
+        if (split.length != 2 || split[0].isBlank() || split[1].isBlank()) {
             Grasscutter.getLogger().error("Dumper usage: -dump=<content>,<language>");
             return true;
         }
 
-        var split = parameter.split(",");
         var content = split[0];
         var language = split[1];
 
         try {
-            switch (content.toLowerCase()) {
+            switch (content.toLowerCase(Locale.ROOT)) {
                 case "commands" -> Dumpers.dumpCommands(language);
                 case "avatars" -> Dumpers.dumpAvatars(language);
                 case "items" -> Dumpers.dumpItems(language);
@@ -168,6 +168,10 @@ public interface StartupArguments {
                 case "entities" -> Dumpers.dumpEntities(language);
                 case "quests" -> Dumpers.dumpQuests(language);
                 case "areas" -> Dumpers.dumpAreas(language);
+                default -> {
+                    Grasscutter.getLogger().error("Unknown dumper: {}", content);
+                    return true;
+                }
             }
 
             Grasscutter.getLogger().info("Finished dumping.");

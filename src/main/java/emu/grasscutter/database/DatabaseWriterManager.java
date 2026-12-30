@@ -69,7 +69,7 @@ public final class DatabaseWriterManager {
 
     /** Saturation still runs on the caller; a closed admission gate rejects visibly. */
     void submit(ExecutorService executor, Runnable task) {
-        submit(executor, null, false, task);
+        submit(executor, null, false, null, task);
     }
 
     /**
@@ -78,7 +78,7 @@ public final class DatabaseWriterManager {
      * the caller might hold an inventory or player monitor.
      */
     void submitOrdered(ExecutorService executor, Object entityKey, Runnable task) {
-        submit(executor, Objects.requireNonNull(entityKey, "entityKey"), true, task);
+        submit(executor, Objects.requireNonNull(entityKey, "entityKey"), true, null, task);
     }
 
     /**
@@ -87,11 +87,44 @@ public final class DatabaseWriterManager {
      * reorder writes.
      */
     void submitOrderedUncapped(ExecutorService executor, Object entityKey, Runnable task) {
-        submit(executor, Objects.requireNonNull(entityKey, "entityKey"), false, task);
+        submit(executor, Objects.requireNonNull(entityKey, "entityKey"), false, null, task);
+    }
+
+    /** Identity stays stable even if the first write assigns an ID or changes the hash code. */
+    private record SameObject(Object object) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof SameObject same && same.object == object;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(object);
+        }
+    }
+
+    /** A live object needs at most one pending save behind its current write. */
+    void submitSave(ExecutorService executor, Object object, Runnable save) {
+        Objects.requireNonNull(object, "object");
+        submit(executor, new SameObject(object), false, object, save);
+    }
+
+    void submitDelete(ExecutorService executor, Object object, Runnable delete) {
+        submitOrdered(executor, new SameObject(Objects.requireNonNull(object, "object")), delete);
+    }
+
+    /** Separate instances can share a durable key. Order them together but never fold their saves. */
+    void submitOrderedSave(ExecutorService executor, Object entityKey, Object object, Runnable save) {
+        Objects.requireNonNull(entityKey, "entityKey");
+        submit(executor, entityKey, true, Objects.requireNonNull(object, "object"), save);
     }
 
     private void submit(
-            ExecutorService executor, Object entityKey, boolean capped, Runnable runnable) {
+            ExecutorService executor,
+            Object entityKey,
+            boolean capped,
+            Object saveSource,
+            Runnable runnable) {
         Objects.requireNonNull(runnable, "task");
         WriteTask task;
         boolean dispatch;
@@ -101,21 +134,32 @@ public final class DatabaseWriterManager {
             if (!pools.containsValue(executor) || executor.isShutdown()) {
                 throw new RejectedExecutionException("Database writer is unavailable");
             }
-            if (capped
-                    && entityKey != null
-                    && ordered.containsKey(entityKey)
-                    && orderedOutstanding >= orderedCapacity) {
-                throw new RejectedExecutionException("Ordered database write capacity is full");
+            var queue = entityKey == null ? null : ordered.get(entityKey);
+            if (queue != null) {
+                // The worker takes this same lock before reading the live object. Once it starts,
+                // changes need a successor. Only inspect the tail so a delete always splits saves.
+                var tail = queue.getLast();
+                if (saveSource != null
+                        && tail.saveSource == saveSource
+                        && tail.executor == executor
+                        && !tail.running) {
+                    return;
+                }
+                if (capped && orderedOutstanding >= orderedCapacity) {
+                    throw new RejectedExecutionException("Ordered database write capacity is full");
+                }
             }
-            task = new WriteTask(executor, entityKey, runnable);
+            task = new WriteTask(executor, entityKey, saveSource, runnable);
             outstanding.add(task);
-            if (entityKey == null) {
-                dispatch = true;
-            } else {
-                var queue = ordered.computeIfAbsent(entityKey, ignored -> new ArrayDeque<>());
-                dispatch = queue.isEmpty();
+            dispatch = queue == null;
+            if (entityKey != null) {
+                if (dispatch) {
+                    queue = new ArrayDeque<>(2); // Usually just the head and one pending save.
+                    ordered.put(entityKey, queue);
+                } else {
+                    orderedOutstanding++;
+                }
                 queue.addLast(task);
-                if (!dispatch) orderedOutstanding++;
             }
         } finally {
             lifecycle.unlock();
@@ -324,13 +368,16 @@ public final class DatabaseWriterManager {
     private final class WriteTask implements Runnable {
         private final ExecutorService executor;
         private final Object entityKey;
+        private final Object saveSource;
         private final Runnable operation;
         private boolean running;
         private boolean cancelled;
 
-        private WriteTask(ExecutorService executor, Object entityKey, Runnable operation) {
+        private WriteTask(
+                ExecutorService executor, Object entityKey, Object saveSource, Runnable operation) {
             this.executor = executor;
             this.entityKey = entityKey;
+            this.saveSource = saveSource;
             this.operation = operation;
         }
 

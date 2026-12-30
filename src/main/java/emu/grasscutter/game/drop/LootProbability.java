@@ -1,10 +1,14 @@
 package emu.grasscutter.game.drop;
 
+import emu.grasscutter.game.drop.LootRecursionSafety.Graph.Node;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -23,7 +27,7 @@ final class LootProbability {
 
     @FunctionalInterface
     interface Law {
-        Poly evaluate(Function<LootRecursionSafety.Graph.Node, Poly> children, int bound);
+        Poly evaluate(Function<Node, Poly> children, int bound);
     }
 
     static Law empty() {
@@ -41,22 +45,25 @@ final class LootProbability {
 
     static Law choice(List<Law> branches, List<BigDecimal> weights) {
         BigDecimal sum = weights.stream().reduce(ZERO, BigDecimal::add);
+        // The weights are fixed for every depth and node-count iteration.
+        var normalized = new BigDecimal[weights.size()];
+        for (int i = 0; i < weights.size(); i++) {
+            var weight = weights.get(i);
+            if (weight.signum() != 0) normalized[i] = weight.divide(sum, LOWER);
+        }
         return (children, bound) -> {
             Poly result = Poly.zero(bound);
             for (int i = 0; i < branches.size(); i++) {
-                if (weights.get(i).signum() == 0) continue;
-                result =
-                        result.add(
-                                branches.get(i)
-                                        .evaluate(children, bound)
-                                        .scale(weights.get(i).divide(sum, LOWER)));
+                if (normalized[i] == null) continue;
+                var term = branches.get(i).evaluate(children, bound);
+                result = result.add(term.scale(normalized[i]));
             }
             return result;
         };
     }
 
     /** The selected type is fixed for all repetitions; each pool execution is independent. */
-    static Law repeat(LootRecursionSafety.Graph.Node child, Object rawCount) {
+    static Law repeat(Node child, Object rawCount) {
         String text = rawCount == null ? "1" : rawCount.toString().trim();
         if (text.contains(":") || text.contains(",")) {
             var counts = WeightedChoice.parse(text, "count", Integer::parseInt);
@@ -75,11 +82,11 @@ final class LootProbability {
             String[] range = text.split("[~;]", -1);
             int low = Integer.parseInt(range[0]), high = Integer.parseInt(range[1]);
             if (high == 0) return empty();
+            long width = (long) high - low + 1;
+            var probability = ONE.divide(BigDecimal.valueOf(width), LOWER);
             return (children, bound) -> {
                 Poly p = children.apply(child);
-                return p.power(low)
-                        .multiply(p.powerSum((long) high - low + 1))
-                        .scale(ONE.divide(BigDecimal.valueOf((long) high - low + 1), LOWER));
+                return p.power(low).multiply(p.powerSum(width)).scale(probability);
             };
         }
         int count = Integer.parseInt(text);
@@ -90,9 +97,8 @@ final class LootProbability {
     record Tails(BigDecimal nodes, BigDecimal depth) {}
 
     static Map<String, Tails> verify(
-            List<List<LootRecursionSafety.Graph.Node>> components,
-            Map<String, LootRecursionSafety.Graph.Node> roots) {
-        var totals = new IdentityHashMap<LootRecursionSafety.Graph.Node, Poly>();
+            List<List<Node>> components, Map<String, Node> roots) {
+        var totals = new IdentityHashMap<Node, Poly>();
         // Dependency components precede callers. In a cycle, each iteration adds
         // at least one total node, so 100 iterations recover all coefficients <=100.
         for (var component : components) {
@@ -101,7 +107,7 @@ final class LootProbability {
                     component.size() > 1
                             || component.getFirst().children.containsKey(component.getFirst());
             for (int iteration = 0; iteration < (cyclic ? NODE_BOUND : 1); iteration++) {
-                var next = new IdentityHashMap<LootRecursionSafety.Graph.Node, Poly>();
+                var next = new IdentityHashMap<Node, Poly>();
                 boolean unchanged = true;
                 for (var node : component) {
                     Poly result = node.law.evaluate(totals::get, NODE_BOUND).shift();
@@ -112,27 +118,51 @@ final class LootProbability {
                 if (unchanged) break;
             }
         }
-        var heights = new IdentityHashMap<LootRecursionSafety.Graph.Node, Poly>();
-        for (var component : components) for (var node : component) heights.put(node, Poly.zero(0));
-        for (int depth = 1; depth <= DEPTH_BOUND; depth++) {
-            var next = new IdentityHashMap<LootRecursionSafety.Graph.Node, Poly>();
-            for (var component : components)
-                for (var node : component) {
-                    next.put(node, node.law.evaluate(heights::get, 0));
-                }
-            heights = next;
-        }
-        var report = new java.util.LinkedHashMap<String, Tails>();
+        var heights = depthProbabilities(components);
+        var report = new LinkedHashMap<String, Tails>();
         for (var root : roots.entrySet()) {
-            report.put(
-                    root.getKey(),
-                    new Tails(
-                            totals.get(root.getValue()).tail(),
-                            heights.get(root.getValue()).tail()));
-            check(root.getKey(), "P(N > " + NODE_BOUND + ")", totals.get(root.getValue()).tail());
-            check(root.getKey(), "P(H > " + DEPTH_BOUND + ")", heights.get(root.getValue()).tail());
+            var node = root.getValue();
+            var tails = new Tails(totals.get(node).tail(), heights.get(node).tail());
+            report.put(root.getKey(), tails);
+            check(root.getKey(), "P(N > " + NODE_BOUND + ")", tails.nodes());
+            check(root.getKey(), "P(H > " + DEPTH_BOUND + ")", tails.depth());
         }
         return Map.copyOf(report);
+    }
+
+    /**
+     * A node's depth probability only depends on its children at the previous depth.
+     * Revisit callers of changed children, publishing all changes together after each
+     * round. Updating in place would advance chains and cycles more than one level.
+     */
+    static Map<Node, Poly> depthProbabilities(List<List<Node>> components) {
+        var heights = new IdentityHashMap<Node, Poly>();
+        var callers = new IdentityHashMap<Node, List<Node>>();
+        var pending = new LinkedHashSet<Node>();
+        var zero = Poly.zero(0);
+        for (var component : components) {
+            for (var node : component) {
+                heights.put(node, zero);
+                pending.add(node);
+                for (var child : node.children.keySet()) {
+                    callers.computeIfAbsent(child, ignored -> new ArrayList<>()).add(node);
+                }
+            }
+        }
+        for (int depth = 1; depth <= DEPTH_BOUND && !pending.isEmpty(); depth++) {
+            var changes = new IdentityHashMap<Node, Poly>();
+            var next = new LinkedHashSet<Node>();
+            for (var node : pending) {
+                var value = node.law.evaluate(heights::get, 0);
+                // Keep BigDecimal scale as well as value identical to a full sweep.
+                if (Arrays.equals(value.coefficients, heights.get(node).coefficients)) continue;
+                changes.put(node, value);
+                next.addAll(callers.getOrDefault(node, List.of()));
+            }
+            heights.putAll(changes);
+            pending = next;
+        }
+        return heights;
     }
 
     private static void check(String root, String metric, BigDecimal upper) {
@@ -154,11 +184,15 @@ final class LootProbability {
         final int bound;
         final BigDecimal[] coefficients;
 
-        Poly(int bound, BigDecimal[] coefficients) {
+        // All callers pass freshly allocated arrays. Copy only when trimming trailing zeros.
+        private Poly(int bound, BigDecimal[] coefficients) {
             this.bound = bound;
             int length = coefficients.length;
             while (length > 1 && coefficients[length - 1].signum() == 0) length--;
-            this.coefficients = Arrays.copyOf(coefficients, length);
+            this.coefficients =
+                    length == coefficients.length
+                            ? coefficients
+                            : Arrays.copyOf(coefficients, length);
         }
 
         static Poly zero(int bound) {

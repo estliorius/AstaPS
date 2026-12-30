@@ -9,6 +9,7 @@
 !tools/**
 !lib/
 !lib/**
+!LICENSE
 !build.gradle
 !settings.gradle
 !gradle.properties

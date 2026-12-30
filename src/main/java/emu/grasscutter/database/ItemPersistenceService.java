@@ -24,9 +24,10 @@ final class ItemPersistenceService {
 
     void save(GameItem item) {
         var id = item.ensurePersistenceId();
-        writers.submitOrdered(
+        writers.submitOrderedSave(
                 executor,
                 id,
+                item,
                 () -> {
                     // A pending save observes mutable item state. Never upsert a consumed item.
                     if (item.getCount() > 0 && item.getOwnerId() > 0) save.accept(item);

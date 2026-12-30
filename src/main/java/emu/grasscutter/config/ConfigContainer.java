@@ -3,7 +3,6 @@ package emu.grasscutter.config;
 import static emu.grasscutter.Grasscutter.*;
 
 import ch.qos.logback.classic.Level;
-import com.google.gson.JsonObject;
 import com.google.gson.annotations.SerializedName;
 import emu.grasscutter.Grasscutter;
 import emu.grasscutter.utils.*;
@@ -38,7 +37,7 @@ public class ConfigContainer {
      * Version 17 - 'gameOptions.unlockAllOpenStatesOnLogin' controls optional login feature unlock.
      * Version 18 - 'gameOptions.mapFogEnabled' controls exploration fog (enabled by default).
      */
-    private static int version() {
+    static int version() {
         return 18;
     }
 
@@ -59,46 +58,17 @@ public class ConfigContainer {
         return merged;
     }
 
-    /** Attempts to update the server's existing configuration. */
+    /** Gson already supplied defaults for omitted fields. Only version-specific work remains. */
+    boolean migrate() {
+        if (version >= version()) return false;
+        server.threadPools = mergeThreadPoolDefaults(server.threadPools);
+        version = version();
+        return true;
+    }
+
+    /** Retained for plugins that request migration of the running configuration. */
     public static void updateConfig() {
-        try { // Check if the server is using a legacy config.
-            var configObject =
-                    JsonUtils.loadToClass(Grasscutter.configFile.toPath(), JsonObject.class);
-            if (!configObject.has("version")) {
-                Grasscutter.getLogger().info("Updating legacy config...");
-                Grasscutter.saveConfig(null);
-            }
-        } catch (Exception ignored) {
-        }
-
-        var existing = config.version;
-        var latest = version();
-
-        if (existing == latest) return;
-
-        // Create a new configuration instance.
-        var updated = new ConfigContainer();
-        // Update all configuration fields.
-        var fields = ConfigContainer.class.getDeclaredFields();
-        Arrays.stream(fields)
-                .forEach(field -> {
-                    try {
-                        field.set(updated, field.get(config));
-                    } catch (Exception exception) {
-                        Grasscutter.getLogger()
-                                .error("Failed to update a configuration field.", exception);
-                    }
-                });
-
-        updated.server.threadPools = mergeThreadPoolDefaults(updated.server.threadPools);
-        updated.version = version();
-
-        try { // Save configuration and reload.
-            Grasscutter.saveConfig(updated);
-            Grasscutter.loadConfig();
-        } catch (Exception exception) {
-            Grasscutter.getLogger().warn("Failed to save the updated configuration.", exception);
-        }
+        if (config.migrate()) Grasscutter.saveConfig(config);
     }
 
     public Structure folderStructure = new Structure();

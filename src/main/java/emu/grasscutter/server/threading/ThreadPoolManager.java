@@ -1,6 +1,8 @@
 package emu.grasscutter.server.threading;
 
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -65,15 +67,29 @@ public final class ThreadPoolManager {
     public void resize(String name, int corePoolSize, int maximumPoolSize) {
         this.get(name)
                 .ifPresent(pool -> {
-                    if (maximumPoolSize < corePoolSize)
+                    if (corePoolSize < 0 || maximumPoolSize <= 0 || maximumPoolSize < corePoolSize)
                         throw new IllegalArgumentException(
-                                "maximumPoolSize must be >= corePoolSize");
-                    ThreadPoolExecutor executor = pool.asThreadPoolExecutor();
-                    // Maximum first: setCorePoolSize rejects a core above the current
-                    // maximum, so raising both in the other order would throw.
-                    executor.setMaximumPoolSize(maximumPoolSize);
-                    executor.setCorePoolSize(corePoolSize);
+                                "Require 0 <= corePoolSize <= maximumPoolSize and a positive maximum");
+                    var executor = pool.asThreadPoolExecutor();
+                    // Both setters validate against the other limit. Preserve core <= max
+                    // even between the two calls when shrinking below the previous core.
+                    synchronized (executor) {
+                        if (maximumPoolSize < executor.getCorePoolSize()) {
+                            executor.setCorePoolSize(corePoolSize);
+                            executor.setMaximumPoolSize(maximumPoolSize);
+                        } else {
+                            executor.setMaximumPoolSize(maximumPoolSize);
+                            executor.setCorePoolSize(corePoolSize);
+                        }
+                    }
                 });
+    }
+
+    public List<ThreadPoolSnapshot> snapshots() {
+        return pools.values().stream()
+                .map(this::snapshot)
+                .sorted(Comparator.comparing(ThreadPoolSnapshot::name))
+                .toList();
     }
 
     public ThreadPoolSnapshot snapshot(ManagedThreadPool pool) {
@@ -83,25 +99,56 @@ public final class ThreadPoolManager {
         int queueSize = executor.getQueue().size();
         int queueCapacity =
                 remainingCapacity == Integer.MAX_VALUE ? -1 : queueSize + remainingCapacity;
-        ThreadPoolDiagnosis diagnosis = diagnose(executor, queueCapacity, queueSize, stats);
+        // Read each live counter once: the verdict should describe the numbers we return.
+        int core = executor.getCorePoolSize();
+        int max = executor.getMaximumPoolSize();
+        int active = executor.getActiveCount();
+        long rejected = stats.rejectedTasks();
+        long failed = stats.failedTasks();
+        long average = stats.averageExecutionMillis();
+        double ratio = queueCapacity <= 0 ? 0D : (double) queueSize / queueCapacity;
+        ThreadPoolHealth health;
+        ThreadPoolDiagnosis diagnosis;
+        if (rejected > 0) {
+            health = ThreadPoolHealth.DANGER;
+            diagnosis = ThreadPoolDiagnosis.REJECTED_TASKS;
+        } else if (average >= SLOW_TASK_MILLIS) {
+            health = ThreadPoolHealth.DANGER;
+            diagnosis = ThreadPoolDiagnosis.SLOW_TASKS;
+        } else if (ratio >= 0.7D) {
+            health = ratio >= 0.9D ? ThreadPoolHealth.DANGER : ThreadPoolHealth.WARNING;
+            diagnosis = ThreadPoolDiagnosis.QUEUE_BACKLOG;
+        } else if (active >= max) {
+            health = ThreadPoolHealth.WARNING;
+            diagnosis = ThreadPoolDiagnosis.THREADS_SATURATED;
+        } else if (failed > 0) {
+            health = ThreadPoolHealth.WARNING;
+            diagnosis = ThreadPoolDiagnosis.FAILING_TASKS;
+        } else if (ratio >= 0.4D || (active > 0 && active >= core)) {
+            health = ThreadPoolHealth.BUSY;
+            diagnosis = ThreadPoolDiagnosis.ELEVATED_LOAD;
+        } else {
+            health = ThreadPoolHealth.NORMAL;
+            diagnosis = ThreadPoolDiagnosis.NONE;
+        }
         return new ThreadPoolSnapshot(
                 pool.getConfig().name(),
                 pool.getConfig().type(),
                 pool.getCreatedAtMillis(),
                 lifecycle(executor),
-                executor.getCorePoolSize(),
-                executor.getMaximumPoolSize(),
+                core,
+                max,
                 executor.getPoolSize(),
-                executor.getActiveCount(),
+                active,
                 queueSize,
                 queueCapacity,
-                executor.getCompletedTaskCount(),
+                stats.completedTasks(),
                 stats.submittedTasks(),
-                stats.failedTasks(),
-                stats.rejectedTasks(),
-                stats.averageExecutionMillis(),
+                failed,
+                rejected,
+                average,
                 stats.maxExecutionMillis(),
-                health(executor, queueCapacity, queueSize, stats),
+                health,
                 diagnosis);
     }
 
@@ -110,41 +157,5 @@ public final class ThreadPoolManager {
         if (executor.isTerminating()) return "TERMINATING";
         if (executor.isShutdown()) return "SHUTDOWN";
         return "RUNNING";
-    }
-
-    /** An unbounded queue has no ratio to report, so it never contributes to the verdict. */
-    private static double queueRatio(int capacity, int size) {
-        return capacity <= 0 ? 0D : (double) size / capacity;
-    }
-
-    private static ThreadPoolHealth health(
-            ThreadPoolExecutor executor, int capacity, int size, ThreadPoolStats stats) {
-        double ratio = queueRatio(capacity, size);
-        boolean saturated =
-                executor.getMaximumPoolSize() > 0
-                        && executor.getActiveCount() >= executor.getMaximumPoolSize();
-        if (stats.rejectedTasks() > 0
-                || ratio >= 0.9D
-                || stats.averageExecutionMillis() >= SLOW_TASK_MILLIS)
-            return ThreadPoolHealth.DANGER;
-        if (stats.failedTasks() > 0 || ratio >= 0.7D || saturated) return ThreadPoolHealth.WARNING;
-        if (ratio >= 0.4D || executor.getActiveCount() >= executor.getCorePoolSize())
-            return ThreadPoolHealth.BUSY;
-        return ThreadPoolHealth.NORMAL;
-    }
-
-    private static ThreadPoolDiagnosis diagnose(
-            ThreadPoolExecutor executor, int capacity, int size, ThreadPoolStats stats) {
-        double ratio = queueRatio(capacity, size);
-        if (stats.rejectedTasks() > 0) return ThreadPoolDiagnosis.REJECTED_TASKS;
-        if (stats.averageExecutionMillis() >= SLOW_TASK_MILLIS)
-            return ThreadPoolDiagnosis.SLOW_TASKS;
-        if (ratio >= 0.7D) return ThreadPoolDiagnosis.QUEUE_BACKLOG;
-        if (executor.getActiveCount() >= executor.getMaximumPoolSize())
-            return ThreadPoolDiagnosis.THREADS_SATURATED;
-        if (stats.failedTasks() > 0) return ThreadPoolDiagnosis.FAILING_TASKS;
-        return health(executor, capacity, size, stats) == ThreadPoolHealth.NORMAL
-                ? ThreadPoolDiagnosis.NONE
-                : ThreadPoolDiagnosis.ELEVATED_LOAD;
     }
 }

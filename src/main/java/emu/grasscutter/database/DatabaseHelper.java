@@ -32,12 +32,9 @@ import emu.grasscutter.server.threading.ThreadPoolType;
 import emu.grasscutter.utils.objects.Returnable;
 import io.netty.util.concurrent.FastThreadLocalThread;
 import java.time.Duration;
-import java.util.Collections;
 import java.util.ConcurrentModificationException;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -98,31 +95,6 @@ public final class DatabaseHelper {
 
     public static final int GROUP_QUEUE_CAPACITY =
             Math.min(Math.max(AVAILABLE_PROCESSORS * 512, 1024), 8192);
-
-    /**
-     * Group instances with a save already queued, so a second save for the same instance is folded
-     * into the pending one.
-     *
-     * <p>Scene scripts call cacheGadgetState and setCached constantly, and without this the same
-     * instance is queued hundreds of times a second for writes that all produce the same document.
-     * That alone keeps the group pool saturated on an otherwise idle server.
-     *
-     * <p>Membership is by object identity and is cleared before the write runs, not after, so a
-     * change made while the write is in flight queues a fresh save rather than being dropped.
-     */
-    private static final Set<SceneGroupInstance> pendingGroupSaves =
-            Collections.newSetFromMap(new ConcurrentHashMap<>());
-
-    /**
-     * Objects with a save already queued on the default pool.
-     *
-     * <p>A save writes the object as it is when the write runs, so a second one queued behind the
-     * first has nothing left to write. Without this, work that touches an object repeatedly queues
-     * a write every time: {@code /give all} alone put over a thousand avatar saves on a queue that
-     * holds 1024, and the server then turned players away as overloaded for minutes afterwards.
-     */
-    private static final Set<Object> pendingDefaultSaves =
-            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
     private static int coreThreads(int divisor) {
         return Math.max(1, AVAILABLE_PROCESSORS / divisor);
@@ -214,7 +186,7 @@ public final class DatabaseHelper {
                     databaseThreadFactory("database-item"),
                     new ThreadPoolExecutor.AbortPolicy());
 
-    /** Driven by scene scripts, which is why the dedup above matters. */
+    /** Scene scripts frequently save the same instance. The writer folds queued saves together. */
     @Getter
     private static final ExecutorService eventExecutorGroup =
             new ManagedThreadPoolExecutor(
@@ -456,69 +428,18 @@ public final class DatabaseHelper {
         if (object instanceof GameItem gameItem) {
             itemWrites.save(gameItem);
         } else if (object instanceof SceneGroupInstance groupInstance) {
-            submitGroupSave(groupInstance);
+            databaseWriters.submitSave(
+                    eventExecutorGroup, groupInstance, () -> saveWithRetry(groupInstance));
         } else if (object instanceof Account account) {
             submitAccountSave(account, () -> saveWithRetry(account));
         } else {
-            submitDefaultSave(object);
+            databaseWriters.submitSave(eventExecutor, object, () -> saveWithRetry(object));
         }
     }
 
-    /**
-     * Orders writes by object identity: a save queued while an earlier one runs must not land first
-     * and leave the older state in the database.
-     */
-    private record SameObject(Object object) {
-        @Override
-        public boolean equals(Object other) {
-            return other instanceof SameObject same && same.object == object;
-        }
-
-        @Override
-        public int hashCode() {
-            return System.identityHashCode(object);
-        }
-    }
-
-    /** Queues a save on the default pool, unless one is already queued for this object. */
-    private static void submitDefaultSave(Object object) {
-        // Already queued: that pending write will pick up this change too.
-        if (!pendingDefaultSaves.add(object)) return;
-
-        try {
-            databaseWriters.submitOrderedUncapped(
-                    eventExecutor,
-                    new SameObject(object),
-                    () -> {
-                        // Cleared before the write, not after: anything changed while this one runs
-                        // has to be able to queue a write of its own.
-                        pendingDefaultSaves.remove(object);
-                        saveWithRetry(object);
-                    });
-        } catch (RuntimeException submitFailed) {
-            // Clear the mark, or a rejected submit would leave this object unable to queue again.
-            pendingDefaultSaves.remove(object);
-            throw submitFailed;
-        }
-    }
-
-    private static void submitGroupSave(SceneGroupInstance groupInstance) {
-        // Already queued: that pending write will pick up this change too.
-        if (!pendingGroupSaves.add(groupInstance)) return;
-
-        try {
-            databaseWriters.submitOrderedUncapped(
-                    eventExecutorGroup,
-                    new SameObject(groupInstance),
-                    () -> {
-                        pendingGroupSaves.remove(groupInstance);
-                        saveWithRetry(groupInstance);
-                    });
-        } catch (RuntimeException submitFailed) {
-            // Clear the mark, or a rejected submit would leave this instance unable to queue again.
-            pendingGroupSaves.remove(groupInstance);
-            throw submitFailed;
-        }
+    private static void deleteGameAsync(Object object) {
+        databaseWriters.submitDelete(
+                eventExecutor, object, () -> DatabaseManager.getGameDatastore().delete(object));
     }
 
     /**
@@ -874,7 +795,7 @@ public final class DatabaseHelper {
     }
 
     public static void deleteFriendship(Friendship friendship) {
-        DatabaseHelper.asyncOperation(() -> DatabaseManager.getGameDatastore().delete(friendship));
+        deleteGameAsync(friendship);
     }
 
     public static Friendship getReverseFriendship(Friendship friendship) {
@@ -935,7 +856,7 @@ public final class DatabaseHelper {
     }
 
     public static void deleteMail(Mail mail) {
-        DatabaseHelper.asyncOperation(() -> DatabaseManager.getGameDatastore().delete(mail));
+        deleteGameAsync(mail);
     }
 
     public static List<GameMainQuest> getAllQuests(Player player) {
@@ -951,7 +872,7 @@ public final class DatabaseHelper {
     }
 
     public static void deleteQuest(GameMainQuest quest) {
-        DatabaseHelper.asyncOperation(() -> DatabaseManager.getGameDatastore().delete(quest));
+        deleteGameAsync(quest);
     }
 
     public static GameHome getHomeByUid(int id) {
