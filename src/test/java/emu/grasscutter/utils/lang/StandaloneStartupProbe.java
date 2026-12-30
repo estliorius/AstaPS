@@ -1,9 +1,12 @@
 package emu.grasscutter.utils.lang;
 
+import emu.grasscutter.database.DatabaseHelper;
 import emu.grasscutter.utils.FileUtils;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.RejectedExecutionException;
 
 /** Runs against the final server JAR in a fresh JVM without JUnit's server bootstrap. */
 public final class StandaloneStartupProbe {
@@ -27,6 +30,19 @@ public final class StandaloneStartupProbe {
         var again = FileUtils.getPathsFromResource("/defaults/data/");
         if (again == null || defaults.size() != again.size()) {
             throw new AssertionError("Cannot reuse the mounted JAR");
+        }
+        // This fresh JVM has never opened a writer or datastore. Neither sampling nor
+        // shutting down an unused service may bootstrap the application or permit late writes.
+        if (DatabaseHelper.writerSnapshot().isPresent()
+                || !DatabaseHelper.shutdownWriters(Duration.ZERO).completed()
+                || DatabaseHelper.writerSnapshot().isPresent()) {
+            throw new AssertionError("Idle shutdown initialized database writers");
+        }
+        try {
+            DatabaseHelper.getEventExecutor();
+            throw new AssertionError("Database writers reopened after shutdown");
+        } catch (RejectedExecutionException expected) {
+            // Admission is permanently closed.
         }
         try (var files = Files.list(Path.of("."))) {
             if (files.findAny().isPresent()) {

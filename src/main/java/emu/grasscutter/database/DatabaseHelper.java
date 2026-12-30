@@ -69,6 +69,7 @@ public final class DatabaseHelper {
 
     // Reading status or a document must not initialize four managed pools or load configuration.
     private static volatile DatabaseWrites activeWrites;
+    private static boolean closedBeforeFirstWrite;
 
     private static DatabaseWrites writes() {
         var active = activeWrites;
@@ -76,6 +77,9 @@ public final class DatabaseHelper {
     }
 
     private static synchronized DatabaseWrites initializeWrites() {
+        if (closedBeforeFirstWrite) {
+            throw new RejectedExecutionException("Database writers shut down");
+        }
         if (activeWrites == null) {
             activeWrites =
                     new DatabaseWrites(
@@ -121,7 +125,19 @@ public final class DatabaseHelper {
     }
 
     public static DatabaseWriterManager.ShutdownResult shutdownWriters(Duration timeout) {
-        return getWriterManager().shutdown(timeout);
+        if (timeout.isNegative()) throw new IllegalArgumentException("Timeout must not be negative");
+        DatabaseWrites active;
+        synchronized (DatabaseHelper.class) {
+            active = activeWrites;
+            if (active == null) {
+                // An idle dispatch node must not register four pools just to stop them.
+                closedBeforeFirstWrite = true;
+                return new DatabaseWriterManager.ShutdownResult(
+                        true, Thread.currentThread().isInterrupted(), List.of());
+            }
+        }
+        // Never hold the initialization monitor while admitted tasks finish nested writes.
+        return active.manager.shutdown(timeout);
     }
 
     /**
