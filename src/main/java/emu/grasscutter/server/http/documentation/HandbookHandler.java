@@ -12,14 +12,15 @@ import io.javalin.config.RoutesConfig;
 import io.javalin.http.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.concurrent.*;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /** Handles requests for the new GM Handbook. */
 public final class HandbookHandler implements Router {
     private String handbook;
     private final boolean serve;
 
-    private final Map<String, Integer> currentRequests = new ConcurrentHashMap<>();
+    private final RequestWindow requests = new RequestWindow(System::nanoTime);
 
     /**
      * Constructor for the handbook router. Enables serving the handbook if the handbook file is
@@ -28,8 +29,8 @@ public final class HandbookHandler implements Router {
     public HandbookHandler() {
         // The handbook is optional - it is skipped by -PskipHandbook - so read it without
         // FileUtils' "Failed to read resource" warning, which fired on every single start
-        this.handbook = readHandbook();
-        this.serve = HANDBOOK.enable && this.handbook.length() > 0;
+        this.handbook = HANDBOOK.enable ? readHandbook() : "";
+        this.serve = !this.handbook.isEmpty();
 
         var server = HANDBOOK.server;
         if (this.serve && server.enforced) {
@@ -39,19 +40,33 @@ public final class HandbookHandler implements Router {
                             .replace("{{DETAILS_PORT}}", String.valueOf(server.port))
                             .replace("{{DETAILS_DISABLE}}", Boolean.toString(!server.canChange));
         }
+    }
 
-        // Create a new task to reset the request count.
-        if (HANDBOOK.limits.enabled) {
-            new Timer()
-                    .scheduleAtFixedRate(
-                            new TimerTask() {
-                                @Override
-                                public void run() {
-                                    currentRequests.clear();
-                                }
-                            },
-                            0,
-                            TimeUnit.SECONDS.toMillis(HANDBOOK.limits.interval));
+    /** One fixed window per handler. No timer thread or callback can outlive the HTTP server. */
+    static final class RequestWindow {
+        private final Map<String, Integer> counts = new HashMap<>();
+        private final LongSupplier clock;
+        private long start;
+
+        RequestWindow(LongSupplier clock) {
+            this.clock = clock;
+            start = clock.getAsLong();
+        }
+
+        synchronized boolean allow(String address, int seconds, int limit) {
+            if (seconds <= 0) return false;
+            long interval = TimeUnit.SECONDS.toNanos(seconds);
+            long elapsed = clock.getAsLong() - start;
+            if (elapsed >= interval) {
+                // Keep fixed boundaries even if no request arrived for several intervals.
+                start += elapsed - elapsed % interval;
+                counts.clear();
+            }
+            int next = counts.getOrDefault(address, 0) + 1;
+            // Preserve the existing rejection threshold, including for concurrent requests.
+            if (next >= limit) return false;
+            counts.put(address, next);
+            return true;
         }
     }
 
@@ -98,18 +113,9 @@ public final class HandbookHandler implements Router {
         if (!limits.enabled) return true;
 
         // Check the request count.
-        var address = Utils.address(ctx);
-        var count = this.currentRequests.getOrDefault(address, 0);
-        if (++count >= limits.maxRequests) {
-            // Respond to the request.
-            ctx.status(429)
-                    .result(JObject.c().add("timestamp", System.currentTimeMillis()).toString());
-            return false;
-        }
-
-        // Update the request count.
-        this.currentRequests.put(address, count);
-        return true;
+        if (requests.allow(Utils.address(ctx), limits.interval, limits.maxRequests)) return true;
+        ctx.status(429).result(JObject.c().add("timestamp", System.currentTimeMillis()).toString());
+        return false;
     }
 
     /**

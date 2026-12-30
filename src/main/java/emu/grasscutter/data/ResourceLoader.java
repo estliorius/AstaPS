@@ -35,7 +35,7 @@ import lombok.*;
 
 public final class ResourceLoader {
 
-    private static final Set<String> loadedResources = new CopyOnWriteArraySet<>();
+    private static final Set<String> loadedResources = ConcurrentHashMap.newKeySet();
     private static boolean loadedAll = false;
 
     public static List<Class<?>> getResourceDefClasses() {
@@ -72,8 +72,9 @@ public final class ResourceLoader {
         return List.copyOf(map.values());
     }
 
+    /** A first HTTP request may race startup. Publish the fully populated tables only once. */
     @SneakyThrows
-    public static void loadAll() {
+    public static synchronized void loadAll() {
         if (loadedAll) return;
         Grasscutter.getLogger().info(translate("messages.status.resources.loading"));
 
