@@ -2,8 +2,8 @@ package emu.grasscutter.server.http.api;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import emu.grasscutter.server.http.api.ServerStatusHandler.HostSample;
-import emu.grasscutter.server.http.api.ServerStatusHandler.HostSampler;
+import emu.grasscutter.server.telemetry.HostSampler;
+import emu.grasscutter.server.telemetry.HostSampler.HostSample;
 import emu.grasscutter.server.threading.JvmDeadlockSnapshot;
 import emu.grasscutter.server.threading.ServerRuntimeSnapshot;
 import java.util.ArrayList;
@@ -14,6 +14,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 class HostSamplerTest {
+    @Test
+    void failedRefreshDoesNotExtendTheDeadlineOfAnExpiredReading() {
+        var clock = new AtomicLong();
+        var scans = new AtomicInteger();
+        var sampler =
+                new HostSampler(
+                        clock::get,
+                        () -> {
+                            if (scans.incrementAndGet() == 2) throw new IllegalStateException();
+                            return MonitorFixture.dispatch().host();
+                        });
+        var first = sampler.get();
+        clock.addAndGet(TimeUnit.SECONDS.toNanos(1));
+        assertThrows(IllegalStateException.class, sampler::get);
+        assertNotSame(first, sampler.get());
+        assertEquals(3, scans.get());
+    }
+
     @Test
     @Timeout(15)
     void concurrentReadersShareOneSampleUntilTheMonotonicDeadline() throws Exception {

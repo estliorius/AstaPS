@@ -23,7 +23,7 @@ public final class ServerStatusDeadlockHealthTest {
     public void detectedDeadlockOverridesEvenExistingDanger() {
         for (var health : List.of("NORMAL", "BUSY", "WARNING", "DANGER")) {
             var response = response(health);
-            ServerStatusHandler.applyDeadlockHealth(
+            StatusJson.applyDeadlockHealth(
                     response,
                     new JvmDeadlockSnapshot(
                             JvmDeadlockSnapshot.Status.DEADLOCK,
@@ -42,7 +42,7 @@ public final class ServerStatusDeadlockHealthTest {
     public void unavailableDetectionCannotClaimNormalOrBusy() {
         for (var health : List.of("NORMAL", "BUSY")) {
             var response = response(health);
-            ServerStatusHandler.applyDeadlockHealth(
+            StatusJson.applyDeadlockHealth(
                     response,
                     new JvmDeadlockSnapshot(
                             JvmDeadlockSnapshot.Status.UNKNOWN,
@@ -61,7 +61,7 @@ public final class ServerStatusDeadlockHealthTest {
         for (var health : List.of("WARNING", "DANGER")) {
             var response = response(health);
             var before = new LinkedHashMap<>(response);
-            ServerStatusHandler.applyDeadlockHealth(
+            StatusJson.applyDeadlockHealth(
                     response,
                     new JvmDeadlockSnapshot(
                             JvmDeadlockSnapshot.Status.UNKNOWN,
@@ -78,7 +78,7 @@ public final class ServerStatusDeadlockHealthTest {
     public void completeClearCheckPreservesExistingHealthFields() {
         var response = response("NORMAL");
         var before = new LinkedHashMap<>(response);
-        ServerStatusHandler.applyDeadlockHealth(
+        StatusJson.applyDeadlockHealth(
                 response,
                 new JvmDeadlockSnapshot(
                         JvmDeadlockSnapshot.Status.CLEAR,

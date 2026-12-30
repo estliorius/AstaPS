@@ -2,6 +2,7 @@ package emu.grasscutter.server;
 
 import static emu.grasscutter.config.Configuration.GAME_INFO;
 
+import dev.morphia.Datastore;
 import emu.grasscutter.Grasscutter;
 import emu.grasscutter.database.DatabaseManager;
 import emu.grasscutter.server.threading.ManagedScheduledThreadPoolExecutor;
@@ -51,7 +52,9 @@ public final class ServerWatchdog {
 
         if (options.enableDatabaseMonitor) {
             var interval = Math.max(1, options.databaseCheckIntervalSeconds);
-            scheduler.scheduleAtFixedRate(
+            // Record an initial observation before the server can advertise readiness.
+            checkDatabase();
+            scheduler.scheduleWithFixedDelay(
                     ServerWatchdog::checkDatabase, interval, interval, TimeUnit.SECONDS);
             Grasscutter.getLogger()
                     .info("[Watchdog] Database monitor started, every {}s.", interval);
@@ -82,9 +85,16 @@ public final class ServerWatchdog {
         return DATABASE_DOWN.get();
     }
 
+    /** A split deployment has a separate account client. Hybrid uses the same store twice. */
+    static void ping(Datastore game, Datastore accounts) {
+        if (game == null || accounts == null) throw new IllegalStateException("Datastore unavailable");
+        game.getDatabase().runCommand(new Document("ping", 1));
+        if (accounts != game) accounts.getDatabase().runCommand(new Document("ping", 1));
+    }
+
     private static void checkDatabase() {
         try {
-            DatabaseManager.getGameDatastore().getDatabase().runCommand(new Document("ping", 1));
+            ping(DatabaseManager.getGameDatastore(), DatabaseManager.getAccountDatastore());
 
             if (DATABASE_DOWN.compareAndSet(true, false)) {
                 Grasscutter.getLogger().info("[Watchdog] Database is back. Resuming.");
@@ -94,13 +104,12 @@ public final class ServerWatchdog {
             if (DATABASE_DOWN.compareAndSet(false, true)) {
                 Grasscutter.getLogger()
                         .error(
-                                "[Watchdog] Database is unreachable. Holding the game tick until it"
-                                        + " returns.",
-                                t);
+                                "[Watchdog] Database unreachable ({}). Holding the game tick until it returns.",
+                                t.getClass().getSimpleName());
             } else {
                 // Already known to be down: one line per check, without the stack trace again.
                 Grasscutter.getLogger()
-                        .error("[Watchdog] Database is still unreachable: {}", t.getMessage());
+                        .error("[Watchdog] Database is still unreachable ({})", t.getClass().getSimpleName());
             }
         }
     }
