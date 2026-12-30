@@ -7,6 +7,7 @@ import ch.qos.logback.classic.*;
 import emu.grasscutter.auth.*;
 import emu.grasscutter.command.*;
 import emu.grasscutter.config.ConfigContainer;
+import emu.grasscutter.config.ConfigFile;
 import emu.grasscutter.data.ResourceLoader;
 import emu.grasscutter.database.*;
 import emu.grasscutter.game.managers.cooking.CookingCompoundManager;
@@ -31,11 +32,13 @@ import emu.grasscutter.utils.*;
 import emu.grasscutter.utils.lang.Language;
 import io.netty.util.concurrent.FastThreadLocalThread;
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.time.Duration;
 import java.util.Calendar;
-import java.util.Comparator;
 import java.util.Locale;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.annotation.Nullable;
 import lombok.*;
 import org.jline.reader.*;
@@ -102,8 +105,6 @@ public final class Grasscutter {
 
         // Load server configuration.
         Grasscutter.loadConfig();
-        // Attempt to update configuration.
-        ConfigContainer.updateConfig();
 
         Grasscutter.getLogger().info("Loading Grasscutter...");
 
@@ -136,7 +137,18 @@ public final class Grasscutter {
 
         // Initialize database.
         DatabaseManager.initialize();
+        try {
+            Runtime.getRuntime().addShutdownHook(new Thread(Grasscutter::onShutdown, "shutdown"));
+            startServers(runMode);
+            Grasscutter.startConsole();
+        } catch (Exception | Error failure) {
+            // A partially started server may have live threads that keep the JVM running.
+            Utils.runAll("Startup cleanup", Grasscutter::onShutdown);
+            throw failure;
+        }
+    }
 
+    private static void startServers(ServerRunMode runMode) throws Exception {
         // Initialize the default systems.
         authenticationSystem = new DefaultAuthentication();
         permissionHandler = new DefaultPermissionHandler();
@@ -170,7 +182,7 @@ public final class Grasscutter {
         }
 
         // Check if the HTTP server should start.
-        var started = config.server.http.startImmediately;
+        var started = runMode != ServerRunMode.GAME_ONLY && config.server.http.startImmediately;
         if (started) {
             Grasscutter.getLogger().info("HTTP server is starting...");
             Grasscutter.startDispatch();
@@ -234,16 +246,30 @@ public final class Grasscutter {
 
         // Enable all plugins.
         pluginManager.enablePlugins();
-
-        // Hook into shutdown event.
-        Runtime.getRuntime().addShutdownHook(new Thread(Grasscutter::onShutdown));
-
-        // Open console.
-        Grasscutter.startConsole();
     }
+
+    private static final AtomicBoolean shuttingDown = new AtomicBoolean();
 
     /** Server shutdown event. */
     private static void onShutdown() {
+        if (!shuttingDown.compareAndSet(false, true)) return;
+        // Stop sources of new work before unloading plugins or draining accepted writes.
+        if (runtimeMonitor != null) runtimeMonitor.shutdownNow();
+        Utils.runAll("Watchdog shutdown", emu.grasscutter.server.ServerWatchdog::stop);
+        if (httpServer != null) Utils.runAll("HTTP shutdown", httpServer::stop);
+        if (dispatchServer != null) {
+            try {
+                dispatchServer.stop(2_000);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException failure) {
+                logger.error("Dispatch shutdown failed.", failure);
+            }
+        }
+        if (gameServer != null && gameServer.getTaskMap() != null) {
+            Utils.runAll("Job shutdown", gameServer.getTaskMap()::shutdown);
+        }
+
         // Disable all plugins.
         if (pluginManager != null) Utils.runAll("Plugin shutdown", pluginManager::disablePlugins);
         // Shutdown the game server.
@@ -260,20 +286,27 @@ public final class Grasscutter {
             }
         } catch (InterruptedException ignored) {
             // Still drain accepted database writes before restoring the shutdown hook's interrupt.
+            Grasscutter.getThreadPool().shutdownNow();
             interrupted = true;
         }
 
         // Stop admission first, then drain every database writer against one shared deadline.
-        var databaseShutdown = DatabaseHelper.shutdownWriters(Duration.ofSeconds(5));
-        if (!databaseShutdown.completed()) {
-            logger.error(
-                    "Database shutdown incomplete: {} active at timeout, {} accepted tasks never started, interrupted={}; pools={}",
-                    databaseShutdown.activeAtTimeoutTaskCount(),
-                    databaseShutdown.notStartedTaskCount(),
-                    databaseShutdown.interrupted(),
-                    databaseShutdown.pools());
+        try {
+            var databaseShutdown = DatabaseHelper.shutdownWriters(Duration.ofSeconds(5));
+            if (!databaseShutdown.completed()) {
+                logger.error(
+                        "Database shutdown incomplete: {} active at timeout, {} accepted tasks never started, interrupted={}; pools={}",
+                        databaseShutdown.activeAtTimeoutTaskCount(),
+                        databaseShutdown.notStartedTaskCount(),
+                        databaseShutdown.interrupted(),
+                        databaseShutdown.pools());
+            }
+        } finally {
+            // The writer drain may have restored an interrupt. Let the driver close first.
+            interrupted |= Thread.interrupted();
+            Utils.runAll("MongoDB client shutdown", DatabaseManager::shutdown);
+            if (interrupted) Thread.currentThread().interrupt();
         }
-        if (interrupted) Thread.currentThread().interrupt();
     }
 
     /** Utility method for starting the: - SDK server - Dispatch server */
@@ -312,7 +345,7 @@ public final class Grasscutter {
     /** Attempts to load the configuration from a file. */
     public static void loadConfig() {
         // Check if config.json exists. If not, we generate a new config.
-        if (!configFile.exists()) {
+        if (Files.notExists(configFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             getLogger()
                     .info("config.json could not be found. Generating a default configuration ...");
             config = createDefaultConfig(System.getenv("ASTAPS_DEFAULT_MONGO_HOST"));
@@ -322,11 +355,12 @@ public final class Grasscutter {
 
         // If the file already exists, we attempt to load it.
         try {
-            config = JsonUtils.loadToClass(configFile.toPath(), ConfigContainer.class);
+            config = ConfigFile.load(configFile.toPath());
         } catch (Exception exception) {
             getLogger()
                     .error(
-                            "There was an error while trying to load the configuration from config.json. Please make sure that there are no syntax errors. If you want to start with a default configuration, delete your existing config.json.");
+                            "Cannot load config.json ({}). Check file access and JSON syntax.",
+                            exception.getClass().getSimpleName());
             System.exit(1);
         }
     }
@@ -339,12 +373,10 @@ public final class Grasscutter {
     public static void saveConfig(@Nullable ConfigContainer config) {
         if (config == null) config = new ConfigContainer();
 
-        try (FileWriter file = new FileWriter(configFile)) {
-            file.write(JsonUtils.encode(config));
-        } catch (IOException ignored) {
-            logger.error("Unable to write to config file.");
-        } catch (Exception e) {
-            logger.error("Unable to save config file.", e);
+        try {
+            ConfigFile.save(configFile.toPath(), config);
+        } catch (IOException | RuntimeException e) {
+            logger.error("Unable to save config.json ({}).", e.getClass().getSimpleName());
         }
     }
 
@@ -497,18 +529,13 @@ public final class Grasscutter {
                 MONITOR_INTERVAL_MINUTES,
                 MONITOR_INTERVAL_MINUTES,
                 TimeUnit.MINUTES);
-        Runtime.getRuntime().addShutdownHook(new Thread(runtimeMonitor::shutdownNow));
     }
 
     /** One pass of the status readout. */
     public static void logRuntimeStatus() {
         try {
             var runtime = ServerRuntimeSnapshot.collect();
-            var pools =
-                    ThreadPoolManager.getInstance().getAll().stream()
-                            .map(ThreadPoolManager.getInstance()::snapshot)
-                            .sorted(Comparator.comparing(ThreadPoolSnapshot::name))
-                            .toList();
+            var pools = ThreadPoolManager.getInstance().snapshots();
             var health = ServerHealthSnapshot.from(runtime, pools);
 
             // Twenty-two lines every three minutes buries everything else in the console, and

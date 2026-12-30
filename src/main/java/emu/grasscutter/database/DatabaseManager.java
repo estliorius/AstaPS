@@ -1,11 +1,9 @@
 package emu.grasscutter.database;
 
-import static com.mongodb.client.model.Filters.eq;
-import static com.mongodb.client.model.Updates.inc;
-import static com.mongodb.client.model.Updates.max;
 import static emu.grasscutter.config.Configuration.DATABASE;
 
 import com.mongodb.MongoCommandException;
+import com.mongodb.MongoException;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.*;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
@@ -16,14 +14,18 @@ import dev.morphia.mapping.*;
 import emu.grasscutter.Grasscutter;
 import emu.grasscutter.Grasscutter.ServerRunMode;
 import emu.grasscutter.game.Account;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 import org.bson.Document;
 
 public final class DatabaseManager {
     private static final int DEFAULT_COUNTER_START = 10_000;
     private static final String PLAYER_UID_COUNTER = "PlayerUid";
     private static final String PLAYER_UID_RESERVATIONS = "player_uid_reservations";
-    private static Datastore gameDatastore;
-    private static Datastore dispatchDatastore;
+    private static volatile Datastore gameDatastore;
+    private static volatile Datastore dispatchDatastore;
+    private static Clients clients;
 
     public static Datastore getGameDatastore() {
         return gameDatastore;
@@ -38,45 +40,86 @@ public final class DatabaseManager {
         return getGameDatastore().getDatabase();
     }
 
-    // Morphia 2.4 deprecated Mapper.map and Datastore.ensureIndexes in favour of config-file driven
-    // mapping, but this project builds its datastores from MapperOptions and maps reflectively
-    // discovered entities at runtime, so the config-file replacement does not apply here.
+    public static synchronized void initialize() {
+        if (clients != null) return;
+        clients =
+                Clients.open(
+                        () -> MongoClients.create(DATABASE.game.connectionUri),
+                        Grasscutter.getRunMode() == ServerRunMode.HYBRID
+                                ? null
+                                : () -> MongoClients.create(DATABASE.server.connectionUri),
+                        DatabaseManager::initializeDatastores);
+    }
+
+    // Morphia 2.4 deprecated reflective mapping, but these entities are discovered at runtime.
     @SuppressWarnings("removal")
-    public static void initialize() {
-        // Initialize
-        MongoClient gameMongoClient = MongoClients.create(DATABASE.game.connectionUri);
-
-        // Set mapper options.
-        MapperOptions mapperOptions =
-                MapperOptions.builder().storeEmpties(true).storeNulls(false).build();
-
-        // Create data store.
-        gameDatastore =
-                Morphia.createDatastore(gameMongoClient, DATABASE.game.collection, mapperOptions);
-
-        // Map classes.
+    private static void initializeDatastores(MongoClient gameClient, MongoClient dispatchClient) {
+        var options = MapperOptions.builder().storeEmpties(true).storeNulls(false).build();
+        var game = Morphia.createDatastore(gameClient, DATABASE.game.collection, options);
         var entities =
                 Grasscutter.reflector.getTypesAnnotatedWith(Entity.class).stream()
                         .filter(DatabaseManager::isMappedEntity)
                         .toArray(Class<?>[]::new);
+        game.getMapper().map(entities);
+        ensureIndexes(game, DATABASE.game.collection);
 
-        gameDatastore.getMapper().map(entities);
+        Datastore dispatch = null;
+        if (dispatchClient != null) {
+            dispatch = Morphia.createDatastore(dispatchClient, DATABASE.server.collection, options);
+            dispatch.getMapper().map(DatabaseCounter.class, Account.class);
+            ensureIndexes(dispatch, DATABASE.server.collection);
+        }
 
-        // Ensure indexes for the game datastore
-        ensureIndexes(gameDatastore);
+        // Do not expose a partially initialized store if mapping or index creation fails.
+        dispatchDatastore = dispatch;
+        gameDatastore = game;
+    }
 
-        if (Grasscutter.getRunMode() != ServerRunMode.HYBRID) {
-            MongoClient dispatchMongoClient = MongoClients.create(DATABASE.server.connectionUri);
+    /** Called after the server has stopped accepting and drained its database writes. */
+    public static synchronized void shutdown() {
+        if (clients == null) return;
+        var owned = clients;
+        clients = null;
+        gameDatastore = null;
+        dispatchDatastore = null;
+        owned.close();
+    }
 
-            dispatchDatastore =
-                    Morphia.createDatastore(
-                            dispatchMongoClient, DATABASE.server.collection, mapperOptions);
-            dispatchDatastore
-                    .getMapper()
-                    .map(new Class<?>[] {DatabaseCounter.class, Account.class});
+    /** One client in hybrid mode, otherwise one per configured datastore. */
+    static final class Clients implements AutoCloseable {
+        private MongoClient game;
+        private MongoClient dispatch;
 
-            // Ensure indexes for dispatch datastore
-            ensureIndexes(dispatchDatastore);
+        static Clients open(
+                Supplier<MongoClient> openGame,
+                Supplier<MongoClient> openDispatch,
+                BiConsumer<MongoClient, MongoClient> initialize) {
+            var owned = new Clients();
+            try {
+                owned.game = openGame.get();
+                if (openDispatch != null) owned.dispatch = openDispatch.get();
+                initialize.accept(owned.game, owned.dispatch);
+                return owned;
+            } catch (RuntimeException | Error failure) {
+                try {
+                    owned.close();
+                } catch (RuntimeException | Error closeFailure) {
+                    if (failure != closeFailure) failure.addSuppressed(closeFailure);
+                }
+                throw failure;
+            }
+        }
+
+        @Override
+        public synchronized void close() {
+            var gameClient = game;
+            var dispatchClient = dispatch;
+            game = null;
+            dispatch = null;
+            // Closing dispatch must not prevent closing game, even when both closes fail.
+            try (gameClient) {
+                if (dispatchClient != null && dispatchClient != gameClient) dispatchClient.close();
+            }
         }
     }
 
@@ -98,27 +141,20 @@ public final class DatabaseManager {
                 || path.contains("test-classes"));
     }
 
-    /**
-     * Ensures the database indexes exist and rebuilds them if there is an error with them
-     *
-     * @param datastore The datastore to ensure indexes on
-     */
+    /** Index conflicts require a targeted migration. Never remove unrelated or custom indexes. */
     @SuppressWarnings("removal") // See initialize(); indexes are applied after mapping at runtime.
-    private static void ensureIndexes(Datastore datastore) {
+    static void ensureIndexes(Datastore datastore, String databaseName) {
         try {
             datastore.ensureIndexes();
         } catch (MongoCommandException e) {
-            Grasscutter.getLogger().info("Mongo index error: ", e);
-            // Duplicate index error
-            if (e.getCode() == 85) {
-                // Drop all indexes and re add them
-                MongoIterable<String> collections = datastore.getDatabase().listCollectionNames();
-                for (String name : collections) {
-                    datastore.getDatabase().getCollection(name).dropIndexes();
-                }
-                // Add back indexes
-                datastore.ensureIndexes();
-            }
+            if (e.getCode() != 85 && e.getCode() != 86) throw e;
+            throw new IllegalStateException(
+                    "MongoDB index conflict in database '"
+                            + databaseName
+                            + "'. Inspect the conflicting index with getIndexes() and reconcile its"
+                            + " keys and options before restarting. No indexes were dropped. "
+                            + e.getErrorMessage(),
+                    e);
         }
     }
 
@@ -140,29 +176,39 @@ public final class DatabaseManager {
         }
 
         var counters = datastore.getDatabase().getCollection("counters");
-        try {
-            counters.insertOne(new Document("_id", counterName).append("count", (long) floor));
-        } catch (MongoWriteException e) {
-            if (!isDuplicateKey(e)) throw e;
-        }
+        // A missing count is valid only for an upsert's new document. Existing records must have
+        // a scalar integer with room for one more ID. Mongo's $type can also match array elements.
+        var validCount =
+                new Document("$type", List.of("int", "long"))
+                        .append("$not", new Document("$type", "array"))
+                        .append("$gte", 0)
+                        .append("$lt", Integer.MAX_VALUE);
+        var filter = new Document("_id", counterName).append("count", validCount);
+        var base = new Document("$max", List.of("$count", (long) floor));
+        var next = new Document("$add", List.of(base, 1L));
+        var update = List.of(new Document("$set", new Document("count", next)));
+        var options =
+                new FindOneAndUpdateOptions().upsert(true).returnDocument(ReturnDocument.AFTER);
 
-        // Old installations may have a counter behind already-created documents. Raising it first
-        // makes migration safe without ever decreasing a counter another process has advanced.
-        counters.updateOne(eq("_id", counterName), max("count", (long) floor));
-        var counter =
-                counters.findOneAndUpdate(
-                        eq("_id", counterName),
-                        inc("count", 1L),
-                        new FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER));
-        if (counter == null || !(counter.get("count") instanceof Number number)) {
+        Document counter;
+        try {
+            counter = counters.findOneAndUpdate(filter, update, options);
+        } catch (MongoException e) {
+            if (e.getCode() != 11000) throw e;
+            // Another process may have inserted this key concurrently. Retry only an update:
+            // an exhausted or malformed counter also collides on _id and must never be reset.
+            counter = counters.findOneAndUpdate(filter, update, options.upsert(false));
+            if (counter == null) {
+                throw new IllegalStateException("Invalid or exhausted counter " + counterName, e);
+            }
+        }
+        if (counter == null
+                || !(counter.get("count") instanceof Long reserved)
+                || reserved <= floor
+                || reserved > Integer.MAX_VALUE) {
             throw new IllegalStateException("Could not reserve id from counter " + counterName);
         }
-
-        long reserved = number.longValue();
-        if (reserved <= 0 || reserved > Integer.MAX_VALUE) {
-            throw new IllegalStateException("Id counter exhausted for " + counterName);
-        }
-        return (int) reserved;
+        return reserved.intValue();
     }
 
     private static boolean isDuplicateKey(MongoWriteException e) {

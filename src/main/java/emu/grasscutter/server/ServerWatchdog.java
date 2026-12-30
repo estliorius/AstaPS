@@ -26,14 +26,13 @@ import org.bson.Document;
  */
 public final class ServerWatchdog {
     private static final AtomicBoolean DATABASE_DOWN = new AtomicBoolean(false);
-    private static final AtomicBoolean STARTED = new AtomicBoolean(false);
 
     private static ScheduledExecutorService scheduler;
 
     private ServerWatchdog() {}
 
-    public static void start() {
-        if (!STARTED.compareAndSet(false, true)) return;
+    public static synchronized void start() {
+        if (scheduler != null) return;
 
         var options = GAME_INFO.watchdog;
         if (!options.enableDatabaseMonitor && !options.enableAutoRestart) return;
@@ -68,8 +67,14 @@ public final class ServerWatchdog {
                                     + " something must be configured to start it again.",
                             interval);
         }
+    }
 
-        Runtime.getRuntime().addShutdownHook(new Thread(scheduler::shutdownNow));
+    public static synchronized void stop() {
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+            scheduler = null;
+        }
+        DATABASE_DOWN.set(false);
     }
 
     /** Whether the database is currently unreachable. The game tick skips its body while it is. */
@@ -85,6 +90,7 @@ public final class ServerWatchdog {
                 Grasscutter.getLogger().info("[Watchdog] Database is back. Resuming.");
             }
         } catch (Throwable t) {
+            if (Thread.currentThread().isInterrupted()) return;
             if (DATABASE_DOWN.compareAndSet(false, true)) {
                 Grasscutter.getLogger()
                         .error(
@@ -116,14 +122,9 @@ public final class ServerWatchdog {
                 }
             }
             Grasscutter.getLogger().info("[Watchdog] Saved {} player(s).", saved);
-
-            try {
-                gameServer.onServerShutdown();
-            } catch (Throwable t) {
-                Grasscutter.getLogger().warn("[Watchdog] Shutdown hook failed.", t);
-            }
         }
 
+        // The main shutdown hook owns logout and writer drain, including timed restarts.
         Grasscutter.getLogger().info("[Watchdog] Exiting for restart.");
         System.exit(0);
     }
