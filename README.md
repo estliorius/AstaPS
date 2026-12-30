@@ -41,17 +41,24 @@ Check the build without starting a server or creating a configuration file.
 
 ```sh
 java -jar grasscutter-7.3.0.jar --version
-./gradlew test persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
+./gradlew test checkArchitecture persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
 ```
 
 The checks run in isolated directories under `build/` and need only JDK 21 and the build dependencies. See [contributing](CONTRIBUTING.md) for MongoDB tests and [server operations and benchmarks (中文)](docs/server-optimization.md) for upgrade notes and measurements.
 
 ### 2. Run
 
-1. Start MongoDB.
-2. Extract the 7.3.0 resource pack into `resources/`.
-3. Run `java -jar grasscutter-7.3.0.jar` once to generate `config.json` (it exits if anything essential is missing).
-4. Start it again. By default, the dispatch server listens on `8088` and the game server listens on `22101`.
+For a new deployment, create `config.json` once. Skip the first command if a configuration already exists. The initializer refuses to overwrite a file. Both inspection commands are read-only.
+
+```sh
+java -jar grasscutter-7.3.0.jar --init-config
+java -jar grasscutter-7.3.0.jar --plan
+java -jar grasscutter-7.3.0.jar --doctor --json
+```
+
+For the default hybrid mode, put the resources in `resources/` before running the checks. Start MongoDB, then run `java -jar grasscutter-7.3.0.jar` from the server directory. HTTP defaults to port `8088` and the game listener to `22101`. Dispatch-only nodes require configured `server.dispatch.regions` and can start without game resources.
+
+The server ships as one JAR. Python 3.10+ is optional for operations. See the Chinese guides to [architecture and upgrades](docs/architecture.md), [health checks and metrics](docs/operations-monitoring.md) and [file backup and restore](docs/astactl.md).
 
 ### 3. Install the Client Patch
 

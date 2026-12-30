@@ -33,4 +33,4 @@
 
 ## 验证
 
-`./gradlew :persistence:compileJava` 单独编译核心模块。`./gradlew :test -PexcludeTags=integration --tests 'emu.grasscutter.database.*'` 验证写入顺序、重试、屏障、快照和资源关闭。准备好本机 MongoDB 后可运行 `./gradlew mongoTest --tests '*DatabaseManagerMongoTest'`，使用回环地址上的临时数据库验证计数器、UID、索引和分页，测试结束后删除临时库。
+`./gradlew :persistence:compileJava` 单独编译核心模块。`./gradlew :test -PexcludeTags=integration --tests 'emu.grasscutter.database.*'` 验证数据库适配层的重试、路由和资源关闭。`./gradlew :persistence:test` 验证写入顺序、屏障、快照和 UID 预留。准备好本机 MongoDB 后可运行 `./gradlew mongoTest --tests '*DatabaseManagerMongoTest'`，使用回环地址上的临时数据库验证计数器、UID、索引和分页，测试结束后删除临时库。

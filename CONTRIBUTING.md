@@ -22,11 +22,23 @@ The wrapper is executable on Linux and macOS. On Windows, use `.\gradlew.bat` fo
 .\gradlew.bat jar -PskipHandbook=1
 
 # Run standalone unit tests (no MongoDB or resources/ required)
-./gradlew test persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
+./gradlew test checkArchitecture persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
 
-# Run a single test class
-./gradlew test --tests "emu.grasscutter.database.DatabaseWriterManagerTest" -PexcludeTags=integration -PskipHandbook=1
+# Compile and test just the six modules and check dependency directions
+./gradlew checkArchitecture
+
+# Select one test in its owning project
+./gradlew :persistence:test --tests "emu.grasscutter.database.DatabaseWriterManagerTest"
+./gradlew :test --tests "emu.grasscutter.config.ConfigFileTest" -PexcludeTags=integration
+
+# Optional Python 3.10+ checks, using only the standard library
+python3 -B -m unittest discover -s tools/astactl/tests -v
+python3 -B tools/smoke-offline.py
 ```
+
+See [architecture and ownership](docs/architecture.md) for module responsibilities. Keep dependencies directed from the application to its libraries. Only `:configuration` may depend on `:runtime` and `:data-io`. Put pure tests in the module that owns the code. The existing root contains tests that need application adapters.
+
+On Linux with Docker and `JAVA_HOME` set to a standalone JDK 21, run `tools/smoke-dispatch.sh` after building the JAR. This starts two temporary MongoDB instances inside a network-isolated container. It checks failed binding, readiness and metrics, database outage and recovery, configuration migration, two normal boots and SIGTERM.
 
 The standalone task uses `build/standalone-test`. It copies the source and table fixtures needed by the suite and removes files left by prior runs. Use `-PuseLocalTestData` only when you deliberately want the test process to use the checkout's configuration and resources. An unfiltered `test` also runs the external server tests from the checkout and needs a configured server. The `persistenceTest` task runs each class that replaces the global datastore in a separate JVM. The `verifyServerJar` task checks the final executable against the actual dependency classes, service providers and license notices.
 

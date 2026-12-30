@@ -41,17 +41,24 @@
 
 ```sh
 java -jar grasscutter-7.3.0.jar --version
-./gradlew test persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
+./gradlew test checkArchitecture persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
 ```
 
 升级前请阅读[服务端优化与验证](docs/server-optimization.md)，了解配置迁移、MongoDB 索引冲突处理、独立数据库测试和性能复测方法。
 
 ### 2. 启动服务端
 
-1. 启动 MongoDB。
-2. 将 7.3.0 资源包解压至 `resources/`。
-3. 运行 `java -jar grasscutter-7.3.0.jar` 一次，自动生成 `config.json`（缺少必要项时会先退出）。
-4. 再次启动。默认调度服务器监听 `8088`，游戏服务器监听 `22101`。
+新部署可以先生成配置，再离线检查。已有配置请跳过第一条命令。`--init-config` 拒绝覆盖现有文件。`--doctor` 和 `--plan` 只读取本地文件。
+
+```sh
+java -jar grasscutter-7.3.0.jar --init-config
+java -jar grasscutter-7.3.0.jar --plan
+java -jar grasscutter-7.3.0.jar --doctor --json
+```
+
+默认混合模式需要在检查前将资源放入 `resources/`。确认 MongoDB 可用后，从运行目录执行 `java -jar grasscutter-7.3.0.jar`。默认 HTTP 端口为 `8088`，游戏端口为 `22101`。仅运行调度服务时无需游戏资源，但需要设置可用的 `server.dispatch.regions`。
+
+参阅[架构、运行模式和升级指南](docs/architecture.md)、[健康检查和监控](docs/operations-monitoring.md)、[文件备份和恢复](docs/astactl.md)。服务端仍使用单个 JAR，运维工具可选装 Python 3.10 及以上版本。
 
 ### 3. 安装客户端补丁
 
