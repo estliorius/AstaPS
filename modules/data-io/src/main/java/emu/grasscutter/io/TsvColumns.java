@@ -42,6 +42,13 @@ final class TsvColumns {
         final Map<String, Column> children = new TreeMap<>();
         final List<Integer> positions = new ArrayList<>(1);
 
+        Column merge(Column other) {
+            positions.addAll(other.positions);
+            positions.sort(null);
+            other.children.forEach((name, child) -> children.merge(name, child, Column::merge));
+            return this;
+        }
+
         String value(List<String> cells) {
             // A later occurrence overrides earlier columns only when nonempty.
             for (int i = positions.size() - 1; i >= 0; i--) {
@@ -83,7 +90,9 @@ final class TsvColumns {
     }
 
     private Value sequence(Column column, Type element, boolean array) {
-        var elements = new TreeMap<Integer, Value>();
+        // "01" and "1" address the same sequence element, but can be distinct map keys.
+        // Merge their paths before binding so both subfields and repeated cells survive.
+        var indexed = new LinkedHashMap<Integer, Column>();
         for (var entry : column.children.entrySet()) {
             int index;
             try {
@@ -91,6 +100,11 @@ final class TsvColumns {
             } catch (NumberFormatException ignored) {
                 continue;
             }
+            indexed.merge(index, entry.getValue(), Column::merge);
+        }
+        var elements = new TreeMap<Integer, Value>();
+        for (var entry : indexed.entrySet()) {
+            int index = entry.getKey();
             if (index < 0 || index >= remainingSlots) {
                 LOG.warn("Ignoring invalid TSV index {}", index);
                 continue;

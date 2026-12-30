@@ -19,6 +19,10 @@ import java.util.stream.Stream;
  */
 public final class TableReader {
     private static final Logger LOG = LoggerFactory.getLogger(TableReader.class);
+    // TSV represents these values as numbers. TSJ historically used the JSON decoder, including
+    // its handling of quoted characters, nulls and out-of-range numbers.
+    private static final Set<Type> JSON_SCALARS =
+            Set.of(char.class, Character.class, byte.class, Byte.class, short.class, Short.class);
     private final BiFunction<String, Type, Object> json;
 
     public TableReader(BiFunction<String, Type, Object> json) {
@@ -57,6 +61,10 @@ public final class TableReader {
         return scalar != null ? scalar : text -> json.apply(text, type);
     }
 
+    private Function<String, Object> tsjParser(Type type) {
+        return JSON_SCALARS.contains(type) ? text -> json.apply(text, type) : parser(type);
+    }
+
     public <T> List<T> readTsv(Path path, Class<T> type) {
         var errors = new Errors();
         List<T> rows = read(path, names -> new TsvColumns(this, names, errors).bind(type));
@@ -79,7 +87,7 @@ public final class TableReader {
                         var field = fields.get(names.get(i));
                         if (field != null)
                             setters.add(
-                                    new Setter<>(i, parser(field.getGenericType()), field::set));
+                                    new Setter<>(i, tsjParser(field.getGenericType()), field::set));
                     }
                     return cells -> {
                         var row = constructor.newInstance();
@@ -122,7 +130,9 @@ public final class TableReader {
             } catch (NoSuchFieldException ignored) {
                 // A constructor parameter need not be backed by a field of the same name.
             }
-            defaults[i] = TableTypes.empty(types[i]);
+            if (!JSON_SCALARS.contains(types[i])
+                    || constructor.getParameterTypes()[i].isPrimitive())
+                defaults[i] = TableTypes.empty(types[i]);
         }
         return header -> {
             var setters = new ArrayList<Setter<Object[]>>();
@@ -131,7 +141,9 @@ public final class TableReader {
                 if (index != null)
                     setters.add(
                             new Setter<>(
-                                    i, parser(types[index]), (args, value) -> args[index] = value));
+                                    i,
+                                    tsjParser(types[index]),
+                                    (args, value) -> args[index] = value));
             }
             return cells -> {
                 var args = defaults.clone();

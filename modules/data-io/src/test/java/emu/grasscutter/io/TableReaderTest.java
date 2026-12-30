@@ -49,6 +49,27 @@ class TableReaderTest {
         }
     }
 
+    static class Indexed {
+        List<Row> children;
+        long[] ids;
+        Map<String, Long> keys;
+    }
+
+    static class SmallScalars {
+        char letter;
+        byte count;
+        Short rating;
+
+        SmallScalars() {}
+
+        @ConstructorProperties({"letter", "count", "rating"})
+        SmallScalars(char letter, byte count, Short rating) {
+            this.letter = letter;
+            this.count = count;
+            this.rating = rating;
+        }
+    }
+
     private Path write(String name, String content) throws IOException {
         return Files.writeString(directory.resolve(name), content);
     }
@@ -72,6 +93,49 @@ class TableReaderTest {
         assertEquals(1L, rows.getLast().id);
         assertArrayEquals(new long[] {0, -2}, rows.getLast().ids);
         assertEquals(Mode.FIRST, rows.getLast().mode);
+    }
+
+    @Test
+    void equivalentIndicesMergeSubfieldsAndKeepLastNonemptyCellInSourceOrder() throws IOException {
+        var path =
+                write(
+                        "indices.tsv",
+                        "children.01.id\tchildren.1.label\tids.1\tids.01\tkeys.01\tkeys.1\n"
+                                + "7\tfirst\t3\t4\t5\t6\n"
+                                + "8\tsecond\t9\t\n");
+        var rows = reader.readTsv(path, Indexed.class);
+        var first = rows.getFirst();
+        assertEquals(7, first.children.get(1).id);
+        assertEquals("first", first.children.get(1).label);
+        assertArrayEquals(new long[] {0, 4}, first.ids);
+        assertArrayEquals(new long[] {0, 9}, rows.getLast().ids);
+        assertEquals(Map.of("01", 5L, "1", 6L), first.keys);
+    }
+
+    @Test
+    void tsjSmallScalarsUseJsonInFieldAndConstructorModes() throws IOException {
+        var path =
+                write(
+                        "scalars.tsj",
+                        "letter\tcount\trating\n"
+                            + "\"A\"\t\"7\"\t\"123\"\n"
+                            + "\"B\"\t3\t\n"
+                            + "\"C\"\t4\t100000\n");
+        for (var rows :
+                List.of(
+                        reader.readTsj(path, SmallScalars.class),
+                        reader.readTsjByConstructor(SmallScalars.class, path).getFirst())) {
+            assertEquals('A', rows.getFirst().letter);
+            assertEquals(7, rows.getFirst().count);
+            assertEquals((short) 123, rows.getFirst().rating);
+            assertNull(rows.get(1).rating);
+            assertNull(rows.get(2));
+        }
+        var tsv = write("scalars.tsv", "letter\tcount\trating\n65.0\t7.0\t123.0\n");
+        var row = reader.readTsv(tsv, SmallScalars.class).getFirst();
+        assertEquals('A', row.letter);
+        assertEquals(7, row.count);
+        assertEquals((short) 123, row.rating);
     }
 
     @Test
