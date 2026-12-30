@@ -1,71 +1,110 @@
 # Docker Guide
 
-Docker Compose provides the build tools, Java 21 runtime, and MongoDB, so Java, MongoDB, and Node.js do not need to be installed on the host. These instructions use Docker Compose v2 and work on Windows, macOS, and Linux. See the [Docker documentation](https://docs.docker.com/get-started/) for installation instructions.
-
-> [!NOTE]
-> Node.js is only needed to build the in-game handbook. The handbook is not required to run the server, and the handbook build process is currently broken.
+Use [Docker Compose v2](https://docs.docker.com/get-started/) on Windows, macOS or Linux. The images supply the build tools, Java 21 and MongoDB. The runtime build skips the optional in-game handbook. The examples below use a POSIX shell from the checkout root.
 
 ## Setup
 
-Create the Compose environment file:
+If you don't already have a `.env` file, copy the template.
 
 ```sh
 cp .env.example .env
 ```
 
-Edit `.env` to choose the Gradle/JDK, Node.js, Java runtime, and MongoDB image tags, or to change published ports. Compose reads `.env` automatically.
-
-On Linux, the containers run as `ASTAPS_UID`:`ASTAPS_GID` (default `1000:1000`) and write to bind-mounted host directories. Set both to your own IDs (`id -u` and `id -g`) and create the directories before the first start; otherwise Docker creates them as root and the server cannot write its config or logs:
+Compose reads image tags, port settings and user IDs from `.env`. On Linux, set `ASTAPS_UID` and `ASTAPS_GID` to the output of `id -u` and `id -g`. The default is `1000:1000`. Create the writable directories before the first start to avoid Docker creating them as root.
 
 ```sh
 mkdir -p docker_volumes/astaps-run docker_volumes/astaps-dev/gradle-cache docker_volumes/astaps-dev/handbook-node-modules
 ```
 
-Docker Desktop on Windows and macOS works with the defaults.
+Docker Desktop on Windows and macOS normally works with the defaults. For game or hybrid mode, supply the required game resources under `resources/` as described in the [project guide](../README.md).
 
-MongoDB is published on `127.0.0.1` only: port `27017` for the run deployment and `27018` for the dev one (`MONGO_RUN_PORT`, `MONGO_DEV_PORT`). Containers reach it by service name, so these ports are only for database tools on the host.
+## Choose which ports to publish
 
-## Compile and Run
+**By default Docker publishes the HTTP and game ports on all host interfaces.** For local use, add this line to `.env` before starting either deployment.
 
-Build the server image (compiling the current checkout) and start it with its own MongoDB:
+```dotenv
+ASTAPS_BIND_ADDRESS=127.0.0.1
+```
+
+This restricts all three application port mappings to IPv4 loopback. Leave the variable empty or unset to retain Docker's default host binding. Supply a host IP without a port. Enclose IPv6 addresses in brackets, for example `[::1]`, on IPv6-capable hosts. When you set this variable, use plain port numbers in the two port settings. The server's HTTP endpoints include [operational metrics and health probes](operations-monitoring.md). Limit access to trusted clients and use a firewall when exposing services.
+
+| Host port setting | Default | Container port | Host binding |
+| --- | --- | --- | --- |
+| `ASTAPS_HTTP_PORT` | 8088 | 8088/TCP | `ASTAPS_BIND_ADDRESS` |
+| `ASTAPS_GAME_PORT` | 22101 | 22101/TCP and UDP | `ASTAPS_BIND_ADDRESS` |
+| `MONGO_RUN_PORT` | 27017 | 27017/TCP | 127.0.0.1 |
+| `MONGO_DEV_PORT` | 27018 | 27017/TCP | 127.0.0.1 |
+
+Changing the host mapping leaves the listener ports and advertised client addresses in `config.json` unchanged. Keep container listeners on a reachable container interface such as `0.0.0.0` for published ports. Binding a listener to `127.0.0.1` **inside** a container makes it private to that container. Recreate the service with `docker compose up -d` after changing host mappings.
+
+Validate the Compose model without starting containers. These checks do not test port availability, file permissions, or server readiness.
+
+```sh
+docker compose config -q
+docker compose --profile dev config -q
+```
+
+## Compile and run
+
+Build the runtime image from the checkout and start it with its own MongoDB.
 
 ```sh
 docker compose up --build
 ```
 
-The server's working files, including `config.json`, are stored in `docker_volumes/astaps-run/`. The `resources/` (read-only) and writable `data/` directories are mounted from the checkout. Protocol definitions and generated files remain in the repository.
+Use `docker compose build astaps-run` to build only. Use `docker compose up -d` to run in the background and `docker compose attach astaps-run` to attach to the foreground Java process when the console is enabled.
 
-On first start, `astaps-run` uses `ASTAPS_DEFAULT_MONGO_HOST` from Compose to generate both MongoDB addresses as `mongodb://mongodb-run:27017`. Changing the published host port does not change this internal address.
+The run services use the project's default network. Both MongoDB services use a local `mongosh --norc` ping as a startup check. Each server service waits for its own MongoDB to report healthy. A successful ping only establishes that MongoDB responds. Check application readiness separately with [astactl](astactl.md) in hybrid or dispatch-only mode. Game-only mode has no HTTP listener.
 
-If an earlier start generated `mongodb://localhost:27017` and you use the bundled MongoDB, stop `astaps-run` and edit `docker_volumes/astaps-run/config.json`. Change the loopback values in `databaseInfo.server.connectionUri` and `databaseInfo.game.connectionUri` to `mongodb://mongodb-run:27017`, then start `astaps-run` again. Keep any custom database addresses. Existing files are not updated automatically.
+| Files | Host location |
+| --- | --- |
+| Run working files, including `config.json` | `docker_volumes/astaps-run/` |
+| Run MongoDB files | `docker_volumes/mongodb-run/` |
+| Development MongoDB files | `docker_volumes/mongodb-dev/` |
+| Runtime resources, read-only | `resources/` |
+| Writable server data shared with the checkout | `data/` |
 
-To start the run deployment without rebuilding:
+On first start, `astaps-run` uses `ASTAPS_DEFAULT_MONGO_HOST` to generate both MongoDB addresses as `mongodb://mongodb-run:27017`. If an earlier installation points to `localhost` and you use the bundled MongoDB, stop `astaps-run` and set both `databaseInfo.server.connectionUri` and `databaseInfo.game.connectionUri` in `docker_volumes/astaps-run/config.json` to `mongodb://mongodb-run:27017`. Preserve any custom database addresses and credentials. Changing published ports does not change internal addresses or rewrite existing settings.
 
-```sh
-docker compose up -d
+## Dispatch-only mode
+
+Configure at least one region in `server.dispatch.regions` in the run configuration before starting with `-dispatch`. To select this mode, save the following as `docker-compose.dispatch.yaml` beside [docker-compose.yaml](../docker-compose.yaml).
+
+```yaml
+services:
+  astaps-run:
+    command: ["-dispatch"]
 ```
 
-To compile without starting services, run `docker compose build astaps-run`; later, `docker compose up -d` starts the compiled image. HTTP is published on port `8088` and the game server on `22101` (TCP/UDP); the exposed ports are defined in [`docker-compose.yaml`](../docker-compose.yaml).
-
-The server image runs Java as its foreground process. With `docker compose up`, the command prompt is interactive; for a detached container, run `docker compose attach astaps-run` to enter command mode.
-
-## Development Shell
-
-Open a development shell with the checkout bind-mounted. The `dev` profile starts a separate MongoDB service (`mongodb-dev`) and keeps its database storage separate from the run deployment. MongoDB files, Gradle's user-home cache, and generated handbook dependencies live under `docker_volumes/astaps-dev/`.
+Include both files in subsequent Compose commands for this deployment.
 
 ```sh
-docker compose --profile dev run --service-ports --rm astaps-dev
+docker compose -f docker-compose.yaml -f docker-compose.dispatch.yaml up -d --build
 ```
 
-Inside the container, the checkout is mounted at `/workspace` and the working directory is set there. Run Gradle as usual (`./gradlew jar -PskipHandbook=1`).
+In this mode, `server.dispatch.bindAddress` and `server.dispatch.bindPort` control a separate internal WebSocket listener, defaulting to `0.0.0.0` and `1111`. Compose does not publish this port on the host. For a trusted game service on the same Docker network, point its `server.dispatch.dispatchUrl` to `ws://astaps-run:1111` and adjust the port if changed. Keep this listener off public networks. A container-local loopback bind prevents other containers from connecting. HTTP and health probes continue to use `server.http.bindAddress` and `server.http.bindPort`. Dispatch-only mode has no game listener even though the base Compose file reserves the game ports.
 
-Gradle's user-home cache persists under `docker_volumes/astaps-dev/gradle-cache`, while project outputs remain in the bind-mounted checkout. The "incompatible/stopped Daemons could not be reused" warning is harmless if Gradle recovers. Keep `config.json` under the checkout root, not inside the container filesystem, when specifying local development paths.
+## Development shell
 
-When running from this shell, set both `databaseInfo.server.connectionUri` and `databaseInfo.game.connectionUri` in the project-root `config.json` to `mongodb://mongodb-dev:27017`. The development profile uses a network alias matching the service name, so the host ports remain available for the run deployment.
+The two `dev` services use a separate project network. They reach each other by service name and do not share the run services' network. Local tools can access the host database ports. Network separation alone does not protect files or services accessible through the host. The development container mounts the entire checkout read-write at `/workspace`, including `docker_volumes/` and `data/`. Use only trusted development code and avoid concurrent writes to the same files.
 
-If Gradle fails in `generateBuildMetadata` because `git rev-parse` exits with code 128, rebuild the development image and start a fresh shell. The container trusts only the mounted checkout at `/workspace`; rebuilding ensures Git trusts the directory:
+For a development shell alongside a running deployment, omit `--service-ports`.
 
 ```sh
-docker compose --profile dev build
-docker compose --profile dev run --service-ports --rm astaps-dev
+docker compose --profile dev run --rm astaps-dev
+```
+
+For a development server reachable from the host, stop `astaps-run` first or choose different host ports for the development command. Both services use the same application port variables. Running `docker compose --profile dev up` selects both pairs and can cause a port conflict.
+
+```sh
+ASTAPS_HTTP_PORT=18088 ASTAPS_GAME_PORT=32101 docker compose --profile dev run --service-ports --rm astaps-dev
+```
+
+Inside the shell, build with `./gradlew jar -PskipHandbook=1`. For the bundled development MongoDB, set both `databaseInfo.server.connectionUri` and `databaseInfo.game.connectionUri` to `mongodb://mongodb-dev:27017` in the checkout's `config.json`. This file persists on the host.
+
+Gradle's user-home cache persists in `docker_volumes/astaps-dev/gradle-cache/` and handbook dependencies in `docker_volumes/astaps-dev/handbook-node-modules/`. Project outputs remain in the checkout. If `generateBuildMetadata` fails with Git exit code 128, rebuild the development image and reopen the shell. The image configures Git to trust the mounted checkout at `/workspace`.
+
+```sh
+docker compose --profile dev build astaps-dev
+docker compose --profile dev run --rm astaps-dev
 ```
