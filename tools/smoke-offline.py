@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -43,6 +44,30 @@ def verify(jar: Path, root: Path) -> None:
     if json.loads(run("--doctor", "--plan", "--json", code=2))["error"] != "USAGE":
         raise RuntimeError("Conflicting options accepted")
 
+    # Separate JVMs race the exclusive-create path. Neither may replace a winner's settings.
+    def initialize(_: int) -> tuple[int, str]:
+        result = subprocess.run(
+            [java, "-jar", str(jar), "--init-config", "--mode=GAME_ONLY", "--json"],
+            cwd=root, text=True, capture_output=True, timeout=20)
+        if result.stderr and sentinel in result.stderr:
+            raise RuntimeError("Configuration initialization printed an operator setting")
+        return result.returncode, result.stdout
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        attempts = sorted(executor.map(initialize, (0, 1)))
+    if ([code for code, _ in attempts] != [0, 1]
+            or json.loads(attempts[0][1]) != {"ok": True, "action": "CONFIG_CREATED"}
+            or json.loads(attempts[1][1]) != {"ok": False, "error": "CONFIG_EXISTS"}):
+        raise RuntimeError("Concurrent initialization did not produce exactly one configuration")
+    target = root / "config.json"
+    if list(root.iterdir()) != [target]:
+        raise RuntimeError("Configuration creation started application services")
+    if os.name == "posix" and target.stat().st_mode & 0o077:
+        raise RuntimeError("Initial configuration is readable by other users")
+    if json.loads(run("--plan", "--json"))["mode"] != "GAME_ONLY":
+        raise RuntimeError("New configuration did not persist the requested mode")
+    run("--init-config", "--json", code=1)
+    run("--init-config", "--doctor", "--json", code=2)
     deployment = root / "deployment"
     deployment.mkdir()
     config = deployment / "custom.json"
@@ -81,4 +106,4 @@ if __name__ == "__main__":
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="astaps-offline-") as temporary:
         verify(options.jar.resolve(strict=True), Path(temporary))
-    print("Version, help, mode selection, ZIP layout, redaction and read-only checks passed")
+    print("Version, exclusive initialization, help, mode selection, ZIP, redaction and read-only checks passed")

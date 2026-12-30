@@ -1,5 +1,7 @@
 package emu.grasscutter.config;
 
+import emu.grasscutter.Grasscutter.ServerRunMode;
+import emu.grasscutter.runtime.StartupPlan;
 import emu.grasscutter.utils.AtomicFiles;
 import emu.grasscutter.utils.JsonUtils;
 import java.io.IOException;
@@ -10,6 +12,27 @@ import org.slf4j.LoggerFactory;
 /** Reads and migrates the same JSON document, without reloading the server's global state. */
 public final class ConfigFile {
     private ConfigFile() {}
+
+    public static ConfigContainer defaults(String mongoHost) {
+        var defaults = new ConfigContainer();
+        if (mongoHost != null && !mongoHost.isBlank()) {
+            String uri = "mongodb://" + mongoHost + ":27017";
+            defaults.databaseInfo.server.connectionUri = uri;
+            defaults.databaseInfo.game.connectionUri = uri;
+        }
+        return defaults;
+    }
+
+    public static void initialize(Path path, StartupPlan.Mode mode) throws IOException {
+        var settings = defaults(System.getenv("ASTAPS_DEFAULT_MONGO_HOST"));
+        settings.server.runMode = ServerRunMode.valueOf(mode.name());
+        create(path, settings);
+    }
+
+    public static void create(Path path, ConfigContainer config) throws IOException {
+        var json = JsonUtils.encode(config);
+        AtomicFiles.create(path, temp -> Files.writeString(temp, json));
+    }
 
     public static ConfigContainer load(Path path) throws IOException {
         var source = ConfigDocument.read(path);

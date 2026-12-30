@@ -32,7 +32,10 @@ class OfflineCommandsTest {
 
     private OptionalInt run(String... arguments) {
         bytes.reset();
-        return OfflineCommands.run(arguments, new PrintStream(bytes, true, StandardCharsets.UTF_8));
+        return OfflineCommands.run(
+                arguments,
+                new PrintStream(bytes, true, StandardCharsets.UTF_8),
+                (file, mode) -> fail("unexpected write"));
     }
 
     private JsonObject check(boolean success, String... arguments) {
@@ -52,6 +55,33 @@ class OfflineCommandsTest {
                         .anyMatch(issue ->
                                 issue.getAsJsonObject().get("code").getAsString().equals(code)),
                 report::toString);
+    }
+
+    @Test
+    void initializationIsExplicitAndNeverCombinedWithInspection() {
+        var args =
+                new String[] {
+                    "--init-config",
+                    "--root=" + root,
+                    "--config=custom.json",
+                    "--mode=game_only",
+                    "--json"
+                };
+        var called = new java.util.concurrent.atomic.AtomicBoolean();
+        var result =
+                OfflineCommands.run(
+                        args,
+                        new PrintStream(bytes, true, StandardCharsets.UTF_8),
+                        (target, mode) -> {
+                            assertEquals(root.resolve("custom.json"), target);
+                            assertEquals("GAME_ONLY", mode.name());
+                            called.set(true);
+                        });
+        assertTrue(called.get());
+        assertEquals(0, result.orElseThrow());
+        assertTrue(bytes.toString(StandardCharsets.UTF_8).contains("CONFIG_CREATED"));
+        assertEquals(2, run("--init-config", "--doctor").orElseThrow());
+        assertEquals(2, run("--init-config", "--plan").orElseThrow());
     }
 
     @Test
@@ -150,6 +180,7 @@ class OfflineCommandsTest {
                 "null",
                 "{\"version\":null}",
                 "{\"version\":1.1}",
+                "{\"version\":-1}",
                 "{\"version\":2147483648}",
                 "{\"version\":20,\"version\":17}",
                 "{\"plugin\":{\"x\":1,\"x\":2}}",

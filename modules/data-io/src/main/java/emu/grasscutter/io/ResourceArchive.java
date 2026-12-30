@@ -15,8 +15,12 @@ public final class ResourceArchive implements AutoCloseable {
         this.archive = archive;
     }
 
+    public static boolean isZip(Path path) {
+        return path.toString().toLowerCase(Locale.ROOT).endsWith(".zip");
+    }
+
     public static ResourceArchive open(Path path) throws IOException {
-        if (!path.toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
+        if (!isZip(path)) {
             return new ResourceArchive(path, null);
         }
         var fs = FileSystems.newFileSystem(path);

@@ -16,6 +16,30 @@ public final class AtomicFiles {
         void write(Path temporaryFile) throws IOException;
     }
 
+    /** Publish a newly generated file without following or overwriting an existing destination. */
+    public static void create(Path path, Writer writer) throws IOException {
+        var target = path.toAbsolutePath();
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new FileAlreadyExistsException(target.toString());
+        }
+        var temp = Files.createTempFile(target.getParent(), ".astaps-", ".tmp");
+        try {
+            writer.write(temp);
+            try {
+                // A link can publish the complete staged file atomically without replacing a
+                // competing creator. ATOMIC_MOVE alone permits replacement on some platforms.
+                Files.createLink(target, temp);
+            } catch (FileAlreadyExistsException exists) {
+                throw exists;
+            } catch (UnsupportedOperationException | FileSystemException unavailable) {
+                // Filesystems without hard links can still provide exclusive creation.
+                Files.copy(temp, target, StandardCopyOption.COPY_ATTRIBUTES);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
     public static void replace(Path path, Writer writer) throws IOException {
         // Follow the operator's symlink and stage beside its target for a same-filesystem rename.
         boolean exists = !Files.notExists(path, LinkOption.NOFOLLOW_LINKS);

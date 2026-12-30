@@ -39,7 +39,9 @@ public final class ConfigDocument {
             source.addProperty("version", 0);
         } else if (version.isJsonPrimitive()) {
             try {
-                source.addProperty("version", version.getAsBigDecimal().intValueExact());
+                int number = version.getAsBigDecimal().intValueExact();
+                if (number < 0) throw new IOException("Negative config version");
+                source.addProperty("version", number);
             } catch (NumberFormatException | ArithmeticException invalid) {
                 throw new IOException("Invalid config version");
             }

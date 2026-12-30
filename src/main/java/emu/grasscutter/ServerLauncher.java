@@ -1,5 +1,6 @@
 package emu.grasscutter;
 
+import emu.grasscutter.config.ConfigFile;
 import emu.grasscutter.config.OfflineCommands;
 import emu.grasscutter.utils.StartupArguments;
 
@@ -12,7 +13,7 @@ public final class ServerLauncher {
             StartupArguments.printVersion();
             return;
         }
-        var result = OfflineCommands.run(args, System.out);
+        var result = OfflineCommands.run(args, System.out, ConfigFile::initialize);
         if (result.isPresent()) {
             if (result.getAsInt() != 0) System.exit(result.getAsInt());
             return;
