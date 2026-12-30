@@ -23,7 +23,7 @@ java -jar grasscutter-7.3.0.jar --version
 | `test -PexcludeTags=integration` | 在 `build/standalone-test` 下运行，执行前同步测试所需文件。需要外部数据的少数用例会按原有条件跳过。 |
 | `persistenceTest` | 使用模拟数据库，每个会替换全局数据存储的测试类在独立 JVM 中运行。 |
 | `mongoTest` | 连接回环地址的 27017 和 27018 端口。每个测试创建独立的临时数据库，结束后删除。测试不会复用上次结果。 |
-| `verifyServerJar` | 检查入口、构建元数据、路径唯一性，以及依赖类、服务提供者和许可文件是否完整。 |
+| `verifyServerJar` | 在新 JVM 中读取语言缓存和 JAR 内置资源，检查是否产生运行文件，再核对入口、元数据、路径唯一性、依赖类、服务提供者及许可文件。 |
 | `lintGeneratedProtocolJava` | 以严格的编译器警告设置检查生成的 Java 源码，无需对这些文件进行 Lombok 处理。 |
 
 [贡献指南](../CONTRIBUTING.md#building--testing--构建与测试)提供了使用临时 MongoDB 7.0 容器的命令。请勿将这些端口指向生产实例。若需要用本机资源执行独立测试，显式添加 `-PuseLocalTestData`。不带标签过滤的 `test` 会从工作区启动完整集成测试，需要额外配置和资源。
@@ -52,6 +52,17 @@ for jar in ../AstaPS-baseline/grasscutter-7.3.0.jar ./grasscutter-7.3.0.jar; do
   java -XX:ActiveProcessorCount=2 -Xms256m -Xmx256m -cp "$jar" tools/benchmarks/TsvBenchmark.java
 done
 ```
+
+### 线程池的对象分配量
+
+[ExecutorBenchmark.java](../tools/benchmarks/ExecutorBenchmark.java) 用一个提交线程、一个工作线程和有界队列执行 100,000 次计数操作。程序在两个线程都存活时分别读取累计分配量，再检查提交、开始、完成、失败和拒绝计数。使用相同的 JVM 参数、预热及测量次数，独立启动两次得到以下中位数。
+
+| 测量批次 | 原版分配量 | 优化版分配量 | 原版整批耗时 | 优化版整批耗时 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 243.7 字节/任务 | 32.2 字节/任务 | 50.4 ms | 49.5 ms |
+| 2 | 242.4 字节/任务 | 32.0 字节/任务 | 61.5 ms | 32.6 ms |
+
+两次测量中每个任务的对象分配量均减少约 87%。耗时波动较大，测试没有模拟数据库访问或业务计算，不能由此推断线上写入延迟。复测时在上述循环中将 `tools/benchmarks/TsvBenchmark.java` 替换成 `tools/benchmarks/ExecutorBenchmark.java`。
 
 ### 数据库与运行状态
 

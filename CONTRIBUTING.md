@@ -54,7 +54,7 @@ To run the optional MongoDB tests, reserve local ports 27017 and 27018 for a dis
 
 ## Performance checks
 
-After building both revisions, run `java -XX:ActiveProcessorCount=2 -Xms256m -Xmx256m -cp <server.jar> tools/benchmarks/TsvBenchmark.java` from the updated checkout. The benchmark verifies 20,000 rows after every parse. Compare the median of seven runs after three warmups. Total JVM allocation includes worker threads. It cannot predict peak memory, player capacity or full-server throughput. See [the measurements and upgrade notes](docs/server-optimization.md).
+After building both revisions, run `java -XX:ActiveProcessorCount=2 -Xms256m -Xmx256m -cp <server.jar> tools/benchmarks/TsvBenchmark.java` from the updated checkout. The benchmark verifies 20,000 rows after every parse. To measure managed queue overhead, replace the source path with `tools/benchmarks/ExecutorBenchmark.java`. It runs 100,000 tiny tasks and measures the producer and worker separately. Compare the median of seven runs after three warmups. Total JVM allocation includes worker threads. It cannot predict peak memory, player capacity or full-server throughput. See [the measurements and upgrade notes](docs/server-optimization.md).
 
 ## Pull Request Guidelines / PR 规范
 
