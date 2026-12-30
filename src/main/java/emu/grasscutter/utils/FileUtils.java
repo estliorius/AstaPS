@@ -1,6 +1,7 @@
 package emu.grasscutter.utils;
 
 import emu.grasscutter.Grasscutter;
+import emu.grasscutter.io.ResourceArchive;
 import java.io.*;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -61,36 +62,14 @@ public final class FileUtils {
 
     static Path resourceRoot(String resources) {
         var path = Path.of(resources);
-        if (!resources.toLowerCase(Locale.ROOT).endsWith(".zip")) return path;
         try {
-            var fs = FileSystems.newFileSystem(path);
-            boolean keepOpen = false;
-            try {
-                var root = fs.getPath("/");
-                try (var candidates =
-                        Files.find(
-                                root,
-                                3,
-                                (p, attributes) ->
-                                        attributes.isDirectory()
-                                                && p.getFileName() != null
-                                                && p.getFileName()
-                                                        .toString()
-                                                        .equals("ExcelBinOutput"))) {
-                    var excel = candidates.findFirst();
-                    if (excel.isPresent()) {
-                        keepOpen = true;
-                        return excel.get().getParent();
-                    }
-                }
-                Grasscutter.getLogger().error("Cannot find ExcelBinOutput in {}", path);
-            } finally {
-                if (!keepOpen) fs.close();
-            }
-        } catch (IOException | UncheckedIOException e) {
+            // The returned paths are shared by long-lived tables, scripts and plugins.
+            // The server owns a ZIP for its process lifetime. Offline tools close it explicitly.
+            return ResourceArchive.open(path).root();
+        } catch (IOException | UncheckedIOException | ProviderNotFoundException e) {
             Grasscutter.getLogger().error("Cannot open resources ZIP {}", path, e);
+            return path;
         }
-        return path;
     }
 
     static Path resolveScriptsPath(Path resourcesPath, String scripts) {

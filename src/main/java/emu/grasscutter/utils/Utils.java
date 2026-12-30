@@ -359,16 +359,7 @@ public final class Utils {
     }
 
     public static List<String> nonRegexSplit(String input, int separator) {
-        var output = new ArrayList<String>();
-        int start = 0;
-        for (int next = input.indexOf(separator);
-                next >= 0;
-                next = input.indexOf(separator, start)) {
-            output.add(input.substring(start, next));
-            start = next + 1;
-        }
-        if (start < input.length()) output.add(input.substring(start));
-        return output;
+        return emu.grasscutter.io.DelimitedText.split(input, separator);
     }
 
     public static String address(Context ctx) {
