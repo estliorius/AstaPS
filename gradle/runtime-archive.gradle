@@ -116,3 +116,26 @@ tasks.register('verifyServerJar', JavaExec) {
         }
     }
 }
+
+// The application plugin would otherwise add a second copy of every dependency, including
+// all protocol classes, to lib/ and the scripts' classpath. Distribute the verified fat JAR.
+tasks.named('startScripts') {
+    classpath = files(serverArchive)
+}
+distributions.main.contents {
+    // Match the original input files. The application plugin adds the lib/ prefix later.
+    eachFile { entry ->
+        if (entry.name.endsWith('.jar') && entry.file != serverArchive.get().asFile) {
+            entry.exclude()
+        }
+    }
+    from('LICENSE')
+    from('tools/astactl') {
+        into 'tools/astactl'
+        include '*.py'
+    }
+    from('docs') {
+        into 'docs'
+        include 'astactl.md', 'operations-monitoring.md', 'docker.md'
+    }
+}

@@ -9,6 +9,9 @@ on:
       - "src/generated/java/**"
       - "tools/protocol/**"
       - "gradle/protocol-generation.gradle"
+      - "gradle/runtime-archive.gradle"
+      - "src/dist/**"
+      - "tools/smoke-distribution.py"
       - "build.gradle"
       - "settings.gradle"
       - "modules/protocol/**"
@@ -55,7 +58,7 @@ jobs:
       - name: Regenerate, lint, and build
         shell: bash
         run: >-
-          ./gradlew generateProtocolJava lintGeneratedProtocolJava jar
+          ./gradlew generateProtocolJava lintGeneratedProtocolJava jar :distZip
           --build-cache
           -PskipHandbook=1
           -PjarFilename=grasscutter
@@ -69,6 +72,9 @@ jobs:
           git add -N src/generated/java
           git diff --stat --exit-code -- src/generated/java
           echo "$(find src/generated/java -name '*.java' | wc -l | tr -d '[:space:]') protocol Java files match src/main/proto."
+
+      - name: Launch the distribution with the custom JAR filename
+        run: python -B tools/smoke-distribution.py --jar grasscutter.jar
 
       - name: Report jar size
         shell: bash

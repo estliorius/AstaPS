@@ -60,6 +60,8 @@ java -jar grasscutter-7.3.0.jar --doctor --json
 
 参阅[架构、运行模式和升级指南](docs/architecture.md)、[健康检查和监控](docs/operations-monitoring.md)、[文件备份和恢复](docs/astactl.md)。服务端仍使用单个 JAR，运维工具可选装 Python 3.10 及以上版本。
 
+使用 `./gradlew :distZip -PskipHandbook=1` 可生成[便携发行包](src/dist/README.md)。压缩包位于 `build/distributions/Grasscutter-7.3.0.zip`，包含同一份可执行 JAR、Linux 和 Windows 启动脚本、运维工具与操作指南。
+
 ### 3. 安装客户端补丁
 
 官方客户端会校验 region 签名，直连本地私服需要安装客户端补丁。Windows 用户可直接使用 [AstaLauncher](https://github.com/MeChen618/AstaLauncher) 自动管理国服/国际服 7.3.0 补丁并在退出后无损还原，也可按以下步骤手动安装本仓库附带的 OS 7.3.0 补丁：

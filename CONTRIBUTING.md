@@ -27,6 +27,10 @@ The wrapper is executable on Linux and macOS. On Windows, use `.\gradlew.bat` fo
 # Compile and test just the six modules and check dependency directions
 ./gradlew checkArchitecture
 
+# Package and test the portable ZIP with its launchers and CLI
+./gradlew :distZip -PskipHandbook=1
+python3 -B tools/smoke-distribution.py
+
 # Select one test in its owning project
 ./gradlew :persistence:test --tests "emu.grasscutter.database.DatabaseWriterManagerTest"
 ./gradlew :test --tests "emu.grasscutter.config.ConfigFileTest" -PexcludeTags=integration
@@ -36,7 +40,7 @@ python3 -B -m unittest discover -s tools/astactl/tests -v
 python3 -B tools/smoke-offline.py
 ```
 
-See [architecture and ownership](docs/architecture.md) for module responsibilities. Keep dependencies directed from the application to its libraries. Only `:configuration` may depend on `:runtime` and `:data-io`. Put pure tests in the module that owns the code. The existing root contains tests that need application adapters.
+See [architecture and ownership](docs/architecture.md) for module responsibilities. Keep dependencies directed from the application to its libraries. Within the six libraries, only `:configuration` may depend on `:runtime` and `:data-io`. The direct production dependencies in `gradle/library.gradle` also keep `:runtime`, `:telemetry` and `:persistence` JDK-only. Run `./gradlew :javadocJar :sourcesJar` to check the combined API documentation and sources. Put pure tests in the module that owns the code. The existing root contains tests that need application adapters.
 
 On Linux with Docker and `JAVA_HOME` set to a standalone JDK 21, run `tools/smoke-dispatch.sh` after building the JAR. This starts two temporary MongoDB instances inside a network-isolated container. It checks failed binding, readiness and metrics, database outage and recovery, configuration migration, two normal boots and SIGTERM.
 

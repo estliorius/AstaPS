@@ -50,7 +50,7 @@ jobs:
 
       - name: Run standalone and database tests and check the packaged server
         run: >-
-          ./gradlew test checkArchitecture persistenceTest mongoTest verifyServerJar generatePomFileForMavenJavaPublication
+          ./gradlew test checkArchitecture persistenceTest mongoTest verifyServerJar :distZip generatePomFileForMavenJavaPublication
           -PexcludeTags=integration -PskipHandbook=1 -PcompilerHeap=8g
           --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g --continue
 
@@ -66,6 +66,9 @@ jobs:
 
       - name: Verify offline inspection without creating files
         run: python3 -B tools/smoke-offline.py
+
+      - name: Verify server distribution and launchers
+        run: python3 -B tools/smoke-distribution.py
 
       - name: Verify dispatch-only migration, readiness, metrics and failed startup recovery
         run: tools/smoke-dispatch.sh
@@ -86,6 +89,15 @@ jobs:
         with:
           name: grasscutter
           path: grasscutter-7.3.0.jar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload distribution with launchers and operations tools
+        uses: actions/upload-artifact@v7
+        with:
+          name: astaps-distribution
+          path: build/distributions/Grasscutter-7.3.0.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

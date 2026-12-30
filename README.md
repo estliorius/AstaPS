@@ -60,6 +60,8 @@ For the default hybrid mode, put the resources in `resources/` before running th
 
 The server ships as one JAR. Python 3.10+ is optional for operations. See the Chinese guides to [architecture and upgrades](docs/architecture.md), [health checks and metrics](docs/operations-monitoring.md) and [file backup and restore](docs/astactl.md).
 
+Build a [portable distribution](src/dist/README.md) with `./gradlew :distZip -PskipHandbook=1`. The file `build/distributions/Grasscutter-7.3.0.zip` includes the same executable JAR, Windows and Unix launchers, operations tools and documentation.
+
 ### 3. Install the Client Patch
 
 The official client verifies the region signature, so a client patch is needed to connect to a local server. On Windows, you can let [AstaLauncher](https://github.com/MeChen618/AstaLauncher) handle patching and automatic restoration for both OS and CN 7.3.0 clients, or install the bundled OS 7.3.0 patch manually:

@@ -83,11 +83,12 @@ WebSocket 监听最多等待 15 秒确认绑定，失败会回滚已经开放的
 ```sh
 ./gradlew checkArchitecture
 ./gradlew :runtime:test :configuration:test :data-io:test
-./gradlew test persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
+./gradlew test persistenceTest verifyServerJar :distZip -PexcludeTags=integration -PskipHandbook=1
 python3 -B -m unittest discover -s tools/astactl/tests -v
 python3 -B tools/smoke-offline.py
+python3 -B tools/smoke-distribution.py
 # Linux、Docker、独立 JDK 21，JAVA_HOME 指向该 JDK
 tools/smoke-dispatch.sh
 ```
 
-`checkArchitecture` 检查模块的编译与运行依赖，并运行模块测试。应用的 `check` 任务也包含这些检查。涉及数据库的测试见[贡献指南](../CONTRIBUTING.md)。调度冒烟测试在无外部网络的容器中创建两套临时 MongoDB，验证绑定冲突、配置升级、连续启动、监控访问限制、账号库掉线恢复和 SIGTERM。完整的游戏联调还需单独准备合法的外部资源。
+`checkArchitecture` 检查模块编译和运行时的直接依赖，包括第三方库与本地 JAR，并运行模块测试。运行 `./gradlew :javadocJar :sourcesJar` 可生成包含各模块的 API 文档与源码包。生成的协议类型仅收录源码。应用的 `check` 任务也包含这些检查。涉及数据库的测试见[贡献指南](../CONTRIBUTING.md)。调度冒烟测试在无外部网络的容器中创建两套临时 MongoDB，验证绑定冲突、配置升级、连续启动、监控访问限制、账号库掉线恢复和 SIGTERM。完整的游戏联调还需单独准备合法的外部资源。
