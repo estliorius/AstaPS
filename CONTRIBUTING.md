@@ -12,31 +12,55 @@ Thanks for your interest in contributing to **AstaPS**! Bug reports, documentati
 
 ## Building & Testing / 构建与测试
 
-`gradlew` is checked in without the executable bit on Linux/macOS; invoke it via `sh gradlew` (or run `chmod +x gradlew` locally):
+The wrapper is executable on Linux and macOS. On Windows, use `.\gradlew.bat` for the same tasks.
 
 ```sh
 # Build server JAR (Linux / macOS)
-sh gradlew jar -PskipHandbook=1
+./gradlew jar -PskipHandbook=1
 
 # Build server JAR (Windows PowerShell / CMD)
 .\gradlew.bat jar -PskipHandbook=1
 
 # Run standalone unit tests (no MongoDB or resources/ required)
-sh gradlew test -PexcludeTags=integration -PskipHandbook=1
+./gradlew test persistenceTest verifyServerJar -PexcludeTags=integration -PskipHandbook=1
 
 # Run a single test class
-sh gradlew test --tests "emu.grasscutter.game.quest.QuestTeamAndLevelTagTest" -PskipHandbook=1
+./gradlew test --tests "emu.grasscutter.database.DatabaseWriterManagerTest" -PexcludeTags=integration -PskipHandbook=1
 ```
 
-Notes:
+The standalone task uses `build/standalone-test`. It copies the source and table fixtures needed by the suite and removes files left by prior runs. Use `-PuseLocalTestData` only when you deliberately want the test process to use the checkout's configuration and resources. An unfiltered `test` also runs the external server tests from the checkout and needs a configured server. The `persistenceTest` task runs each class that replaces the global datastore in a separate JVM. The `verifyServerJar` task checks the final executable against the actual dependency classes, service providers and license notices.
+
+To run the optional MongoDB tests, reserve local ports 27017 and 27018 for a disposable instance. The tests create and drop uniquely named databases. Use a separate, empty database server. The following example uses a shell with `trap` support.
+
+```sh
+(
+  set -eu
+  container=$(docker run --rm -d --tmpfs /data/db \
+    -p 127.0.0.1:27017:27017 -p 127.0.0.1:27018:27017 mongo:7.0)
+  trap 'docker stop "$container" >/dev/null' EXIT
+  for attempt in $(seq 1 30); do
+    if docker exec "$container" mongosh --quiet --eval 'db.runCommand({ping:1})' >/dev/null 2>&1; then
+      ./gradlew mongoTest -PskipHandbook=1
+      exit 0
+    fi
+    sleep 1
+  done
+  exit 1
+)
+```
+
 - Always pass `-PskipHandbook=1` unless you are specifically working on the handbook build.
 - Do **not** run `./gradlew spotlessApply` globally on unrelated files — keep formatting changes scoped to the files you actually touch.
+
+## Performance checks
+
+After building both revisions, run `java -XX:ActiveProcessorCount=2 -Xms256m -Xmx256m -cp <server.jar> tools/benchmarks/TsvBenchmark.java` from the updated checkout. The benchmark verifies 20,000 rows after every parse. Compare the median of seven runs after three warmups. Total JVM allocation includes worker threads. It cannot predict peak memory, player capacity or full-server throughput. See [the measurements and upgrade notes](docs/server-optimization.md).
 
 ## Pull Request Guidelines / PR 规范
 
 1. Branch from the latest `main` and keep each PR focused on a single issue or coherent feature.
-2. Add or update JUnit 5 regression tests for bug fixes and behavioral changes whenever possible.
-3. Verify your changes compile and pass relevant tests locally before opening a PR (`Build` CI runs `./gradlew jar -PskipHandbook=1`).
+2. Add or update JUnit Jupiter regression tests for bug fixes and behavioral changes whenever possible.
+3. Verify your changes compile and pass relevant tests locally before opening a PR.
 4. Never commit generated runtime files or local assets (`config.json`, `resources/`, `logs/`, `grasscutter-*.jar`).
 5. Reference related issues in the PR description (e.g., `Fixes #123` or `Refs #123`).
 
