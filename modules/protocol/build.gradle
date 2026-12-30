@@ -1,0 +1,17 @@
+plugins { id 'java-library' }
+
+apply from: rootProject.file('gradle/library.gradle')
+
+dependencies {
+    api rootProject.coordinates.protobuf
+}
+
+// Preserve the checked-in tree and its generation workflow. Ordinary builds
+// have no dependency on protoc and cache this compilation separately.
+sourceSets.main.java.srcDir(rootProject.file('src/generated/java'))
+tasks.named('compileJava', JavaCompile) {
+    mustRunAfter ':generateProtocolJava'
+    options.debug = false
+    options.fork = true
+    options.forkOptions.memoryMaximumSize = providers.gradleProperty('compilerHeap').orElse('6g').get()
+}

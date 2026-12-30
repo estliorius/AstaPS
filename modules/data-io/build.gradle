@@ -1,0 +1,8 @@
+plugins { id 'java-library' }
+
+apply from: rootProject.file('gradle/library.gradle')
+
+dependencies {
+    implementation rootProject.coordinates.gson
+    implementation rootProject.coordinates.slf4j
+}
