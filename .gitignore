@@ -85,7 +85,6 @@ mongod.exe
 
 gacha-mapping.js
 mappings.js
-BuildConfig.java
 data/hk4e/announcement/
 
 # Live server state. Never track per-server/player progress in the source repository.

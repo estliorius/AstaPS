@@ -128,7 +128,9 @@ allprojects { currentProject ->
             options.fork = true
             options.forkOptions.memoryMaximumSize =
                     currentProject.providers.gradleProperty('compilerHeap').orElse('6g').get()
-            options.compilerArgs.addAll(['-Xlint:all', '-Werror'])
+            // These generated sources are pure Java. Keep Lombok processing on the server
+            // source set, avoiding an extra compiler pass across the generated accessors.
+            options.compilerArgs.addAll(['-proc:none', '-Xlint:all', '-Werror'])
         }
 
         // Keep generated classes and sources in the same public artifacts as before.
