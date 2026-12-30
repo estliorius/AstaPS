@@ -38,7 +38,7 @@ public class ConfigContainer {
      * Version 18 - 'gameOptions.mapFogEnabled' controls exploration fog (enabled by default).
      */
     static int version() {
-        return 18;
+        return ConfigDocument.CURRENT_VERSION;
     }
 
     /**
@@ -93,7 +93,7 @@ public class ConfigContainer {
     }
 
     public static class Structure {
-        public String resources = "./resources/";
+        public String resources = ConfigDocument.DEFAULT_RESOURCES;
         public String data = "./data/";
         public String packets = "./packets/";
         public String scripts = "resources:Scripts/";
@@ -217,7 +217,7 @@ public class ConfigContainer {
         public boolean startImmediately = false;
 
         public String bindAddress = "0.0.0.0";
-        public int bindPort = 8088;
+        public int bindPort = ConfigDocument.DEFAULT_HTTP_PORT;
 
         /* This is the address used in URLs. */
         public String accessAddress = "127.0.0.1";
@@ -248,7 +248,7 @@ public class ConfigContainer {
         public WatchdogOptions watchdog = new WatchdogOptions();
 
         public String bindAddress = "0.0.0.0";
-        public int bindPort = 22101;
+        public int bindPort = ConfigDocument.DEFAULT_GAME_PORT;
 
         /* This is the address used in the default region. */
         public String accessAddress = "127.0.0.1";
@@ -316,6 +316,10 @@ public class ConfigContainer {
     /* Data containers. */
 
     public static class Dispatch {
+        /** Address of the internal listener in dispatch-only mode. */
+        public String bindAddress = "0.0.0.0";
+        public int bindPort = ConfigDocument.DEFAULT_DISPATCH_PORT;
+
         /* An array of servers. */
         public List<Region> regions = List.of();
 
