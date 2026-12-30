@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -19,11 +20,30 @@ import java.util.function.Supplier;
 
 /** Owns database admission, per-entity write order, maintenance barriers and bounded shutdown. */
 public final class DatabaseWriterManager {
+    /**
+     * One point-in-time view of admission and work across all writer pools. Ordered successors are
+     * included in pending work. Uncapped submissions can exceed the ordered capacity.
+     */
+    public record Snapshot(
+            boolean accepting,
+            boolean maintenance,
+            int asyncRunning,
+            int asyncPending,
+            int synchronousActive,
+            int orderedSuccessors,
+            int orderedCapacity,
+            long coalescedSaves,
+            long callerRuns) {}
+
     public record PoolShutdownStatus(
             String name, boolean terminated, int activeAtTimeout, int notStartedTasks) {}
 
     public record ShutdownResult(
             boolean completed, boolean interrupted, List<PoolShutdownStatus> pools) {
+        public ShutdownResult {
+            pools = List.copyOf(pools);
+        }
+
         public int activeAtTimeoutTaskCount() {
             return pools.stream().mapToInt(PoolShutdownStatus::activeAtTimeout).sum();
         }
@@ -45,7 +65,11 @@ public final class DatabaseWriterManager {
     /** Only queued successors count; heads go straight to their pool, which bounds them. */
     private int orderedOutstanding;
 
+    // All counters are updated under the existing admission lock, including caller-run tasks.
+    private int asyncRunning;
     private int synchronousActive;
+    private long coalescedSaves;
+    private long callerRuns;
     private boolean accepting = true;
     private boolean forceStopping;
     private boolean barrierPending;
@@ -54,11 +78,17 @@ public final class DatabaseWriterManager {
     private boolean shutdownInProgress;
     private volatile ShutdownResult shutdownResult;
 
-    DatabaseWriterManager(Map<String, ? extends ExecutorService> pools) {
+    /**
+     * Takes ownership of the executors. Pools must either run each accepted task once or throw
+     * RejectedExecutionException (e.g. ThreadPoolExecutor.AbortPolicy). A silent discard policy
+     * would prevent the writer from accounting for the missing task.
+     */
+    public DatabaseWriterManager(Map<String, ? extends ExecutorService> pools) {
         this(pools, orderedCapacity(pools));
     }
 
-    DatabaseWriterManager(Map<String, ? extends ExecutorService> pools, int orderedCapacity) {
+    public DatabaseWriterManager(
+            Map<String, ? extends ExecutorService> pools, int orderedCapacity) {
         if (pools.isEmpty() || orderedCapacity <= 0) {
             throw new IllegalArgumentException(
                     "Database writers and a positive capacity are required");
@@ -67,8 +97,29 @@ public final class DatabaseWriterManager {
         this.orderedCapacity = orderedCapacity;
     }
 
+    /** Never queue a monitoring thread behind a writer or a shutdown in progress. */
+    public Optional<Snapshot> trySnapshot() {
+        if (!lifecycle.tryLock()) return Optional.empty();
+        try {
+            boolean maintenance = barrierPending || barrierOwner != null;
+            return Optional.of(
+                    new Snapshot(
+                            accepting && !maintenance,
+                            maintenance,
+                            asyncRunning,
+                            outstanding.size() - asyncRunning,
+                            synchronousActive,
+                            orderedOutstanding,
+                            orderedCapacity,
+                            coalescedSaves,
+                            callerRuns));
+        } finally {
+            lifecycle.unlock();
+        }
+    }
+
     /** Saturation still runs on the caller; a closed admission gate rejects visibly. */
-    void submit(ExecutorService executor, Runnable task) {
+    public void submit(ExecutorService executor, Runnable task) {
         submit(executor, null, false, null, task);
     }
 
@@ -77,14 +128,13 @@ public final class DatabaseWriterManager {
      * never wait for a predecessor. The pending queue is bounded and rejects without waiting while
      * the caller might hold an inventory or player monitor.
      */
-    void submitOrdered(ExecutorService executor, Object entityKey, Runnable task) {
+    public void submitOrdered(ExecutorService executor, Object entityKey, Runnable task) {
         submit(executor, Objects.requireNonNull(entityKey, "entityKey"), true, null, task);
     }
 
     /**
-     * As {@link #submitOrdered}, never rejected for capacity. For callers that queue at most one
-     * successor per key, so the queue stays bounded without a caller-run fallback that could
-     * reorder writes.
+     * As {@link #submitOrdered}, but bypasses the successor limit. Callers must control the backlog
+     * themselves. Dispatching early on the caller would reorder writes.
      */
     void submitOrderedUncapped(ExecutorService executor, Object entityKey, Runnable task) {
         submit(executor, Objects.requireNonNull(entityKey, "entityKey"), false, null, task);
@@ -104,17 +154,20 @@ public final class DatabaseWriterManager {
     }
 
     /** A live object needs at most one pending save behind its current write. */
-    void submitSave(ExecutorService executor, Object object, Runnable save) {
+    public void submitSave(ExecutorService executor, Object object, Runnable save) {
         Objects.requireNonNull(object, "object");
         submit(executor, new SameObject(object), false, object, save);
     }
 
-    void submitDelete(ExecutorService executor, Object object, Runnable delete) {
+    public void submitDelete(ExecutorService executor, Object object, Runnable delete) {
         submitOrdered(executor, new SameObject(Objects.requireNonNull(object, "object")), delete);
     }
 
-    /** Separate instances can share a durable key. Order them together but never fold their saves. */
-    void submitOrderedSave(ExecutorService executor, Object entityKey, Object object, Runnable save) {
+    /**
+     * Separate instances can share a durable key. Order them together but never fold their saves.
+     */
+    public void submitOrderedSave(
+            ExecutorService executor, Object entityKey, Object object, Runnable save) {
         Objects.requireNonNull(entityKey, "entityKey");
         submit(executor, entityKey, true, Objects.requireNonNull(object, "object"), save);
     }
@@ -143,6 +196,7 @@ public final class DatabaseWriterManager {
                         && tail.saveSource == saveSource
                         && tail.executor == executor
                         && !tail.running) {
+                    coalescedSaves++;
                     return;
                 }
                 if (capped && orderedOutstanding >= orderedCapacity) {
@@ -180,7 +234,7 @@ public final class DatabaseWriterManager {
      * Direct writes share async admission. An admitted writer or barrier owner can call this
      * recursively without waiting for its own outer write to drain.
      */
-    <T> T callSynchronous(Supplier<T> operation) {
+    public <T> T callSynchronous(Supplier<T> operation) {
         Objects.requireNonNull(operation, "operation");
         boolean nested;
         lifecycle.lock();
@@ -214,7 +268,7 @@ public final class DatabaseWriterManager {
         }
     }
 
-    void runSynchronous(Runnable operation) {
+    public void runSynchronous(Runnable operation) {
         callSynchronous(() -> {
             operation.run();
             return null;
@@ -222,7 +276,7 @@ public final class DatabaseWriterManager {
     }
 
     /** Freezes external admission and drains accepted writes against one deadline. */
-    Barrier acquireBarrier(Duration timeout) {
+    public Barrier acquireBarrier(Duration timeout) {
         long deadline = deadline(timeout);
         if (writeDepth.get() > 0) {
             throw new IllegalStateException(
@@ -274,7 +328,7 @@ public final class DatabaseWriterManager {
         }
     }
 
-    final class Barrier implements AutoCloseable {
+    public final class Barrier implements AutoCloseable {
         private final Thread owner;
         private boolean closed;
 
@@ -353,7 +407,7 @@ public final class DatabaseWriterManager {
         try {
             while (!queue.isEmpty()) {
                 try {
-                    queue.removeFirst().run();
+                    queue.removeFirst().run(true);
                 } catch (RuntimeException | Error taskFailure) {
                     if (failure == null) failure = taskFailure;
                     else if (failure != taskFailure) failure.addSuppressed(taskFailure);
@@ -383,10 +437,16 @@ public final class DatabaseWriterManager {
 
         @Override
         public void run() {
+            run(false);
+        }
+
+        private void run(boolean onCaller) {
             lifecycle.lock();
             try {
                 if (cancelled) return;
                 running = true;
+                asyncRunning++;
+                if (onCaller) callerRuns++;
             } finally {
                 lifecycle.unlock();
             }
@@ -402,6 +462,7 @@ public final class DatabaseWriterManager {
                 WriteTask next = null;
                 lifecycle.lock();
                 try {
+                    asyncRunning--;
                     outstanding.remove(this);
                     if (entityKey != null) {
                         var queue = ordered.get(entityKey);
@@ -538,7 +599,7 @@ public final class DatabaseWriterManager {
                                         status.activeAtTimeout(),
                                         status.notStartedTasks()));
                     }
-                    shutdownResult = new ShutdownResult(false, interrupted, List.copyOf(statuses));
+                    shutdownResult = new ShutdownResult(false, interrupted, statuses);
                 } else {
                     shutdownResult = snapshot(true, false);
                 }
@@ -573,7 +634,7 @@ public final class DatabaseWriterManager {
         if (barrierOwner != null) {
             statuses.add(new PoolShutdownStatus("maintenance", false, 1, 0));
         }
-        return new ShutdownResult(completed, interrupted, List.copyOf(statuses));
+        return new ShutdownResult(completed, interrupted, statuses);
     }
 
     private ShutdownResult unlockedShutdownFailure(boolean interrupted) {
@@ -588,7 +649,7 @@ public final class DatabaseWriterManager {
                     new PoolShutdownStatus(
                             entry.getKey(), executor.isTerminated(), active, queued));
         }
-        return new ShutdownResult(false, interrupted, List.copyOf(statuses));
+        return new ShutdownResult(false, interrupted, statuses);
     }
 
     private void awaitChange(long deadline, String timeoutMessage) throws InterruptedException {

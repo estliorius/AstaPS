@@ -17,9 +17,11 @@ import dev.morphia.annotations.Entity;
 import dev.morphia.annotations.Id;
 import dev.morphia.annotations.Indexed;
 import emu.grasscutter.ServerResourceFixture;
+import emu.grasscutter.game.gacha.GachaRecord;
 import java.util.*;
 import java.util.concurrent.*;
 import org.bson.Document;
+import org.bson.types.ObjectId;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -61,6 +63,39 @@ class DatabaseManagerMongoTest {
         try (var connection = client) {
             connection.getDatabase(name).drop();
         }
+    }
+
+    @Test
+    void playerUidClaimIsUniqueInItsOwnCollection() {
+        var database = store.getDatabase();
+        assertTrue(MongoCounterStore.tryReservePlayerUid(database, 12345));
+        assertFalse(MongoCounterStore.tryReservePlayerUid(database, 12345));
+        assertTrue(MongoCounterStore.tryReservePlayerUid(database, 12346));
+        assertEquals(2, database.getCollection("player_uid_reservations").countDocuments());
+    }
+
+    @Test
+    @SuppressWarnings("removal")
+    void historyPagesShareFiltersAndBreakTimestampTiesAcrossBoundaries() {
+        store.getMapper().map(GachaRecord.class);
+        var history = new GachaRecordRepository(store);
+        assertEquals(0, history.pageCount(7, 2, 2));
+        for (int i = 1; i <= 5; i++) {
+            var row = new GachaRecord(i, 7, 2);
+            row.setId(new ObjectId("00000000000000000000000" + i));
+            row.setTransactionDate(new Date(1000));
+            store.save(row);
+        }
+        store.save(new GachaRecord(6, 7, 1));
+        store.save(new GachaRecord(7, 8, 2));
+
+        assertEquals(3, history.pageCount(7, 2, 2));
+        assertEquals(1, history.pageCount(7, 2, 5));
+        assertEquals(
+                List.of(3, 2),
+                history.page(7, 2, 1, 2).stream().map(GachaRecord::getItemID).toList());
+        assertEquals(1, history.page(7, 2, 2, 2).getFirst().getItemID());
+        assertTrue(history.page(7, 2, 3, 2).isEmpty());
     }
 
     @Test
