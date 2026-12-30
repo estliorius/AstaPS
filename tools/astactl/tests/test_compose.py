@@ -44,6 +44,7 @@ class ComposeTest(unittest.TestCase):
     def test_default_publication_preserves_host_defaults(self):
         services = self.render()
         self.assertEqual({"astaps-run", "mongodb-run"}, set(services))
+        self.assertIn(services["astaps-run"]["stop_grace_period"], ("60s", "1m0s", "1m"))
         self.assertEqual({(None, 8088, 8088, "tcp"), (None, 22101, 22101, "tcp"),
                           (None, 22101, 22101, "udp")}, self.ports(services["astaps-run"]))
         self.assertEqual({("127.0.0.1", 27017, 27017, "tcp")}, self.ports(services["mongodb-run"]))

@@ -54,6 +54,8 @@ docker compose up --build
 
 Use `docker compose build astaps-run` to build only. Use `docker compose up -d` to run in the background and `docker compose attach astaps-run` to attach to the foreground Java process when the console is enabled.
 
+Compose allows the server 60 seconds to stop before forcing termination. Check for `Server shutdown complete` in the logs before taking a file backup. For large installations or slow plugins, increase `stop_grace_period` if the measured shutdown time approaches this limit.
+
 The run services use the project's default network. Both MongoDB services use a local `mongosh --norc` ping as a startup check. Each server service waits for its own MongoDB to report healthy. A successful ping only establishes that MongoDB responds. Check application readiness separately with [astactl](astactl.md) in hybrid or dispatch-only mode. Game-only mode has no HTTP listener.
 
 | Files | Host location |
@@ -82,7 +84,7 @@ Include both files in subsequent Compose commands for this deployment.
 docker compose -f docker-compose.yaml -f docker-compose.dispatch.yaml up -d --build
 ```
 
-In this mode, `server.dispatch.bindAddress` and `server.dispatch.bindPort` control a separate internal WebSocket listener, defaulting to `0.0.0.0` and `1111`. Compose does not publish this port on the host. For a trusted game service on the same Docker network, point its `server.dispatch.dispatchUrl` to `ws://astaps-run:1111` and adjust the port if changed. Keep this listener off public networks. A container-local loopback bind prevents other containers from connecting. HTTP and health probes continue to use `server.http.bindAddress` and `server.http.bindPort`. Dispatch-only mode has no game listener even though the base Compose file reserves the game ports.
+In this mode, `server.dispatch.bindAddress` and `server.dispatch.bindPort` control a separate internal WebSocket listener, defaulting to `0.0.0.0` and `1111`. Compose does not publish this port on the host. For a trusted game service on the same Docker network, point its `server.dispatch.dispatchUrl` to `ws://astaps-run:1111` and adjust the port if changed. Keep this listener off public networks. A container-local loopback bind prevents other containers from connecting. Separate initializations create different internal credentials. Provision matching `server.dispatch.encryptionKey` and `server.dispatch.dispatchKey` on the paired nodes through your private configuration store. Keep both out of Git and shared logs. Check the game node's connection separately from HTTP readiness. HTTP and health probes continue to use `server.http.bindAddress` and `server.http.bindPort`. Dispatch-only mode has no game listener even though the base Compose file reserves the game ports.
 
 ## Development shell
 

@@ -24,6 +24,8 @@ services:
     healthcheck: *mongo-healthcheck
 
   astaps-run:
+    # Let JVM shutdown hooks finish session saves and drain accepted writes.
+    stop_grace_period: 60s
     build:
       context: .
       dockerfile: Dockerfile

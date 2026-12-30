@@ -93,9 +93,10 @@ def _summary(server, deadline):
     if code != 200 or type(data.get("retcode")) is not int or data["retcode"] != 0:
         return {"status": "UNKNOWN", "reason": "INVALID_RESPONSE"}
     # Only expose known enums and counters. Never forward HTML, logs, identifiers or raw errors.
-    result = {"status": "UP"}
-    if data.get("health") in ("NORMAL", "BUSY", "WARNING", "DANGER"):
-        result["health"] = data["health"]
+    if data.get("health") not in ("NORMAL", "BUSY", "WARNING", "DANGER"):
+        # The HTTP compatibility fallback also returns 200 with retcode 0.
+        return {"status": "UNKNOWN", "reason": "INVALID_RESPONSE"}
+    result = {"status": "UP", "health": data["health"]}
     startup = data.get("lifecycle")
     if isinstance(startup, dict):
         if startup.get("phase") in ("NEW", "STARTING", "READY", "STOPPING", "STOPPED", "FAILED"):

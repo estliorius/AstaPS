@@ -53,7 +53,7 @@ python3 -B tools/astactl status --json
 python3 -B tools/astactl wait-ready --url http://127.0.0.1:8088 --timeout 90 --interval 2
 ```
 
-- `status` 在默认 5 秒的总时限内依次请求 `/health/live`、`/health/ready`、`/api/status`，显示存活、就绪、健康等级、启动阶段及累计耗时、玩家数和 JVM 内存摘要。三个请求均成功且两个探针都为 `UP` 时退出码为 0。
+- `status` 在默认 5 秒的总时限内依次请求 `/health/live`、`/health/ready`、`/api/status`，显示存活、就绪、健康等级、启动阶段及累计耗时、玩家数和 JVM 内存摘要。三个请求均成功、两个探针都为 `UP`，且 `/api/status` 返回有效健康等级时，退出码为 0。仅返回 HTTP 200 和 `retcode=0` 的兼容页面无法通过检查。
 - `wait-ready` 只请求 `/health/ready`，默认每秒重试一次，最长等待 60 秒。HTTP 200 且 JSON 中的 `status` 为 `UP`、`reason` 为 `READY` 才会成功。部署脚本可以按退出码决定是否继续。
 - 默认地址为 `http://127.0.0.1:8088`。可指定 HTTP 或 HTTPS 的主机和端口。工具不接受带凭据或路径的 URL，不跟随重定向，不使用环境代理，HTTPS 使用系统证书校验。详细探针语义见[服务监控](operations-monitoring.md)。
 

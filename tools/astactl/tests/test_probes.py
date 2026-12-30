@@ -75,6 +75,12 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual("READY", doc["server"]["phase"])
         self.assertEqual(15, doc["server"]["startupMillis"])
 
+    def test_legacy_missing_route_does_not_count_as_status(self):
+        self.routes["/api/status"] = [(200, {"code": 0, "retcode": 0, "message": "OK", "data": {}})]
+        result = self.cli("status")
+        self.assertEqual(3, result.returncode)
+        self.assertEqual("INVALID_RESPONSE", json.loads(result.stdout)["server"]["reason"])
+
     def test_wait_retries_with_no_extra_routes(self):
         self.routes["/health/ready"].insert(0, (503, {"status": "DOWN", "reason": "STARTING"}))
         result = self.cli("wait-ready", "--timeout", "3", "--interval", "0.01")
