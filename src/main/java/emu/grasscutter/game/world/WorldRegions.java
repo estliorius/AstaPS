@@ -15,7 +15,7 @@ public final class WorldRegions {
      * Every world area id.
      *
      * <p>The small parent-area numbers from WorldAreaConfigData, the same space scene points use -
-     * NOT WorldAreaData.getId(), which is an internal composite of (areaID2 << 16) + areaID1 and
+     * NOT WorldAreaData.getId(), which is an internal composite of {@code (areaID2 << 16) + areaID1} and
      * runs past 2^32, so it cannot be a wire value.
      */
     public static synchronized Set<Integer> allAreaIds() {
