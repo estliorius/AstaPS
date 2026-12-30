@@ -7,6 +7,7 @@ import emu.grasscutter.Grasscutter;
 import emu.grasscutter.config.ConfigContainer;
 import emu.grasscutter.data.DataLoader;
 import emu.grasscutter.game.world.Position;
+import emu.grasscutter.io.ResourceArchive;
 import emu.grasscutter.utils.objects.Returnable;
 import io.javalin.http.Context;
 import io.netty.buffer.*;
@@ -146,38 +147,33 @@ public final class Utils {
     public static void startupCheck() {
         ConfigContainer config = Grasscutter.getConfig();
         Logger logger = Grasscutter.getLogger();
-        boolean exit = false, custom = false;
+        if (!fileExists(config.folderStructure.data)) createFolder(config.folderStructure.data);
+        if (Grasscutter.getRunMode() == Grasscutter.ServerRunMode.DISPATCH_ONLY) {
+            DataLoader.checkAllFiles();
+            return;
+        }
 
-        String dataFolder = config.folderStructure.data;
-
-        if (!Files.exists(getResourcePath(""))) {
+        var root = getResourcePath("");
+        if (Files.notExists(root) && !ResourceArchive.isZip(root)) {
             logger.info(translate("messages.status.create_resources"));
-            logger.info(translate("messages.status.resources_error"));
             createFolder(config.folderStructure.resources);
-            exit = true;
         }
-
-        if (!Files.exists(getResourcePath("BinOutput"))
-                || !Files.exists(getResourcePath("ExcelBinOutput"))) {
+        if (!Files.isDirectory(root.resolve("BinOutput"))
+                || !Files.isDirectory(root.resolve("ExcelBinOutput"))) {
             logger.info(translate("messages.status.resources_error"));
-            exit = true;
+            throw new IllegalStateException("Missing required game resources");
         }
 
-        if (!fileExists(dataFolder)) createFolder(dataFolder);
-
-        if (!Files.exists(getResourcePath("Server"))) {
+        boolean custom = false;
+        if (!Files.isDirectory(root.resolve("Server"))) {
             logger.info(translate("messages.status.resources.missing_server"));
             custom = true;
         }
-
-        if (!Files.exists(getResourcePath("ScriptSceneData"))) {
+        if (!Files.isDirectory(root.resolve("ScriptSceneData"))) {
             logger.info(translate("messages.status.resources.missing_scenes"));
             custom = true;
         }
-
         if (custom) logger.info(translate("messages.status.resources.custom"));
-
-        if (exit) System.exit(1);
 
         DataLoader.checkAllFiles();
     }

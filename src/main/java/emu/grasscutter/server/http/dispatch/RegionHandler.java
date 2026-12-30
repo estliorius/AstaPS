@@ -91,12 +91,10 @@ public final class RegionHandler implements Router {
     private void initialize() {
         // Create regions.
         var configuredRegions = new ArrayList<>(DISPATCH_INFO.regions);
-        if (Grasscutter.getRunMode() != ServerRunMode.HYBRID && configuredRegions.size() == 0) {
-            Grasscutter.getLogger()
-                    .error(
-                            "[Dispatch] There are no game servers available. Exiting due to unplayable state.");
-            System.exit(1);
-        } else if (configuredRegions.size() == 0)
+        if (Grasscutter.getRunMode() != ServerRunMode.HYBRID && configuredRegions.isEmpty()) {
+            throw new IllegalStateException("Dispatch-only mode requires server.dispatch.regions");
+        }
+        if (configuredRegions.isEmpty())
             configuredRegions.add(
                     new Region(
                             "os_usa",

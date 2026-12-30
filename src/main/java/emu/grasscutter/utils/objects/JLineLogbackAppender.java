@@ -2,15 +2,25 @@ package emu.grasscutter.utils.objects;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.ConsoleAppender;
-import emu.grasscutter.Grasscutter;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
 
+/** Printing a message must never initialize the application or open a terminal. */
 public final class JLineLogbackAppender extends ConsoleAppender<ILoggingEvent> {
-    @Override
-    protected void append(ILoggingEvent eventObject) {
-        if (!this.started) return;
+    private static volatile Consumer<String> printer;
 
-        Grasscutter.getConsole()
-                .printAbove(new String(encoder.encode(eventObject), StandardCharsets.UTF_8));
+    public static void setPrinter(Consumer<String> target) {
+        printer = target;
+    }
+
+    @Override
+    protected void append(ILoggingEvent event) {
+        if (!started) return;
+        var active = printer;
+        if (active == null) {
+            super.append(event);
+        } else {
+            active.accept(new String(encoder.encode(event), StandardCharsets.UTF_8));
+        }
     }
 }
