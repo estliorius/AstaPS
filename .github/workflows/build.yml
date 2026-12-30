@@ -45,9 +45,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Test offline backup, restore, service probes and Compose
+        run: python3 -B -m unittest discover -s tools/astactl/tests -v
+
       - name: Run standalone and database tests and check the packaged server
         run: >-
-          ./gradlew test persistenceTest mongoTest verifyServerJar
+          ./gradlew test checkArchitecture persistenceTest mongoTest verifyServerJar generatePomFileForMavenJavaPublication
           -PexcludeTags=integration -PskipHandbook=1 -PcompilerHeap=8g
           --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g --continue
 
@@ -61,7 +64,10 @@ jobs:
           test "$actual" = "$expected"
           test -z "$(ls -A)"
 
-      - name: Verify two isolated dispatch-only boots and configuration migration
+      - name: Verify offline inspection without creating files
+        run: python3 -B tools/smoke-offline.py
+
+      - name: Verify dispatch-only migration, readiness, metrics and failed startup recovery
         run: tools/smoke-dispatch.sh
 
       - name: Upload test reports on failure
@@ -69,7 +75,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: server-test-reports
-          path: build/reports/tests/
+          path: |
+            build/reports/tests/
+            modules/*/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 7
 
