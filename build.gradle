@@ -102,7 +102,7 @@ dependencies {
     api project(':persistence')
     api project(':protocol')
     implementation project(':configuration')
-    implementation project(':data-io')
+    api project(':data-io') // Includes the existing public AtomicFiles API.
 
     // Additional JAR libraries.
     implementation fileTree(dir: 'lib', include: ['*.jar'])
@@ -383,6 +383,11 @@ signing {
 }
 
 javadoc {
+    // The published API docs include the moved plugin-facing types. The protocol is generated.
+    subprojects.findAll { it.name != 'protocol' }.each { library ->
+        source library.file('src/main/java')
+    }
+    maxMemory = providers.gradleProperty('javadocHeap').orElse('2g').get()
     options.encoding = 'UTF-8'
     if (JavaVersion.current().isJava9Compatible()) {
         options.addBooleanOption('html5', true)
@@ -451,10 +456,6 @@ tasks.register('generateHandbook', Exec) {
             return false
         }
     }
-}
-
-delombok {
-    dependsOn 'generateProtocolJava'
 }
 
 // For terminal interacting in IDEA running
