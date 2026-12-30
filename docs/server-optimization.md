@@ -70,6 +70,35 @@ done
 
 两次测量中每个任务的对象分配量均减少约 87%。耗时波动较大，测试没有模拟数据库访问或业务计算，不能由此推断线上写入延迟。复测时在上述循环中将 `tools/benchmarks/TsvBenchmark.java` 替换成 `tools/benchmarks/ExecutorBenchmark.java`。
 
+### 依赖图校验
+
+[GraphBenchmark.java](../tools/benchmarks/GraphBenchmark.java) 和现有回归测试使用同一个[固定数据集读取器](../src/test/java/emu/grasscutter/game/drop/NativeDropGraphFixture.java)。每轮从仓库里的快照读取 16,895 张表，构建依赖图并生成校验报告，包含文件读取、JSON 解析、权重归一化和完整校验。校验按原有精度和舍入方式预先计算固定权重。每一轮结束后统一更新结果，下一轮只重算依赖项有变化的节点。节点数和深度的阈值保持不变。
+
+| 指标 | 基线 `f28b6f0a` | 优化版 | 变化 |
+| --- | ---: | ---: | ---: |
+| 每轮耗时中位数 | 19,926.5 ms | 1,184.4 ms | 降低 94.1% |
+| 校验线程每轮累计分配量中位数 | 38,393.0 MiB | 1,338.4 MiB | 降低 96.5% |
+
+原版各轮耗时为 16,885.3 至 32,206.8 ms，优化版为 1,050.0 至 1,383.3 ms。两份报告按名称排序后逐字节相同，覆盖每张表的期望节点数、节点数超限概率上界和深度超限概率上界。分配量使用 `ThreadMXBean.getCurrentThreadAllocatedBytes()` 读取，仅统计执行校验的线程。预热 3 轮、测量 7 轮，报告比对和写入不计时。此结果仅适用于仓库中的固定快照，未覆盖外部表。
+
+在上述两个版本均已构建后，从优化版仓库根目录执行以下命令。
+
+```sh
+classes=$(mktemp -d)
+for version in baseline current; do
+  jar=./grasscutter-7.3.0.jar
+  if [ "$version" = baseline ]; then
+    jar=../AstaPS-baseline/grasscutter-7.3.0.jar
+  fi
+  javac --release 21 -proc:none -cp "$jar" -d "$classes" \
+    tools/benchmarks/GraphBenchmark.java \
+    src/test/java/emu/grasscutter/game/drop/NativeDropGraphFixture.java
+  java -XX:ActiveProcessorCount=2 -Xms1g -Xmx1g -cp "$classes:$jar" \
+    emu.grasscutter.game.drop.GraphBenchmark "$classes/$version.txt"
+done
+cmp "$classes/baseline.txt" "$classes/current.txt"
+```
+
 ### 数据库与运行状态
 
 - ID 分配在正常路径下通过一次 MongoDB `findAndModify` 完成。并发首次创建时如发生重复键冲突，会再尝试一次受条件限制的更新。非法和耗尽的计数器不会被重置。`DatabaseManagerMongoTest` 检查命令计数、64 路首次并发分配、异常值和索引冲突。
