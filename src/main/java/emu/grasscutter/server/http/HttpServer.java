@@ -18,6 +18,7 @@ import org.eclipse.jetty.util.ssl.SslContextFactory;
 
 public final class HttpServer {
     private final Javalin javalin;
+    private boolean startAttempted;
 
     public HttpServer() {
 
@@ -60,14 +61,8 @@ public final class HttpServer {
                     config.routes.exception(
                             Exception.class,
                             (exception, ctx) -> {
-                                ctx.status(500)
-                                        .result(
-                                                "Internal server error. %s"
-                                                        .formatted(exception.getMessage()));
-                                Grasscutter.getLogger()
-                                        .debug(
-                                                "Exception thrown: " + exception.getMessage(),
-                                                exception);
+                                ctx.status(500).result("Internal server error.");
+                                Grasscutter.getLogger().debug("HTTP request failed", exception);
                             });
 
                     config.jsonMapper(new JavalinGson());
@@ -117,10 +112,8 @@ public final class HttpServer {
     @SuppressWarnings("UnusedReturnValue")
     public HttpServer addRouter(Class<? extends Router> router, Object... args) {
 
-        var types = new Class<?>[args.length];
-        for (var argument : args) types[args.length - 1] = argument.getClass();
-
         try {
+            var types = Arrays.stream(args).map(Object::getClass).toArray(Class<?>[]::new);
             var constructor = router.getDeclaredConstructor(types);
             var routerInstance = constructor.newInstance(args);
             // Javalin 7 keeps the router live, so plugins may still register routes here
@@ -132,7 +125,8 @@ public final class HttpServer {
         return this;
     }
 
-    public void start() throws UnsupportedEncodingException {
+    public synchronized void start() throws UnsupportedEncodingException {
+        startAttempted = true;
 
         if (HTTP_INFO.bindAddress.isEmpty()) {
             this.javalin.start(HTTP_INFO.bindPort);
@@ -146,6 +140,14 @@ public final class HttpServer {
                                 "messages.dispatch.address_bind",
                                 HTTP_INFO.accessAddress,
                                 this.javalin.port()));
+    }
+
+    /** Stop accepting requests before plugins and their database connections are closed. */
+    public synchronized void stop() {
+        if (startAttempted && javalin != null) {
+            javalin.stop();
+            startAttempted = false;
+        }
     }
 
     public static class DefaultRequestRouter implements Router {

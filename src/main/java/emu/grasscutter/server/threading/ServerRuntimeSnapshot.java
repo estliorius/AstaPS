@@ -46,8 +46,8 @@ public record ServerRuntimeSnapshot(
         long gcTime = 0L;
         for (GarbageCollectorMXBean bean : ManagementFactory.getGarbageCollectorMXBeans()) {
             // Both return -1 where the collector does not track them.
-            if (bean.getCollectionCount() > 0) gcCount += bean.getCollectionCount();
-            if (bean.getCollectionTime() > 0) gcTime += bean.getCollectionTime();
+            gcCount += Math.max(0L, bean.getCollectionCount());
+            gcTime += Math.max(0L, bean.getCollectionTime());
         }
 
         var runtimeBean = ManagementFactory.getRuntimeMXBean();
@@ -67,10 +67,7 @@ public record ServerRuntimeSnapshot(
     }
 
     public String uptimeText() {
-        return Duration.between(
-                        Instant.ofEpochMilli(this.startedAtMillis),
-                        Instant.ofEpochMilli(this.sampledAtMillis))
-                .toString();
+        return Duration.ofMillis(uptimeMillis).toString();
     }
 
     public String startedAtText() {

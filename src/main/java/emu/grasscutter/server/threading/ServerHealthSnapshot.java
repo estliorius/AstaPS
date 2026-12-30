@@ -38,9 +38,11 @@ public record ServerHealthSnapshot(
             ServerRuntimeSnapshot runtime, List<ThreadPoolSnapshot> pools) {
         double jvmMemoryUsage = ratio(runtime.usedJvmMemory(), runtime.maxJvmMemory());
         double systemMemoryUsage =
-                ratio(
-                        runtime.totalSystemMemory() - runtime.freeSystemMemory(),
-                        runtime.totalSystemMemory());
+                runtime.freeSystemMemory() < 0
+                        ? -1D
+                        : ratio(
+                                runtime.totalSystemMemory() - runtime.freeSystemMemory(),
+                                runtime.totalSystemMemory());
         double processCpuUsage = runtime.processCpuLoad();
 
         int busy = 0;

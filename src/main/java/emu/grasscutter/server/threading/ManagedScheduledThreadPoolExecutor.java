@@ -1,5 +1,8 @@
 package emu.grasscutter.server.threading;
 
+import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
@@ -25,12 +28,34 @@ public final class ManagedScheduledThreadPoolExecutor extends ScheduledThreadPoo
         this.config = config;
         this.setKeepAliveTime(config.keepAliveTime(), config.keepAliveUnit());
         this.setMaximumPoolSize(config.maxThreads());
+        this.setRemoveOnCancelPolicy(true);
+        this.setRejectedExecutionHandler((task, executor) -> {
+            this.stats.recordSubmitted();
+            this.stats.recordRejected();
+            throw new RejectedExecutionException(
+                    "Scheduled pool " + config.name() + " is shut down");
+        });
         ThreadPoolManager.getInstance().register(this);
     }
 
+    // ScheduledThreadPoolExecutor already routes execute and submit through schedule.
     @Override
-    public void execute(Runnable command) {
-        super.execute(this.track(command));
+    public <V> ScheduledFuture<V> schedule(Callable<V> command, long delay, TimeUnit unit) {
+        Objects.requireNonNull(command);
+        return super.schedule(
+                () -> {
+                    long start = startRun();
+                    boolean failed = true;
+                    try {
+                        V result = command.call();
+                        failed = false;
+                        return result;
+                    } finally {
+                        this.stats.recordCompleted(System.nanoTime() - start, failed);
+                    }
+                },
+                delay,
+                unit);
     }
 
     @Override
@@ -50,11 +75,16 @@ public final class ManagedScheduledThreadPoolExecutor extends ScheduledThreadPoo
         return super.scheduleWithFixedDelay(this.track(command), initialDelay, delay, unit);
     }
 
+    private long startRun() {
+        this.stats.recordSubmitted();
+        this.stats.recordStarted();
+        return System.nanoTime();
+    }
+
     private Runnable track(Runnable command) {
+        Objects.requireNonNull(command);
         return () -> {
-            long taskId = this.stats.recordSubmitted();
-            this.stats.recordStarted(taskId);
-            long startedAt = System.nanoTime();
+            long startedAt = startRun();
             boolean failed = false;
             try {
                 command.run();
@@ -62,7 +92,7 @@ public final class ManagedScheduledThreadPoolExecutor extends ScheduledThreadPoo
                 failed = true;
                 throw ex;
             } finally {
-                this.stats.recordCompleted(taskId, System.nanoTime() - startedAt, failed);
+                this.stats.recordCompleted(System.nanoTime() - startedAt, failed);
             }
         };
     }

@@ -15,34 +15,31 @@ import java.util.*;
 /** Handles requests related to the announcements page. */
 public final class AnnouncementsHandler implements Router {
     private static void getAnnouncement(Context ctx) {
-        String data = "";
-        String ep = ctx.endpoint().path;
-        if (Objects.equals(ep, "/common/hk4e_global/announcement/api/getAnnContent")
-                || Objects.equals(ep, "/common/hk4e_cn/announcement/api/getAnnContent")) {
-            try {
-                data = FileUtils.readToString(DataLoader.load("GameAnnouncement.json"));
-            } catch (Exception e) {
-                if (e.getClass() == IOException.class) {
-                    Grasscutter.getLogger()
-                            .info("Unable to read file 'GameAnnouncement.json'. \n" + e);
-                }
-            }
-        } else if (Objects.equals(ep, "/common/hk4e_global/announcement/api/getAnnList")
-                || Objects.equals(ep, "/common/hk4e_cn/announcement/api/getAnnList")) {
-            try {
-                data = FileUtils.readToString(DataLoader.load("GameAnnouncementList.json"));
-            } catch (Exception e) {
-                if (e.getClass() == IOException.class) {
-                    Grasscutter.getLogger()
-                            .info("Unable to read file 'GameAnnouncementList.json'. \n" + e);
-                }
-            }
-        } else {
+        String filename =
+                switch (ctx.endpoint().path) {
+                    case "/common/hk4e_global/announcement/api/getAnnContent",
+                            "/common/hk4e_cn/announcement/api/getAnnContent" ->
+                            "GameAnnouncement.json";
+                    case "/common/hk4e_global/announcement/api/getAnnList",
+                            "/common/hk4e_cn/announcement/api/getAnnList" ->
+                            "GameAnnouncementList.json";
+                    default -> null;
+                };
+        ctx.contentType(ContentType.APPLICATION_JSON);
+        if (filename == null) {
             ctx.result("{\"retcode\":404,\"message\":\"Unknown request path\"}");
+            return;
         }
 
+        String data;
+        try (var input = DataLoader.load(filename)) {
+            data = FileUtils.readToString(input);
+        } catch (IOException e) {
+            Grasscutter.getLogger().warn("Unable to read {}", filename, e);
+            data = "";
+        }
         if (data.isEmpty()) {
-            ctx.result("{\"retcode\":500,\"message\":\"Unable to fetch requsted content\"}");
+            ctx.result("{\"retcode\":500,\"message\":\"Unable to fetch requested content\"}");
             return;
         }
 

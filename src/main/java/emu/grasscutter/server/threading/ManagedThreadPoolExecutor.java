@@ -1,7 +1,7 @@
 package emu.grasscutter.server.threading;
 
+import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.RejectedExecutionHandler;
@@ -13,6 +13,9 @@ public final class ManagedThreadPoolExecutor extends ThreadPoolExecutor
         implements ManagedThreadPool {
     private final ThreadPoolConfig config;
     private final ThreadPoolStats stats;
+    // Reuse one clock slot per worker. Queue entries remain the exact submitted tasks, so
+    // remove(), purge() and shutdownNow() also work for futures and ordered database writes.
+    private final ThreadLocal<long[]> startedAt = ThreadLocal.withInitial(() -> new long[1]);
     private final long createdAtMillis = System.currentTimeMillis();
 
     public ManagedThreadPoolExecutor(
@@ -35,49 +38,36 @@ public final class ManagedThreadPoolExecutor extends ThreadPoolExecutor
 
     @Override
     public void execute(Runnable command) {
-        long taskId = this.stats.recordSubmitted();
+        Objects.requireNonNull(command);
+        this.stats.recordSubmitted();
         try {
-            super.execute(this.wrap(command, taskId));
+            super.execute(command);
         } catch (RejectedExecutionException ex) {
-            // Counted here rather than in a RejectedExecutionHandler: the caller may pass any
-            // handler it likes, and a rejection has to show up in the stats either way.
-            this.stats.recordRejected(taskId);
+            // A thrown rejection also signals the database writer to apply backpressure.
+            this.stats.recordRejected();
             throw ex;
         }
     }
 
-    private Runnable wrap(Runnable command, long taskId) {
-        return () -> {
-            this.stats.recordStarted(taskId);
-            long startedAt = System.nanoTime();
-            boolean failed = false;
-            try {
-                command.run();
-                failed = commandFailed(command);
-            } catch (RuntimeException | Error ex) {
-                failed = true;
-                throw ex;
-            } finally {
-                this.stats.recordCompleted(taskId, System.nanoTime() - startedAt, failed);
-            }
-        };
+    @Override
+    protected void beforeExecute(Thread worker, Runnable task) {
+        super.beforeExecute(worker, task);
+        stats.recordStarted();
+        startedAt.get()[0] = System.nanoTime();
     }
 
-    /**
-     * A task submitted through {@code submit} arrives here wrapped in a {@link Future}, which
-     * swallows the exception rather than letting it out of {@code run}. Asking the future is the
-     * only way such a failure is visible to the counters.
-     */
-    private static boolean commandFailed(Runnable command) {
-        if (!(command instanceof Future<?> future) || !future.isDone()) return false;
+    @Override
+    protected void afterExecute(Runnable task, Throwable thrown) {
         try {
-            future.get();
-            return false;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            return true;
-        } catch (ExecutionException ex) {
-            return true;
+            long elapsed = System.nanoTime() - startedAt.get()[0];
+            // submit() captures exceptions in its Future. Cancellation is not a failure.
+            boolean failed =
+                    thrown != null
+                            || (task instanceof Future<?> future
+                                    && future.state() == Future.State.FAILED);
+            stats.recordCompleted(elapsed, failed);
+        } finally {
+            super.afterExecute(task, thrown);
         }
     }
 
