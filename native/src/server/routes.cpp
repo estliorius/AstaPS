@@ -1,4 +1,5 @@
 #include "responses.hpp"
+#include "console.hpp"
 #include <io/xiaohua/support/json.hpp>
 #include <charconv>
 
@@ -217,8 +218,11 @@ void Node::handle(Role role, const Request& request, Response& response) {
         error(response, 503, "UNAVAILABLE");
         return;
     }
+    const bool console = options_.player_console && options_.has_game() && role == Role::dispatch;
+    if (console && serve_console(request, response)) return;
     if (request.method == "GET" && (request.path == "/" || request.path == "/api/help")) {
         Json endpoints = {"/health/live", "/health/ready", "/api/status", "/status/server", "/metrics"};
+        if (console) endpoints.push_back("/console/");
         if (role == Role::dispatch) {
             for (auto route : {"/api/v1/login", "/api/v1/session", "/api/v1/regions"}) endpoints.push_back(route);
             if (options_.registration) endpoints.push_back("/api/v1/register");

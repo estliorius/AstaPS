@@ -1,0 +1,153 @@
+"""Optional headless UI test. Run with an astaps path and an isolated local Chromium."""
+from pathlib import Path
+import os
+import secrets
+import shutil
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+import system
+
+
+def exercise(test, browser):
+    url = f"http://{system.HOST}:{test.web}"
+    page = browser.new_page(viewport={"width": 1366, "height": 825}, locale="zh-CN", service_workers="block")
+    failures = []
+    page.on("pageerror", lambda error: failures.append(str(error)))
+
+    def local_only(route):
+        if urlsplit(route.request.url).netloc == urlsplit(url).netloc:
+            route.continue_()
+        else:
+            failures.append("unexpected external request")
+            route.abort()
+
+    page.route("**/*", local_only)
+    page.set_default_timeout(8000)
+
+    def screenshot(label):
+        if target := os.environ.get("ASTAPS_TEST_SNAPSHOTS"):
+            output = Path(target)
+            output.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=output / (label + ".png"), full_page=True, animations="disabled")
+
+    def click(name, first=False):
+        control = page.get_by_role("button", name=name, exact=True)
+        (control.first if first else control).click()
+        expect(page.locator('[aria-busy="true"]')).to_have_count(0)
+
+    def no_overflow():
+        test.assertTrue(page.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1"))
+
+    def sign_in(password):
+        page.locator("#username").fill(test.account["username"])
+        page.locator("#password").fill(password)
+        click("登录")
+        expect(page.locator("#password")).to_have_value("")
+
+    page.goto(url + "/console/")
+    expect(page.locator("#status")).to_have_text("服务器在线")
+    ids = page.locator("[id]").evaluate_all("nodes => nodes.map(el => el.id)")
+    test.assertEqual(len(ids),len(set(ids)))
+    screenshot("sign-in")
+    sign_in("invalid test password")
+    expect(page.locator("#feedback")).to_contain_text("不正确")
+    sign_in(test.password)
+    expect(page.locator("#workspace")).to_be_visible()
+    expect(page.locator("#heading")).to_have_text("概览")
+    screenshot("overview")
+    page.set_viewport_size({"width":390, "height":840})
+    screenshot("mobile")
+    page.set_viewport_size({"width":1366, "height":825})
+    no_overflow()
+    click("领取")
+    expect(page.locator("#content")).to_contain_text("已领取")
+    # A second writer advances the version. An out-of-date action must not be replayed.
+    test.cli("give", "7001", "106", "1")
+    page.get_by_label("签名", exact=True).fill("过期的签名")
+    click("保存资料")
+    expect(page.locator("#notice")).to_contain_text("其他位置更新")
+    click("刷新")
+    test.assertNotEqual(page.get_by_label("签名", exact=True).input_value(), "过期的签名")
+    page.get_by_label("签名", exact=True).fill("字符文本 <b>记录</b>")
+    click("保存资料")
+    expect(page.locator(".hero p")).to_have_text("字符文本 <b>记录</b>")
+    expect(page.locator(".hero p b")).to_have_count(0)
+    click("仓库")
+    click("购买", True)
+    click("购买", True)
+    expect(page.locator("#notice")).to_have_text("购买成功")
+    click("任务")
+    click("领取奖励", True)
+    expect(page.locator("#notice")).to_have_text("奖励已领取")
+    click("接取")
+    click("仓库")
+    click("合成", True)
+    click("合成", True)
+    click("任务")
+    click("领取奖励", True)
+    record = test.cli("player", "show", "7001")["state"]
+    test.assertEqual(record["inventory"]["105"], 1)
+    test.assertIn("claimedAt", record["world"]["quests"]["2"])
+    click("队伍")
+    click("切换 #8")
+    click("开始派遣")
+    expect(page.locator("#content")).to_contain_text("召回")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("召回")
+    expect(page.locator("#content")).to_contain_text("开始派遣")
+    click("邮件")
+    click("星标")
+    click("领取附件")
+    expect(page.locator("#content")).to_contain_text("已领取")
+    click("好友")
+    page.get_by_label("输入玩家 UID").fill("7002")
+    click("发出申请")
+    expect(page.locator("#content")).to_contain_text("等待对方确认")
+    test.assertEqual(test.call("/api/v1/social", {"action":"friend.accept", "args":{"targetUid":7001}},
+                               token=test.other)[0], 200)
+    click("刷新")
+    click("会话")
+    page.get_by_label("输入消息").fill("本地联调完成")
+    click("发送")
+    expect(page.locator(".messages .self")).to_have_text("本地联调完成")
+    test.assertEqual(test.call("/api/v1/social", token=test.other)[2]["data"]["unread"], 1)
+    for width in [390, 320, 768, 960, 1280]:
+        page.set_viewport_size({"width": width, "height": 840})
+        for name in ["概览", "邮件", "队伍", "仓库", "任务", "好友"]:
+            click(name)
+            no_overflow()
+
+    test.assertEqual(page.evaluate("() => [localStorage.length, sessionStorage.length, document.cookie]"), [0,0,""])
+    click("退出登录")
+    expect(page.locator("#signin")).to_be_visible()
+    expect(page.locator("#content")).to_be_empty()
+    test.assertEqual(test.call("/api/status")[2]["game"]["players"], 1)
+    test.assertFalse(failures, failures)
+    page.close()
+
+
+def main():
+    test = system.Native()
+    try:
+        test.setUp()
+        test.seed_demo()
+        password = secrets.token_hex(16)
+        test.cli("account","create","second","7002",stdin=password)
+        with test.running(), sync_playwright() as pw:
+            response = test.call("/api/v1/login", {"username":"second", "password":password})
+            test.other = response[2]["data"]["token"]
+            executable = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
+            browser = pw.chromium.launch(executable_path=executable, headless=True)
+            try:
+                exercise(test, browser)
+            finally:
+                browser.close()
+    finally:
+        test.doCleanups()
+    print("Verified login, stale edits, inventory, quests, expeditions, mail, chat, logout and five viewport widths.")
+
+
+if __name__ == "__main__":
+    main()

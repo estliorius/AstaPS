@@ -71,6 +71,8 @@ Options parse(const std::vector<std::string>& args) {
         if (w[0] == "account" && n >= 2) {
             valid = (w[1] == "list" && n <= 4) || (w[1] == "create" && (n == 3 || n == 4)) ||
                     ((w[1] == "show" || w[1] == "enable" || w[1] == "disable" || w[1] == "resetpassword") && n == 3);
+        } else if (w[0] == "demo") {
+            valid = n == 2 && used.contains("--root") && !options.explicit_config && !options.mode;
         } else if (w[0] == "player" && n >= 2) {
             valid = (w[1] == "show" && n == 3) || (w[1] == "apply" && n == 4);
         } else if (w[0] == "give" || w[0] == "take") valid = n == 3 || n == 4;

@@ -135,6 +135,15 @@ jobs:
           python3 -B native/tools/benchmark.py build/native/astaps --clients 2 --requests 12 --journal delete
           python3 -B native/tools/benchmark.py build/native/astaps --clients 2 --requests 12 --journal wal
 
+      - name: Exercise the embedded UI in an isolated browser
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            chromium-headless-shell fonts-noto-cjk python3-venv
+          python3 -m venv build/ui-test
+          build/ui-test/bin/python -m pip install --only-binary=:all: playwright==1.62.0
+          CHROMIUM=/usr/bin/chromium-headless-shell build/ui-test/bin/python -B \
+            native/tests/web_console.py build/native/astaps
+
       - name: Archive the standalone native sources
         run: |
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \

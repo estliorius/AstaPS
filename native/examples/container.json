@@ -3,6 +3,7 @@
   "native": {
     "database": "astaps.sqlite3",
     "metrics": false,
+    "playerConsole": true,
     "allowRegistration": false,
     "allowPlaintext": true
   },

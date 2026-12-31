@@ -151,6 +151,62 @@ class Native(unittest.TestCase):
         self.assertEqual(len(token), 64)
         return token
 
+    def seed_demo(self):
+        # Use a new child to prove the caller's ordinary config and database remain untouched.
+        parent = self.root
+        before = self.file.read_bytes()
+        self.root = parent / "独立实例"
+        self.file = self.root / "config.json"
+        self.assertEqual(self.cli("demo", self.account["username"], code=1, stdin="short")["error"],
+                         "INVALID_PASSWORD")
+        self.assertFalse(self.root.exists())
+        result = self.cli("demo", self.account["username"], stdin=self.password + "\n")
+        self.assertEqual((result["uid"], result["action"]), (7001, "DEMO_CREATED"))
+        self.assertEqual(self.cli("demo", "other", code=1)["error"], "DEMO_TARGET_EXISTS")
+        self.assertEqual((parent / "config.json").read_bytes(), before)
+        self.assertFalse((parent / "astaps.sqlite3").exists())
+        self.config = json.loads(self.file.read_bytes())
+        self.config["server"]["http"]["bindPort"] = self.web
+        self.config["server"]["game"]["bindPort"] = self.game
+        self.save()
+
+    def test_interactive_demo_and_console_distribution(self):
+        self.seed_demo()
+        self.assertTrue(self.config["native"]["playerConsole"])
+        self.assertFalse(self.config["native"]["allowRegistration"])
+        self.assertEqual(json.loads((self.root / "rules.json").read_bytes()),
+                         json.loads((SOURCE / "native/examples/workshop.json").read_bytes()))
+        self.assertTrue(self.cli("--doctor")["ok"])
+        if os.name == "posix":
+            for p in (self.root, self.file, self.root / "rules.json", self.root / "astaps.sqlite3"):
+                self.assertFalse(p.stat().st_mode & 0o077)
+        with self.running():
+            for url, source in (("/console", "index.html"), ("/console/", "index.html"),
+                                ("/console/style.css","style.css"), ("/console/app.js","app.js")):
+                code, headers, content = self.call(url)
+                self.assertEqual(code, 200)
+                self.assertEqual(content, (SOURCE / "native/web" / source).read_bytes())
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
+                self.assertEqual(len(headers.get_all("Content-Security-Policy")), 1)
+                self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+                self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"])
+            self.assertEqual(self.call("/console/config.json")[0], 404)
+            self.assertEqual(self.call("/console/", port=self.game)[0], 404)
+            self.assertIn("/console/", self.call("/api/help")[2]["data"]["endpoints"])
+            self.assertEqual(self.call("/api/v1/player")[0], 401)
+            token = self.login()
+            player = self.call("/api/v1/player", token=token)[2]["data"]
+            self.assertEqual(player["state"]["inventory"]["101"], 12)
+            self.assertEqual(len(player["state"]["world"]["avatars"]), 3)
+            self.assertIn("1",player["state"]["world"]["quests"])
+        self.config["native"]["playerConsole"] = False
+        self.save()
+        with self.running():
+            self.assertNotIn("/console/", self.call("/api/help")[2]["data"]["endpoints"])
+            for url in ("/console/", "/console/style.css", "/console/app.js"):
+                self.assertEqual(self.call(url)[0], 404)
+
     def test_offline_modes_and_import(self):
         before = self.file.read_bytes()
         self.assertEqual(self.cli("--plan")["mode"], "HYBRID")

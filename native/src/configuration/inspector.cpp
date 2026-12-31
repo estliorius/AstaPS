@@ -158,6 +158,7 @@ class Inspector {
         range("queueSize", 64, 1024);
         range("sessionHours", 24, 720);
         flag(options, "metrics", "native.metrics", false);
+        flag(options, "playerConsole", "native.playerConsole", false);
         flag(options, "localKcp", "native.localKcp", false);
         flag(options, "allowRegistration", "native.allowRegistration", false);
         auto plaintext = flag(options, "allowPlaintext", "native.allowPlaintext", false);

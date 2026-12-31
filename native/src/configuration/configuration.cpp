@@ -257,6 +257,15 @@ json initialize(const fs::path& target, Mode mode) {
     }
 }
 
+json initialize_example(const fs::path& directory, const json& rules) {
+    auto settings = json::object();
+    detail::fill_defaults(settings, true);
+    settings["native"]["rules"] = "rules.json";
+    auto result = publish(directory / "rules.json", rules);
+    if (!result.at("ok").get<bool>()) return result;
+    return publish(directory / "config.json", settings);
+}
+
 json convert(const fs::path& source, const fs::path& target, std::optional<Mode> override_mode) {
     try {
         auto settings = detail::read_document(source);

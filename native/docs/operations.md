@@ -31,12 +31,19 @@ astaps --root native-run --config=native.json --plan
 | `native.workers`、`native.queueSize` | 每个 HTTP 监听器默认 4 个工作线程和 64 个等待位置。范围分别为 1–64 和 1–1024。队列满时拒绝连接 |
 | `account.maxPlayer` | -1 表示不限。按未过期会话数计算，每个账号最多保留一个会话 |
 | `native.sessionHours` | 24 小时，允许 1–720 小时。重新登录会撤销旧会话 |
+| `native.playerConsole` | 新建配置及容器示例开启，导入或已有配置缺少该字段时保持关闭。只在 HYBRID 的 HTTP 端口提供 |
 | `native.allowRegistration` | 默认 false。建议管理员在本机开户 |
 | `native.metrics` | 默认 false。可用 `--metrics` 为本次运行开启，仅允许本机直连访问 |
 | `native.localKcp` | 默认 false。启用后额外监听游戏节点同端口的回环 UDP，见[传输格式](kcp.md) |
 | `server.game.watchdog` | 默认每 10 秒检查数据库。定时重启默认关闭，启用后到期退出并返回 75，需进程管理器重新启动 |
 
 两个 TCP 监听器共用 TLS 设置。将 `server.http.encryption.useEncryption` 设为 true，同时设置 `native.tlsCertificate` 和 `native.tlsPrivateKey` 的 PEM 路径。证书须在有效期内，私钥必须匹配且不含口令。请限制私钥权限并使用可信证书。服务端只接受 TLS 1.2 及以上版本。默认拒绝在非回环地址运行明文 HTTP。`native.allowPlaintext=true` 仅适合受隔离的容器网络，不能保护公网口令和令牌。不要直接向公网暴露管理和状态接口。
+
+## 浏览器登录
+
+访问 `/console/`。网页使用下表中的 API，无法创建管理员或直接修改数据库。登录限 HTTPS 或浏览器认可的本机安全环境。反向代理需将 `/console/`、`/health/ready` 和 `/api/v1/` 保持同源，传递 `Authorization`、`If-Match` 和 `ETag`，不缓存响应。关闭网页入口时将 `native.playerConsole` 设为 false 并重启，不影响脚本调用。
+
+令牌只在当前页面内存中保存。关闭页面或刷新浏览器会丢失本地登录状态，服务端会话仍可能有效，离开共享电脑前请先点“退出登录”。查看最新存档请使用页面内的“刷新”。同一账号重新登录时，先前会话会失效。管理操作引起存档冲突时，页面会提示刷新核对，不自动重发。展示的时间以浏览器时钟为参考，领取和限额由服务器判定。
 
 ## 从登录到批量提交
 

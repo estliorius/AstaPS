@@ -29,6 +29,28 @@ astaps protocol verify
 
 只需要服务器时省略 `-DASTAPS_MONGO_EXPORT=ON` 和 `libmongoc-dev`。使用 `-DBUILD_TESTING=OFF` 可省去 Python 测试依赖。CMake 在构建时读取仓库自带的描述符，运行时无需安装 protoc 或 Gradle。打包命令为 `(cd build/native && cpack -G TGZ && cpack -G DEB && sha256sum -c ./*.sha256)`。
 
+### 体验中文玩家中心
+
+下面两条命令使用独立的演示目录。第一条会提示设置密码。第二条在前台启动服务。打开 <http://127.0.0.1:8088/console/>，用 `local-test` 和刚才的密码登录。按 Ctrl+C 停止服务。下次只需执行第二条命令。
+
+```sh
+astaps --root native-demo demo local-test
+astaps --root native-demo serve
+```
+
+![玩家概览](docs/screenshots/player-center.png)
+
+[登录界面](docs/screenshots/sign-in.png) · [手机布局](docs/screenshots/player-center-mobile.png)
+
+`demo` 要求指定一个尚不存在的目录，父目录必须已存在。它会生成本机配置、可编辑的 [rules.json](examples/workshop.json) 和独立数据库。示例账号 UID 为 7001，含 3 个角色、起始材料和一封带附件的邮件。可以试试下面的流程。
+
+1. 在概览领取每日奖励，到邮件里领取附件。
+2. 在仓库购买两次商品 11，打开任务页领取任务 1 的奖励。
+3. 接取任务 2，然后在仓库合成两次配方 21。回到任务页领奖。
+4. 在队伍页选择角色和路线开始派遣。重新启动服务，确认派遣记录仍在。完成前可以召回，完成后可以领奖。
+
+玩家页面适用于混合节点的 HTTP 端口，另有独立的 [API 和安全说明](docs/operations.md)。账号创建、重设密码、发放物品和备份只通过本机命令行进行。准备真实实例时请按下一节单独初始化。
+
 ### 新建私有目录和账号
 
 使用普通用户运行。下列命令会交互读取密码，不把密码写进命令参数。若账号 UID 已被占用，请以创建结果为准。
@@ -62,7 +84,7 @@ docker compose -f compose.native.yaml exec astaps astaps check-db
 docker compose -f compose.native.yaml down
 ```
 
-容器以 UID 10001 运行，文件系统只读，配置和数据库保存在命名卷的 `/var/lib/astaps`。首次创建卷时复制容器配置，以后升级镜像不会替换该卷内容。`down` 保留数据，**不要对需要保留的实例执行 `down -v`**。默认只发布到宿主机的回环地址。容器内部是明文 HTTP，请保持容器网络隔离。
+新建卷的容器同样提供 <http://127.0.0.1:8088/console/>。容器以 UID 10001 运行，文件系统只读，配置和数据库保存在命名卷的 `/var/lib/astaps`。首次创建卷时复制容器配置，以后升级镜像不会替换该卷内容。`down` 保留数据，**不要对需要保留的实例执行 `down -v`**。默认只发布到宿主机的回环地址。容器内部是明文 HTTP，请保持容器网络隔离。
 
 ## 按用途查阅
 

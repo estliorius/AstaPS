@@ -88,6 +88,21 @@ else()
 endif()
 find_package(LibArchive REQUIRED)
 
+function(astaps_asset name file)
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/embedded/${name}.cpp")
+    add_custom_command(OUTPUT "${output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/embedded"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${PROJECT_SOURCE_DIR}/native/${file}" "-DOUTPUT=${output}"
+            "-DSYMBOL=${name}" -P "${PROJECT_SOURCE_DIR}/native/cmake/embed.cmake"
+        DEPENDS "native/${file}" native/cmake/embed.cmake VERBATIM)
+    target_sources(astaps_assets PRIVATE "${output}")
+endfunction()
+astaps_module(assets)
+astaps_asset(console_html web/index.html)
+astaps_asset(console_css web/style.css)
+astaps_asset(console_js web/app.js)
+astaps_asset(example_rules examples/workshop.json)
+
 astaps_module(runtime native/src/runtime/runtime.cpp)
 target_link_libraries(astaps_runtime PUBLIC Threads::Threads)
 astaps_test(runtime)
@@ -195,10 +210,10 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
     native/src/protocol/markers.cpp native/src/protocol/expeditions.cpp)
 target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social)
-target_link_libraries(astaps_server PRIVATE io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
+target_link_libraries(astaps_server PRIVATE io::xiaohua::assets io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
-target_link_libraries(astaps_operator PRIVATE io::xiaohua::cli io::xiaohua::settings io::xiaohua::players
+target_link_libraries(astaps_operator PRIVATE io::xiaohua::assets io::xiaohua::cli io::xiaohua::settings io::xiaohua::players
     io::xiaohua::protocol io::xiaohua::dispatcher io::xiaohua::kcp OpenSSL::Crypto)
 
 add_executable(astaps native/src/cli/main.cpp)

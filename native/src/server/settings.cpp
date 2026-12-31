@@ -65,7 +65,7 @@ Settings settings(const std::filesystem::path& root, const json& config) {
             field(watchdog, "autoRestartIntervalHours", 24, 1, 8760) : 0),
         field(config.at("account"), "maxPlayer", -1, -1, INT32_MAX),
         native.value("metrics", false), native.value("allowRegistration", false),
-        native.value("localKcp", false), std::move(regions)
+        native.value("localKcp", false), native.value("playerConsole", false), std::move(regions)
     };
 }
 

@@ -10,6 +10,10 @@ curl --fail http://127.0.0.1:8088/health/ready
 docker compose -f compose.native.yaml exec astaps astaps account create local-test 7001
 ```
 
+创建账号后，用浏览器打开 [中文玩家中心](http://127.0.0.1:8088/console/)。想体验完整示例，可用独立程序[新建带规则的演示实例](native/README.md#体验中文玩家中心)。
+
+![AstaPS 玩家中心示例账号](native/docs/screenshots/player-center.png)
+
 默认只在本机开放端口。使用自有客户端时，请阅读[认证和协议清单](native/docs/packets.md)。原生版能编解码 2,199 个命令，已实现 67 种请求处理器。**尚不支持原版 OS/CN 客户端直连**，未移植完整战斗、场景脚本和 Java 插件。请保留旧库备份，先在独立目录进行[迁移预演](native/docs/migration.md)。
 
 <details>

@@ -30,6 +30,7 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
   --plan | --doctor             Inspect startup stages or validate a deployment offline
   --version | --help            Show build information or this message
   serve [--metrics]             Start the node in the foreground (default)
+  demo NAME                     Seed a new --root directory with sample rules and one account
   account create NAME [UID]     Create a local account, reading the password from stdin
   account list [AFTER [LIMIT]]  Page through account records in UID order
   account show UID              Show local account metadata
@@ -111,7 +112,9 @@ int configuration_report(const Options& opts) {
 
 int command(const Options& options) {
     const auto& w = options.words;
-    if (w[0] == "protocol" || w[0] == "kcp-ping" || w[0] == "kcp-packet") {
+    if (w[0] == "demo") {
+        print(create_demo(options), options.json);
+    } else if (w[0] == "protocol" || w[0] == "kcp-ping" || w[0] == "kcp-packet") {
         const auto result = protocol_command(w);
         print(result, options.json);
         if (w[0] != "protocol" && !result.at("ok").get<bool>()) return 1;

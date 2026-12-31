@@ -21,6 +21,10 @@ enum class Mode { HYBRID, GAME_ONLY, DISPATCH_ONLY };
 // even a dangling symlink. Returns a redacted report suitable for --json.
 [[nodiscard]] nlohmann::json initialize(const std::filesystem::path& target, Mode mode = Mode::HYBRID);
 
+// Publish operator-editable rules and a loopback config within a fresh demo directory.
+[[nodiscard]] nlohmann::json initialize_example(const std::filesystem::path& directory,
+                                                 const nlohmann::json& rules);
+
 // Convert a legacy deployment to a new loopback-only native configuration.
 // Never migrate the source in place or replace an existing destination.
 [[nodiscard]] nlohmann::json convert(const std::filesystem::path& source,

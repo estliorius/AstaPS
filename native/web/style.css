@@ -1,0 +1,164 @@
+:root {
+  --ink: #173736;
+  --pine: #103b39;
+  --teal: #117669;
+  --soft: #e2f3eb;
+  --gold: #fedca6;
+  --muted: #5d7371;
+  --line: #d9e5df;
+  font: 15px/1.6 "Inter","Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  color: var(--ink);
+  background: #f2f6f3;
+  -webkit-font-smoothing: antialiased;
+}
+* {box-sizing: border-box}
+[hidden], .symbols {display: none !important}
+body,h1,h2,h3,p {margin: 0}
+button,input,select {font: inherit; color: inherit}
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .55rem;
+  cursor: pointer; min-height: 39px; border: 1px solid transparent; border-radius: 9px;
+  padding: .45rem 1rem; font-size: .92rem; font-weight: 600; line-height: 1.35;
+  background: var(--soft); color: #106457; white-space: nowrap;
+  transition: background .16s, box-shadow .16s;
+}
+button:hover {background: #cde9dd}
+button:disabled {cursor: default; color: #6b827b; background: #edf2ee; opacity: .85}
+button.primary {background: var(--teal); color: white}
+button.primary:hover {background: #0b5f55}
+button.primary:disabled {background: #648b83}
+button.quiet {border-color: var(--line); background: white; color: var(--ink)}
+button.quiet:hover {border-color: #7eb5a9; background: #f1fbf7}
+button.danger {color: #953c2d; background: #ffede6}
+button.plain {padding: .5rem; background: transparent; color: inherit}
+:focus-visible {outline: 3px solid #d59b42; outline-offset: 3px}
+h1:focus {outline: none}
+input,select {
+  padding: .66rem .85rem; width: 100%; min-width: 0;
+  border: 1px solid #cbdcd3; border-radius: 9px; background: white;
+}
+input:focus,select:focus {outline: 0; border-color: #1d8c7b; box-shadow: 0 0 0 3px #dff3ec}
+input::placeholder {color: #738b86}
+p,small {color: var(--muted); overflow-wrap: anywhere}
+small {font-size: .85rem}
+h1,h2,h3,strong {line-height: 1.35; overflow-wrap: anywhere}
+h2 {font-size: 1.13rem; font-weight: 650}
+h3 {font-size: 1rem}
+label {font-size: .91rem; font-weight: 600; display: grid; gap: .3rem}
+label input {font-weight: 400; font-size: 1rem}
+.icon {width: 1.27rem; height: 1.27rem; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; flex: none}
+.brand {display: flex; align-items: center; gap: .55rem; letter-spacing: -.065rem; font: bold 1.55rem/1.22 "Segoe UI",sans-serif; color: white}
+.brand svg {width: 2.1rem; height: 2.1rem; color: #a3f2d4}
+.signin {
+  min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
+  padding: clamp(1.25rem, 5vw, 6rem);
+  background: radial-gradient(ellipse at 25% 75%, #d7e9dc, transparent 53%), #f0f4ef;
+}
+.entrance {
+  width: min(944px,100%); min-height: 560px; display: grid; grid-template-columns: 1.05fr 1fr;
+  border-radius: 26px; background: white; overflow: hidden;
+  box-shadow: 0 30px 85px #2146341a, 0 2px 5px #2146340a;
+}
+.sky {
+  display: flex; flex-direction: column; justify-content: space-between; position: relative;
+  padding: 2.35rem 2.5rem 2rem; isolation: isolate;
+  background: radial-gradient(circle at 55% 44%, #245955, transparent 62%), linear-gradient(135deg,#0c3438,#123c3a 75%,#1d534a);
+}
+.orbits {position: absolute; width: 100%; left: 0; top: 50%; transform: translateY(-50%); z-index: -1}
+.footnote {display: flex; justify-content: space-between; font: .78rem ui-monospace,Consolas,monospace; letter-spacing: .045em; color: #b4d4c9}
+.credentials {display: flex; flex-direction: column; justify-content: center; padding: 3rem clamp(2rem, 5vw, 4.3rem)}
+.credentials h1 {font-size: 2.12rem; margin: 1.1rem 0 .48rem}
+.credentials label {margin: 1.32rem 0 .4rem}
+.credentials .primary {margin-top: 1.8rem; font-size: 1.06rem; min-height: 48px}
+.credentials p {font-size: .94rem}
+#feedback {min-height: 1.5rem; margin-top: .6rem; color: #9a3728}
+.presence {display: flex; gap: .6rem; align-items: center; font-size: .85rem; font-weight: 600; color: var(--muted)}
+.presence::before {content: ""; width: 7px; height: 7px; border-radius: 100%; background: #d7a24f; box-shadow: 0 0 0 4px #fff4d5}
+.presence.ready {color: var(--teal)}
+.presence.ready::before {background: #24977c; box-shadow: 0 0 0 4px #e0f6ea}
+#workspace {display: grid; grid-template-columns: 236px minmax(0,1fr); min-height: 100vh}
+aside {
+  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column;
+  background: #103a39; color: #c6e1db; padding: 2.4rem 1.3rem 1.4rem;
+}
+aside .brand {margin: 0 .85rem 3.35rem}
+nav {display: flex; flex-direction: column; gap: .42rem}
+nav button,.exit button {padding: .92rem 1.06rem; background: none; justify-content: start; font-size: 1rem; font-weight: 500; gap: .85rem; color: inherit}
+nav button:hover,aside button.plain:hover {background: #25544f}
+nav button[aria-current="page"],nav button[aria-current="page"]:hover {background: #d4f4e4; color: #103e38; font-weight: 650}
+.exit {margin-top: auto; display: grid; gap: .4rem; padding: 1.3rem .4rem 0; border-top: 1px solid #ffffff22}
+#who {font-size: .9rem; padding-left: .5rem; font-variant-numeric: tabular-nums}
+.desk {width: min(100%,1160px); margin: 0 auto; padding: 2.2rem clamp(1.5rem,4vw,4.1rem) 5rem}
+header,.row,.split,.tools,.header-actions {display: flex; align-items: center; gap: .75rem; justify-content: space-between}
+header {margin-bottom: 2rem}
+header h1 {font-size: 1.74rem}
+#revision {color: var(--muted); font: .83rem ui-monospace,Consolas,monospace; margin-right: .5rem}
+#content,.stack {display: grid; gap: 1.1rem; min-width: 0; grid-template-columns: minmax(0, 1fr)}
+.grid {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.1rem; align-items: start}
+.panel {border-radius: 18px; background: white; padding: clamp(1.15rem,2.25vw,1.8rem); border: 1px solid #dfe9e3; min-width: 0}
+.panel h2 {margin-bottom: 1rem}
+.hero {background: linear-gradient(110deg,#155049,#1c6655); border: none; position: relative; color: white; overflow: hidden; isolation: isolate; padding: 2rem}
+.hero::before,.hero::after {content: ""; position: absolute; width: 390px; height: 125px; border-radius: 50%; transform: rotate(-28deg); border: 1px solid #d0ecb854; right: -65px; top: 15px; z-index: -1}
+.hero::after {transform: rotate(54deg); height: 167px; right: -115px}
+.hero h2 {font-size: 1.85rem; margin: .6rem 0 .25rem}
+.hero small,.hero p {color: #d9f4e8; max-width: 78%}
+.hero .icon {height: 4.75rem; width: 4.75rem; stroke-width: .85; color: var(--gold); position: absolute; right: 8%; top: 50%; transform: translateY(-50%)}
+.stats {display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem}
+.stats button {min-width: 0; white-space: normal; display: grid; grid-template-columns: auto 1fr; justify-items: start; text-align: left; gap: .25rem 1rem; background: white; color: var(--ink); border-color: var(--line)}
+.stats button:hover {border-color: #77b8a8}
+.stats .icon {grid-row: 1 / 3; box-sizing: content-box; padding: .8rem; background: #e6f5ed; color: #177966; border-radius: 14px}
+.stats strong {font-size: 1.6rem; line-height: 1.2}
+.stats small {font-size: .9rem; font-weight: 400}
+.row {padding: .92rem 0; min-width: 0; flex-wrap: wrap}
+.row + .row {border-top: 1px solid #e5ece7}
+.row:last-child {padding-bottom: 0}
+.row > :first-child {flex: 1; min-width: min(11rem,100%)}
+.row p {font-size: .92rem; margin-top: .24rem}
+.tools {flex-wrap: wrap; justify-content: start; gap: .5rem}
+.tools select,.tools input {flex: 1; min-width: 105px; width: auto}
+.empty {border-radius: 10px; text-align: center; padding: 1.6rem 1rem; background: #f5f8f5; font-size: .93rem}
+.stack > button {justify-self: start}
+.tag {padding: .17rem .6rem; border-radius: 7px; background: var(--soft); color: #176a59; font-size: .88rem; font-weight: 600}
+.items {display: grid; grid-template-columns: repeat(auto-fill,minmax(145px,1fr)); gap: .85rem}
+.item {padding: 1rem; border-radius: 12px; background: #f1f7f3; display: grid; gap: .42rem}
+.item strong {font-size: 1.35rem}
+.item small {font-family: ui-monospace,monospace}
+progress {display: block; width: min(100%,260px); height: 8px; accent-color: var(--teal); margin-top: .55rem}
+.messages {display: grid; gap: .55rem; padding: .5rem 0 1rem; max-height: 330px; overflow: auto}
+.messages p {border-radius: 10px; background: #eef3f1; color: var(--ink); padding: .5rem .85rem; max-width: 83%; justify-self: start}
+.messages .self {justify-self: end; background: var(--soft)}
+#notice {position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%); max-width: min(92vw,560px); width: max-content; background: #173e39; color: white; padding: .83rem 1.4rem; border-radius: 10px; box-shadow: 0 9px 25px #071b182e; overflow-wrap: anywhere; z-index: 3}
+#notice.error {background: #943b29}
+@media(max-width:920px) {
+  #workspace {grid-template-columns: 1fr}
+  aside {height: auto; padding: 1rem; display: grid; grid-template-columns: 1fr auto; gap: .85rem; z-index: 2; position: relative; min-width: 0}
+  aside .brand {margin: 0 .25rem; font-size: 1.3rem}
+  nav {grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: .35rem}
+  nav button {padding: .62rem .2rem; flex-direction: column; font-size: .84rem; gap: .36rem}
+  .exit {display: flex; border: none; align-items: center; padding: 0; margin: 0}
+  .exit button {font-size: .9rem}
+  .desk {padding-top: 1.6rem}
+  .stats .icon {display: none}
+}
+@media(max-width:740px) {
+  .entrance {width: min(100%,430px); min-height: 0; grid-template-columns: minmax(0,1fr); border-radius: 20px}
+  .sky {height: 118px; padding: 1.6rem; overflow: hidden}
+  .orbits {width: 255px; top: 52%; right: -55px; left: auto}
+  .footnote span:last-child {display: none}
+  .credentials {padding: 1.55rem 1.65rem .8rem}
+  .credentials h1 {margin: .65rem 0 .3rem; font-size: 1.65rem}
+  .credentials label {margin-top: 1rem}
+  .credentials input, .desk input {font-size: 16px}
+  .grid {grid-template-columns: minmax(0,1fr)}
+  .hero {padding: 1.4rem}
+  .hero .icon {width: 3rem; height: 3rem; right: 6%}
+  .desk {padding: 1.2rem 1rem 5rem; min-width: 0}
+  header {margin-bottom: 1.1rem}
+  header h1 {font-size: 1.4rem}
+  #revision {font-size: .75rem; margin-right: 0}
+  .stats {gap: .45rem}
+  .stats button {display: flex; align-items: start; flex-direction: column; padding: .85rem}
+  .stats small {font-size: .79rem}
+  #who {display: none}
+}
+[aria-busy="true"] :is(button,input,select) {pointer-events:none;cursor:progress}

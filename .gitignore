@@ -167,3 +167,4 @@ __pycache__/
 /.vcpkg/
 /vcpkg_installed/
 /astaps-native-*.zip*
+/native-demo/

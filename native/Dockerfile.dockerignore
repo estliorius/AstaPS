@@ -5,6 +5,8 @@
 !native/README.md
 !native/include/
 !native/include/**
+!native/web/
+!native/web/**
 !native/src/
 !native/src/**
 !native/third_party/

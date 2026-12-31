@@ -1,0 +1,40 @@
+{
+  "economy": {
+    "slots": 48,
+    "daily": { "101": 6 },
+    "shop": {
+      "11": { "cost": { "101": 3 }, "items": { "102": 2 }, "limit": 2, "refresh": "daily" },
+      "12": { "cost": { "101": 1 }, "items": { "103": 1 } }
+    },
+    "recipes": {
+      "21": { "cost": { "102": 2 }, "items": { "103": 1 } },
+      "22": { "cost": { "103": 2 }, "items": { "104": 1 } }
+    }
+  },
+  "world": {
+    "quests": {
+      "1": { "target": 2, "rewards": { "104": 1 } },
+      "2": { "target": 2, "requires": [1], "rewards": { "105": 1 } }
+    },
+    "achievements": {
+      "1": { "target": 1, "rewards": { "106": 1 } },
+      "2": { "target": 1, "requiresQuests": [1], "rewards": { "107": 1 } }
+    },
+    "scenes": {
+      "1": { "points": { "1": { "position": [4,0,8] }, "2": { "position": [-8,2,5] } } }
+    }
+  },
+  "expeditions": {
+    "limit": 2,
+    "routes": {
+      "1": { "hours": { "1": { "101": 2 }, "4": { "101": 10 } } },
+      "2": { "hours": { "2": { "102": 3 } } }
+    }
+  },
+  "events": [
+    { "action": "daily.claim", "achievementId": 1 },
+    { "action": "shop.buy", "id": 11, "questId": 1 },
+    { "action": "craft", "id": 21, "questId": 2 },
+    { "action": "quest.claim", "id": 1, "achievementId": 2 }
+  ]
+}

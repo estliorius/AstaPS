@@ -10,6 +10,10 @@ curl --fail http://127.0.0.1:8088/health/ready
 docker compose -f compose.native.yaml exec astaps astaps account create local-test 7001
 ```
 
+Open the [player center](http://127.0.0.1:8088/console/) after creating an account. The [demo command](native/README.md#体验中文玩家中心) creates an isolated, playable sample with its own account and rules.
+
+![Player center with sample data](native/docs/screenshots/player-center.png)
+
 The default deployment publishes ports only on localhost. For a custom client, see the [packet reference](native/docs/packets.md). The registry handles serialization for 2,199 commands. The server implements 67 request handlers. **Stock OS/CN clients cannot connect directly.** Full combat, scene scripts and Java plugins remain in the Java version. Back up the original database and [preview the supported migration](native/docs/migration.md) before changing servers.
 
 <details>

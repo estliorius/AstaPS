@@ -56,4 +56,16 @@ Linux 上需要验证迁移时，另用 `-DASTAPS_MONGO_EXPORT=ON` 编译，确�
 python3 -B native/tests/mongo_export.py build/native/astaps-mongo-export build/native/astaps
 ```
 
+## 玩家页面
+
+`native/web` 包含 HTML、CSS 和 JavaScript。构建时按明确的文件清单生成字节数组，编入 `astaps`。HTTP 路由只返回这三份资源，拒绝把 URL 用作本地文件路径。无需单独启动前端服务。系统测试逐字节核对资源，并检查访问范围和安全响应头。
+
+使用 Python 3.10 以上版本、Playwright 和本机 Chromium 可以运行可选的无头界面测试。测试使用临时目录、独立浏览器上下文和两个随机口令的本地账号，检查版本冲突处理、物品交易、任务、派遣、邮件、好友私聊、退出和五种屏幕宽度。可将 `CHROMIUM` 设为浏览器可执行文件的绝对路径。
+
+```sh
+python3 -m venv build/web-test
+build/web-test/bin/python -m pip install playwright==1.62.0
+build/web-test/bin/python -B native/tests/web_console.py build/native/astaps
+```
+
 源代码由 GPL-3.0 授权。KCP 是独立编译的 C 语言依赖，保留上游 MIT 授权。其他依赖通过发行版软件包或 CMake 导入，构建脚本不会自动下载外部游戏数据。

@@ -1,4 +1,5 @@
 #include "operator.hpp"
+#include <io/xiaohua/assets/embedded.hpp>
 #include <io/xiaohua/domain/players.hpp>
 #include <io/xiaohua/support/json.hpp>
 
@@ -7,6 +8,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -98,6 +100,39 @@ Json accounts(storage::Repository& db, const std::vector<std::string>& words) {
     return describe(*account);
 }
 } // namespace
+
+nlohmann::json create_demo(const Options& options) {
+    namespace fs = std::filesystem;
+    const auto& root = options.root;
+    if (fs::exists(fs::symlink_status(root))) throw domain::Error("DEMO_TARGET_EXISTS");
+    // Validate all credentials, rules and seed actions before touching the file system.
+    const auto rules = Json::parse(assets::example_rules());
+    storage::Repository staging(":memory:");
+    domain::Players players(staging, rules);
+    Password password;
+    const auto account = staging.create_account(options.words.at(1), password.read(), 7001);
+    const auto uid = account.uid;
+    players.administer(uid, "profile.update", {{"nickname", "新成员 01"}, {"signature", "从这里开始。"}});
+    for (int avatar : {7, 8, 9}) players.administer(uid, "avatar.grant", {{"avatarId", avatar}});
+    players.administer(uid, "team.set", {{"teamId", 1}, {"avatarIds", {7, 8}}});
+    players.administer(uid, "team.rename", {{"teamId", 1}, {"name", "探索队"}});
+    players.administer(uid, "inventory.give", {{"items", {{"101", 12}, {"102", 2}, {"103", 1}}}});
+    players.administer(uid, "mail.send", {{"title", "欢迎来到 AstaPS"}, {"sender", "本地工作台"},
+                                         {"content", "领取附件后，试试购买商品 11 或合成物品 103。"},
+                                         {"items", {{"101", 3}}}});
+    players.administer(uid, "quest.accept", {{"questId", 1}});
+#ifdef _WIN32
+    const bool created = fs::create_directory(root);
+#else
+    const bool created = ::mkdir(root.c_str(), 0700) == 0;
+#endif
+    if (!created) throw domain::Error("DEMO_DIRECTORY_UNAVAILABLE");
+    staging.backup(root / "astaps.sqlite3");
+    // Publish the startup file last. Never remove an existing directory or replace files.
+    auto result = configuration::initialize_example(root, rules);
+    if (!result.at("ok").get<bool>()) throw domain::Error("DEMO_CONFIG_FAILED");
+    return {{"ok", true}, {"action", "DEMO_CREATED"}, {"uid", uid}, {"console", "http://127.0.0.1:8088/console/"}};
+}
 
 nlohmann::json operate(const Options& options, const server::Settings& settings) {
     const auto& w = options.words;

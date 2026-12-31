@@ -284,7 +284,7 @@ void fill_defaults(json& settings, bool creating) {
             }
         }
         fill(settings["native"], {{"database", "astaps.sqlite3"}, {"metrics", false},
-                                  {"localKcp", false}, {"allowPlaintext", false}, {"allowRegistration", false},
+                                  {"localKcp", false}, {"playerConsole", creating}, {"allowPlaintext", false}, {"allowRegistration", false},
                                   {"workers", 4}, {"queueSize", 64}, {"sessionHours", 24}});
     }
     if (creating) {
