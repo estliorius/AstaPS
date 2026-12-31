@@ -201,17 +201,17 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\vcpkg-cache" | Out-Null
           & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --preset windows
+          .\native\tools\windows-build.cmd configure
 
       - name: Cache built dependencies
-        if: steps.packages.outputs.cache-hit != 'true'
+        if: "!cancelled() && steps.packages.outcome == 'success' && steps.packages.outputs.cache-hit != 'true'"
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\vcpkg-cache
           key: ${{ steps.packages.outputs.cache-primary-key }}
 
       - name: Build server and tests
-        run: cmake --build --preset windows
+        run: .\native\tools\windows-build.cmd build
 
       - name: Test Windows server
         run: ctest --preset windows

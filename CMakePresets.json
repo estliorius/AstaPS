@@ -15,11 +15,11 @@
     {
       "name": "windows",
       "displayName": "Windows x64 · Static Release",
-      "generator": "Visual Studio 17 2022",
-      "architecture": "x64",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/windows",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
         "VCPKG_MANIFEST_DIR": "${sourceDir}/native",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/native/cmake/triplets",
