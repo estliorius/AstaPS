@@ -38,6 +38,10 @@ enum class Mode { HYBRID, GAME_ONLY, DISPATCH_ONLY };
 [[nodiscard]] nlohmann::json load_native(const std::filesystem::path& target,
                                          std::optional<Mode> override_mode = std::nullopt);
 
+// Same checks and defaults as load_native, without publishing a migration.
+[[nodiscard]] nlohmann::json preview_native(const std::filesystem::path& target,
+                                            std::optional<Mode> override_mode = std::nullopt);
+
 // Inspection never migrates, creates files, opens sockets or connects to a database.
 // Relative config and resource paths are resolved against root.
 [[nodiscard]] nlohmann::json inspect(const std::filesystem::path& root,

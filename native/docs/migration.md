@@ -1,0 +1,92 @@
+# 从 Java 版 MongoDB 离线迁移到 SQLite
+
+`astaps migrate` 只读本地的四个 JSON Lines 文件。它可以迁移账号、玩家资料、货币和背包中的堆叠物品、常驻角色、队伍及已解锁的传送点。**这是一部分游戏进度，不能用导出文件代替完整备份。** 请先让旧服停止写入，保留可回滚的 MongoDB 一致性备份。先在独立目录试迁，核对预演报告和玩家存档，再切换服务。
+
+## 1. 从同一份快照导出
+
+示例在 Bash 下使用 MongoDB Database Tools，假定本机数据库名为 `grasscutter`。请按旧配置调整数据库和连接方式。混合模式的四个集合都来自 `databaseInfo.game`。分服时，`accounts` 来自 `databaseInfo.server`，其余集合来自 `databaseInfo.game`。需要认证时使用交互提示或妥善保护的工具配置文件，不把口令写进命令行或历史记录。
+
+```sh
+set -eu
+umask 077
+mkdir export
+mongoexport --db grasscutter --collection accounts --jsonFormat=canonical \
+  --fields '_id,username,reservedPlayerId' --out export/accounts.jsonl
+mongoexport --db grasscutter --collection players --jsonFormat=canonical \
+  --fields '_id,accountId,nickname,signature,headImage,nameCardId,birthday,properties,teamManager,unlockedScenePoints,forceLockedScenePoints,pendingTransPointRewards,transPointRewardSnapshots' \
+  --out export/players.jsonl
+mongoexport --db grasscutter --collection avatars --jsonFormat=canonical \
+  --fields '_id,ownerId,avatarId,trialAvatarId,bornTime,level,exp,promoteLevel,fetterLevel,fetterExp' \
+  --out export/avatars.jsonl
+mongoexport --db grasscutter --collection items --jsonFormat=canonical \
+  --fields '_id,ownerId,itemId,count,level,exp,totalExp,promoteLevel,refinement,mainPropId,equipCharacter,affixes,appendPropIdList,purchasedAppendPropIdList,definiteAppendPropIdList,tpsAccessoryIds' \
+  --out export/items.jsonl
+```
+
+请保留完整的字段清单，包括区分装备和试用角色的 `level`、`trialAvatarId`。用户名、昵称、生日和签名都可能含个人信息，按敏感数据保护导出目录。不要导出密码、邮箱、IP 地址、会话、密钥、令牌或权限。迁移器只投影指定字段，额外的顶层字段只计数，不进入新库或诊断。
+
+目录中只允许这四个普通文件，空集合也要有对应的空文件。`accounts` 至少有一条记录。使用 UTF-8，每行一个完整对象，不加空行，不用 `--jsonArray` 或 `--pretty`。支持 LF、CRLF 和无末尾换行。整数可用 JSON 整数、`{"$numberInt":"42"}` 或 `{"$numberLong":"42"}`，不会经浮点数转换。对象标识符支持 `{"$oid":"0123456789abcdef01234567"}`。拒绝重复键、过深嵌套、非法 UTF-8、符号链接文件和超限数据。
+
+## 2. 预演和核对
+
+```sh
+astaps migrate export --json
+```
+
+省略目标路径时，`dryRun` 为真，不打开数据库。请核对四次导出的记录数与下表。预演无法识别导出前已过滤或遗漏的记录和字段，也不检查生产服的自定义规则。
+
+| MongoDB 集合 | 预演结果 |
+| --- | --- |
+| accounts | `counts.accounts` |
+| players | `counts.players` |
+| avatars | `counts.avatars + skipped.trialAvatars` |
+| items | `counts.stackRows + skipped.equipmentRows` |
+
+`counts.stacks` 是合并同类物品并加入货币后的总格数。`counts.balances` 是从玩家属性转换的正余额种类数之和。`counts.teams` 只统计来自原始数据的非空队伍，自动补建的队伍另计入 `counts.defaultTeams`。`skipped.extraFields` 和 `skipped.otherProperties` 分别统计未映射的顶层字段与玩家属性条目。嵌套对象仅取下表列出的内容。请一并检查 `excludedCategories`，它列出本工具不迁移的类别。
+
+失败时退出码为 1，`error` 含固定错误码、集合和从 1 开始的行号。行号 0 表示文件或发布阶段错误。诊断不会输出路径、原始内容、账号标识或用户名。失败时只统计出错前已处理的部分，修复源数据并重新导出后再次预演。
+
+### 映射和取舍
+
+| 数据 | 处理 |
+| --- | --- |
+| 身份 | 用 `accounts._id` 关联 `players.accountId`，保留区分大小写的用户名和精确的 `players._id` 作为 UID。SQLite 内部账号 ID 重新分配。无玩家存档的账号必须有正的 `reservedPlayerId`，保留该 UID，暂不创建玩家存档。 |
+| 资料 | 迁移昵称、签名、头像 `headImage`、名片 `nameCardId`、生日和 `properties.10013` 冒险等级。生日 0 月 0 日表示未设置。缺少昵称时用 Player 加 UID，缺少签名时留空，缺少头像或名片时填 0，缺少等级时填 1。 |
+| 货币 | 按 Java `Inventory.getVirtualItemCount` 将属性 10015、10016、10025、10020、10027、10042 分别转成物品 201、202、203、106、107、204。零余额不占格。负余额及同一货币同时来自属性和背包的情况需要人工核实。原版树脂恢复、消费限制等逻辑不会继承。 |
+| 物品 | 用 `ownerId` 关联玩家 UID。同一玩家、同一物品 ID 的不同文档累加。等级非零或含装备属性的记录计入 `skipped.equipmentRows`，不转换成普通物品。武器、圣遗物、装备实例及其强化、锁定、收藏等数据不迁移。 |
+| 角色 | 迁移常驻角色 ID，`bornTime` 对应 `obtainedAt`，缺失时为 0。保留等级、经验、突破等级和好感等级、经验作为存档字段。原生队伍功能只使用角色 ID。试用角色计入 `skipped.trialAvatars`，不授予永久所有权。技能、命座、战斗属性、外观和穿戴关系不迁移。 |
+| 队伍 | 读取 `teamManager.teams` 中的名称和角色顺序。`currentTeamIndex` 是队伍编号，`currentCharacterIndex` 从 0 开始。忽略空槽并计入 `skipped.emptyTeams`。未指定队伍时选编号最小的非空队，未指定成员时选首位。有角色但没有非空队伍时，取最小角色 ID 创建一队。 |
+| 传送点 | 读取 `unlockedScenePoints`，把未知解锁时间和已结算标记写为 0，避免再次发奖。须在新服规则中存在对应场景和点位才可传送。探索度在下次新解锁时重算。旧服有强制锁定点、待结算奖励或奖励快照时拒绝迁移，先在旧服核查锁定条件和发奖流水。 |
+
+**不迁移**旧密码或哈希、邮箱、权限、封禁状态、会话和令牌。邮件、好友、聊天、任务、成就、抽卡、活动、家园、商店限购、领奖流水及其他未列明的进度也不迁移。新服启用奖励规则前，请核查旧服已领取的奖励和限额，避免重复发放。
+
+### 拒绝导入的情况
+
+- 用户名必须非空白，最多 64 字节，不能含 `@`、句点或 ASCII 控制字符。昵称、队名最多 16 个 Unicode 码点，签名最多 140 个。等级范围为 1 至 255。
+- 重复的账号、用户名、UID、文档 ID、同一账号的多份玩家档案、预留 UID 与玩家 UID 冲突、找不到所有者都会失败。没有 UID 的账号报 `MISSING_UID`，不会自动分配。请核查导出是否完整，在旧服完成账号和 UID 的绑定。
+- ID 和堆叠数量为 1 至 2147483647 的整数。某一堆叠相加溢出或背包超过默认 4096 格时拒绝导入。每名玩家最多 1024 个常驻角色，每队 1 至 4 个不同且已拥有的角色，队号为 1 至 20。每人最多 128 个非空场景，每场景最多 4096 个点，合计最多 16384 个点。
+- 按行读取，单行最多 1 MiB，四个文件合计最多 1 GiB、100 万条记录、25000 个账号。每名玩家的序列化存档最多 16 MiB，投影后的玩家存档合计最多 128 MiB。关联索引和 SQLite 暂存还会占用额外内存。超限会中止，不能把不同批次追加到同一数据库。
+
+## 3. 创建独立新库并激活账号
+
+仅当上述范围和跳过项都可接受时执行。示例在一个新的运行目录中使用默认配置的 `native.database` 路径，导出目录和目标数据库分开放置。
+
+```sh
+astaps --init-config
+astaps migrate export astaps.sqlite3 --json
+astaps check-db
+astaps account list
+astaps player show 99
+```
+
+请将示例 UID 99 换为实际 UID。路径相对于 `--root=DIR`。使用已有原生配置时省略初始化步骤，保证 `--config=FILE` 指向的配置中 `native.database` 与目标路径一致。迁移命令本身不修改配置。目标必须为全新文件，所在文件系统须支持硬链接。工具完成全部校验后在内存 SQLite 中创建账号和存档，通过 `Repository::backup` 校验并独占发布快照。已有目标、遗留 SQLite 日志文件或发布异常会导致失败，不会覆盖旧库。只有 `ok` 和 `published` 同时为真才表示发布成功。
+
+所有迁入账号默认禁用，分别用 OpenSSL 生成 256 位随机初始口令，只保存带独立盐的哈希，不显示初始口令。逐个确认身份、旧服封禁记录与访问资格后，先重设密码，再启用账号。密码从标准输入读取，长度为 8 至 1024 字节。
+
+```sh
+astaps account resetpassword 99
+astaps account enable 99
+astaps account show 99
+```
+
+启用前还应核对新服的背包容量、堆叠上限、场景和点位规则。切换后保留旧库只读备份。若要回滚，停止新服并恢复旧服和原数据库，切换后的新进度不会自动回写到 MongoDB。

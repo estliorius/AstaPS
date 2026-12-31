@@ -1,0 +1,278 @@
+#include <io/xiaohua/protocol/dispatcher.hpp>
+
+#include <future>
+#include <iostream>
+#include <set>
+#include <source_location>
+#include <vector>
+
+namespace {
+using namespace io::xiaohua;
+using domain::Json;
+using protocol::Frame;
+using std::string_view;
+
+void require(bool success, std::source_location where = std::source_location::current()) {
+    if (!success) throw std::runtime_error("dispatcher check failed on line " + std::to_string(where.line()));
+}
+
+template<class Exception, class Action>
+void rejects(Action action, string_view code = {}, std::source_location where = std::source_location::current()) {
+    try {
+        action();
+    } catch (const Exception& error) {
+        if (code.empty() || error.what() == code) return;
+        throw std::runtime_error("unexpected rejection on line " + std::to_string(where.line()) + ": " + error.what());
+    }
+    throw std::runtime_error("request accepted on line " + std::to_string(where.line()));
+}
+
+Json rules() {
+    return Json::parse(R"({
+        "economy":{
+            "daily":{"10":30},
+            "shop":{
+                "1":{"cost":{"10":2},"items":{"11":3},"limit":5,"refresh":"daily"},
+                "2":{"cost":{"10":1},"items":{"12":1}},
+                "3":{"cost":{"10":1},"items":{"11":1,"12":1}}
+            },
+            "recipes":{"8":{"cost":{"11":2},"items":{"12":3}}}
+        },
+        "world":{
+            "scenes":{"5":{"points":{"4":{"position":[1,-2,3]},"8":{"position":[4,5,6],"locked":true}}}},
+            "quests":{"1":{"target":1}},
+            "achievements":{"2":{"target":1,"rewards":{"20":4}},"3":{"target":1,"rewards":{"21":1}}}
+        }
+    })");
+}
+
+struct Fixture {
+    protocol::Registry registry;
+    storage::Repository db{":memory:"};
+    domain::Players players{db, rules()};
+    protocol::Dispatcher dispatcher{registry, players};
+    const std::int32_t uid = db.create_account("player", "test password", 42).uid;
+    std::set<std::string> tested;
+
+    Frame frame(string_view name, const Json& input) const {
+        const auto head = registry.encode("PacketHead", {{"client_sequence_id", UINT32_MAX}, {"sent_ms", "1"}});
+        const auto bytes = Frame{registry.id(name).value(), head, registry.encode(name, input)}.serialize();
+        return Frame::parse(bytes);
+    }
+
+    Json send(string_view name, const Json& input = Json::object(), bool write = true) {
+        const auto version = players.get(uid).version;
+        auto request = frame(name, input);
+        if (write) {
+            rejects<domain::Error>([&] { dispatcher.dispatch(uid, request, {}); }, "REVISION_REQUIRED");
+        }
+        auto reply = dispatcher.dispatch(uid, request, write ? std::optional(version) : std::nullopt);
+        auto result = Frame::parse(reply.frame.serialize());
+        auto header = registry.decode("PacketHead", result.header);
+        require(header.size() == 2 && header.at("client_sequence_id") == UINT32_MAX && header.at("sent_ms") != "1");
+        std::string response(name);
+        if (name == "GetAllMailNotify") response = "GetAllMailResultNotify";
+        else if (name == "ReadMailNotify") response = "MailChangeNotify";
+        else response.replace(response.size() - 3, 3, "Rsp");
+        require(registry.name(result.opcode) == response);
+        if (name == "PingReq") require(!reply.revision);
+        else require(reply.revision == version + write);
+        require(players.get(uid).version == version + write);
+        tested.emplace(name);
+        return registry.decode(response, result.body);
+    }
+
+    void error(string_view name, const Json& input, string_view code) const {
+        auto before = players.get(uid);
+        auto request = frame(name, input);
+        rejects<domain::Error>([&] { dispatcher.dispatch(uid, request, before.version); }, code);
+        auto after = players.get(uid);
+        require(before.state == after.state && before.version == after.version);
+    }
+
+    void admin(string_view action, const Json& args) { players.administer(uid, action, args); }
+};
+
+void framing(Fixture& f) {
+    f.error("PingRsp", Json::object(), "UNSUPPORTED_PACKET");
+    f.error("GmTalkReq", Json::object(), "UNSUPPORTED_PACKET");
+    f.error("UnlockTransPointReq", Json::object(), "UNSUPPORTED_PACKET");
+    rejects<domain::Error>([&] { f.dispatcher.dispatch(f.uid, Frame{65535, {}, {}}, {}); }, "UNSUPPORTED_PACKET");
+    auto bad = f.frame("SetPlayerNameReq", {{"nick_name", "Changed"}});
+    bad.header = f.registry.encode("PacketHead", {{"_fragment_count", 2}});
+    rejects<std::invalid_argument>([&] { f.dispatcher.dispatch(f.uid, bad, 0); });
+    bad.header = "\x80";
+    rejects<std::invalid_argument>([&] { f.dispatcher.dispatch(f.uid, bad, 0); });
+    bad.header.clear();
+    bad.body = "\x80";
+    rejects<std::invalid_argument>([&] { f.dispatcher.dispatch(f.uid, bad, 0); });
+    bad.body.resize(protocol::max_body_bytes + 1);
+    rejects<std::invalid_argument>([&] { f.dispatcher.dispatch(f.uid, bad, 0); });
+    require(!f.db.load_player(f.uid));
+    const Json ping{{"client_time", UINT32_MAX}, {"seq", 17}};
+    require(f.send("PingReq", ping, false) == ping);
+    require(f.send("PingReq", Json::object(), false).empty());
+    // Literal wire example in docs/packets.md, independent of the encoder.
+    constexpr string_view wire("\x45\x67\x1e\xf1\x00\x02\x00\x00\x00\x04\x18\x39\x60\x0b\x68\x25\x89\xab", 18);
+    const auto reply = f.dispatcher.dispatch(f.uid, Frame::parse(wire), {}).frame;
+    require(reply.opcode == 25922 && reply.body == "\x28\x25\x48\x0b");
+    require(f.registry.decode("PacketHead", reply.header).at("client_sequence_id") == 57);
+}
+
+void profile(Fixture& f) {
+    f.error("GetPlayerSocialDetailReq", {{"uid", 7}}, "UID_MISMATCH");
+    f.error("GetOnlinePlayerInfoReq", {{"target_uid", UINT32_MAX}}, "UID_MISMATCH");
+    f.error("GetOnlinePlayerInfoReq", {{"online_id", "any"}}, "UNSUPPORTED_TARGET");
+    require(f.send("SetPlayerNameReq", {{"nick_name", "小花"}}).at("nick_name") == "小花");
+    require(f.send("SetPlayerSignatureReq", {{"signature", "Hello"}}).at("signature") == "Hello");
+    const Json birthday{{"birthday", {{"month", 2}, {"day", 29}}}};
+    f.error("SetPlayerBirthdayReq", {{"birthday", {{"month", 2}, {"day", 30}}}}, "INVALID_BIRTHDAY");
+    require(f.send("SetPlayerBirthdayReq", birthday) == birthday);
+    f.error("SetPlayerBirthdayReq", birthday, "BIRTHDAY_ALREADY_SET");
+    auto result = f.send("GetPlayerSocialDetailReq", {{"uid", f.uid}, {"param", 3}}, false);
+    require(result.at("param") == 3 && result.at("detail_data").at("birthday") == birthday.at("birthday"));
+    require(result.at("detail_data").at("signature") == "Hello");
+    f.send("SetPlayerSignatureReq");
+    auto self = f.send("GetOnlinePlayerInfoReq", {{"target_uid", f.uid}}, false).at("target_player_info");
+    require(!self.contains("signature") && self.at("uid") == f.uid && self.at("nickname") == "小花");
+}
+
+void mail(Fixture& f) {
+    const Json ids{{"mail_id_list", {1, 2}}};
+    f.error("GetAllMailReq", {{"is_collected", true}}, "UNSUPPORTED_MAILBOX");
+    f.admin("mail.send", {{"title", "A"}, {"content", "Hello"}, {"items", {{"7", 2}}}});
+    f.admin("mail.send", {{"title", "B"}, {"content", "World"}, {"items", {{"7", 3}}}});
+    auto inbox = f.send("GetAllMailNotify", Json::object(), false);
+    require(inbox.at("page_index") == 1 && inbox.at("total_page_count") == 1 && inbox.at("mail_list").size() == 2);
+    auto entries = f.send("GetAllMailReq", Json::object(), false).at("mail_list");
+    require(entries == inbox.at("mail_list") && entries.at(0).at("mail_text_content").at("title") == "A");
+    require(entries.at(1).at("item_list").at(0).at("equip_param").at("item_num") == 3);
+    f.error("ReadMailNotify", {{"mail_id_list", {1, 1}}}, "DUPLICATE_ID");
+    f.error("ReadMailNotify", Json::object(), "INVALID_BATCH");
+    f.error("ReadMailNotify", {{"mail_id_list", std::vector<int>(33, 1)}}, "INVALID_BATCH");
+    f.error("DelMailReq", ids, "MAIL_UNCLAIMED");
+    require(f.send("ReadMailNotify", ids).at("mail_list").at(1).at("is_read") == true);
+    f.error("GetMailItemReq", {{"mail_id_list", {1, 9}}}, "MAIL_NOT_FOUND");
+    auto items = f.send("GetMailItemReq", ids);
+    require(items.at("item_list").size() == 2 && items.at("mail_id_list") == ids.at("mail_id_list"));
+    require(f.players.get(f.uid).state.at("inventory").at("7") == 5);
+    f.error("GetMailItemReq", ids, "MAIL_ALREADY_CLAIMED");
+    require(f.send("DelMailReq", ids) == ids && f.players.get(f.uid).state.at("mail").empty());
+}
+
+void economy(Fixture& f) {
+    auto daily = f.send("DailyAttendanceTakeRewardReq");
+    require(daily.at("item_list").at(0).at("count") == 30);
+    f.error("DailyAttendanceTakeRewardReq", Json::object(), "DAILY_ALREADY_CLAIMED");
+
+    const Json shop{{"shop_type", 1}};
+    auto listing = f.send("GetShopReq", shop, false).at("shop");
+    require(listing.at("goods_list").size() == 2);
+    auto shops = f.send("_GetShopBatchReq", {{"shop_type_list", Json::array({1})}}, false);
+    require(shops.at("_shop_list").at(0) == listing);
+    f.error("GetShopReq", {{"shop_type", 2}}, "UNKNOWN_SHOP");
+    const auto buy = Json::parse(R"({"shop_type":1,"buy_count":2,
+                                    "goods":{"goods_id":1,"goods_item":{"item_id":99,"count":999}}})");
+    const auto good = f.send("BuyGoodsReq", buy).at("goods_list").at(0);
+    require(good.at("goods_item").at("item_id") == 11 && good.at("bought_num") == 2);
+    auto bag = f.players.get(f.uid).state.at("inventory");
+    require(bag.at("10") == 26 && bag.at("11") == 6 && !bag.contains("99"));
+    f.error("BuyGoodsReq", {{"shop_type", 1}, {"buy_count", 1}, {"goods", {{"goods_id", 3}}}}, "UNSUPPORTED_BUNDLE");
+
+    Json purchases{{"shop_type", 1}, {"buy_goods_list", {buy, {{"buy_count", 50}, {"goods", {{"goods_id", 2}}}}}}};
+    f.error("BatchBuyGoodsReq", purchases, "INSUFFICIENT_ITEMS");
+    purchases.at("buy_goods_list").at(1)["buy_count"] = 1;
+    auto receipt = f.send("BatchBuyGoodsReq", purchases);
+    require(receipt.at("goods_list").at(0).at("bought_num") == 4);
+    require(receipt.at("buy_goods_list").at(1).at("buy_count") == 1);
+    f.error("BuyGoodsReq", buy, "LIMIT_REACHED");
+    auto crafted = f.send("CombineReq", {{"combine_id", 8}, {"combine_count", 2}});
+    require(crafted.at("result_item_list").at(0).at("count") == 3);
+    require(crafted.at("cost_item_list").at(0).at("count") == 4);
+    require(f.players.get(f.uid).state.at("inventory").at("12") == 7);
+    auto discard = Json::parse(R"({"material_list":[{"guid":"12","count":7}]})");
+    require(f.send("DestroyMaterialReq", discard).empty());
+    require(!f.players.get(f.uid).state.at("inventory").contains("12"));
+    f.error("DestroyMaterialReq", discard, "INSUFFICIENT_ITEMS");
+}
+
+void world(Fixture& f) {
+    const Json point{{"scene_id", 5}, {"point_id", 4}};
+    f.error("SceneTransToPointReq", point, "WAYPOINT_LOCKED");
+    f.admin("waypoint.unlock", {{"sceneId", 5}, {"pointId", 4}});
+    f.error("GetScenePointReq", {{"scene_id", 5}, {"belong_uid", 43}}, "UID_MISMATCH");
+    auto points = f.send("GetScenePointReq", {{"scene_id", 5}}, false);
+    require(points.at("belong_uid") == f.uid && points.at("locked_point_list") == Json::array({8}));
+    require(points.at("unlocked_point_list") == Json::array({4}));
+    require(f.send("SceneTransToPointReq", point) == point);
+    require(f.players.get(f.uid).state.at("world").at("location").at("position") == Json::array({1, -2, 3}));
+    require(f.send("_QuestQuickLaunchReq", {{"quest_id", 1}}).at("quest_id") == 1);
+    require(f.players.get(f.uid).state.at("world").at("quests").contains("1"));
+
+    const Json claims{{"id_list", {2, 3}}};
+    f.admin("achievement.progress", {{"achievementId", 2}, {"progress", 1}});
+    f.error("TakeAchievementRewardReq", claims, "REWARD_NOT_READY");
+    f.admin("achievement.progress", {{"achievementId", 3}, {"progress", 1}});
+    auto earned = f.send("TakeAchievementRewardReq", claims);
+    require(earned.at("item_list").at(0).at("count") == 4 && earned.at("item_list").at(1).at("item_id") == 21);
+    f.error("TakeAchievementRewardReq", claims, "REWARD_ALREADY_CLAIMED");
+    f.admin("avatar.grant", {{"avatarId", 7}});
+    f.admin("avatar.grant", {{"avatarId", 8}});
+    const Json team{{"team_id", 2}, {"avatar_team_guid_list", {"7", "8"}}};
+    require(f.send("SetUpAvatarTeamReq", team).at("cur_avatar_guid") == "7");
+    require(f.send("ChangeTeamNameReq", {{"team_id", 2}, {"team_name", "B"}}).at("team_name") == "B");
+    require(f.send("ChooseCurAvatarTeamReq", {{"team_id", 2}}).at("cur_team_id") == 2);
+    require(f.send("ChangeAvatarReq", {{"guid", "8"}}).at("cur_guid") == "8");
+    f.error("ChangeAvatarReq", {{"guid", "4294967303"}}, "INVALID_ID");
+    f.error("ChangeAvatarReq", {{"guid", "7"}, {"skill_id", 1}}, "UNSUPPORTED_AVATAR_ACTION");
+}
+
+void concurrent_purchase(Fixture& f) {
+    const auto before = f.players.get(f.uid);
+    const auto request = f.frame("BuyGoodsReq", {{"shop_type", 1}, {"goods", {{"goods_id", 2}}}, {"buy_count", 1}});
+    auto buy = [&] {
+        try {
+            f.dispatcher.dispatch(f.uid, request, before.version);
+            return 1;
+        } catch (const storage::Conflict&) {
+            return 0;
+        }
+    };
+    auto other = std::async(std::launch::async, buy);
+    require(buy() + other.get() == 1);
+    const auto after = f.players.get(f.uid);
+    require(after.version == before.version + 1);
+    require(after.state.at("inventory").at("12") == 1);
+}
+
+void frozen_rewards(Fixture& f) {
+    const auto uid = f.db.create_account("another", "test password").uid;
+    const auto earned = f.players.administer(uid, "achievement.progress", {{"achievementId", 2}, {"progress", 1}});
+    auto updated = rules();
+    updated.at("world").at("achievements").at("2")["rewards"] = {{"22", 7}};
+    domain::Players players(f.db, updated);
+    protocol::Dispatcher dispatcher(f.registry, players);
+    auto request = f.frame("TakeAchievementRewardReq", {{"id_list", Json::array({2})}});
+    rejects<storage::Conflict>([&] { dispatcher.dispatch(uid, request, earned.version - 1); });
+    const auto reply = dispatcher.dispatch(uid, request, earned.version);
+    auto items = f.registry.decode("TakeAchievementRewardRsp", reply.frame.body).at("item_list");
+    require(items.size() == 1 && items.at(0).at("item_id") == 20 && items.at(0).at("count") == 4);
+    require(players.get(uid).state.at("inventory") == Json({{"20", 4}}));
+    require(!players.get(f.uid).state.at("inventory").contains("22"));
+}
+} // namespace
+
+int main() {
+    Fixture fixture;
+    framing(fixture);
+    profile(fixture);
+    mail(fixture);
+    economy(fixture);
+    world(fixture);
+    concurrent_purchase(fixture);
+    frozen_rewards(fixture);
+    const auto routes = fixture.dispatcher.supported();
+    require(routes.is_array() && routes.size() == fixture.tested.size());
+    for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));
+    std::cout << routes.size() << " packet handlers verified\n";
+}

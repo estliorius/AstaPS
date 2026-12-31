@@ -1,0 +1,198 @@
+#include "operator.hpp"
+#include <io/xiaohua/domain/economy.hpp>
+#include <io/xiaohua/domain/world.hpp>
+#include <io/xiaohua/migration/migration.hpp>
+#include <io/xiaohua/server/application.hpp>
+#include <io/xiaohua/storage/storage.hpp>
+#include <io/xiaohua/tables/tables.hpp>
+
+#include <algorithm>
+#include <csignal>
+#include <iostream>
+#include <string>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace io::xiaohua::cli {
+namespace {
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+using configuration::Mode;
+volatile std::sig_atomic_t interrupted = 0;
+extern "C" void stop_handler(int) { interrupted = 1; }
+
+constexpr std::string_view help = R"(AstaPS native server   io.xiaohua.astaps
+Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
+
+  --init-config                 Create a private config.json without replacing files
+  --import-config=SOURCE        Convert a legacy config to a new --config path
+  --plan | --doctor             Inspect startup stages or validate a deployment offline
+  --version | --help            Show build information or this message
+  serve [--metrics]             Start the node in the foreground (default)
+  account create NAME [UID]     Create a local account, reading the password from stdin
+  account list [AFTER [LIMIT]]  Page through account records in UID order
+  account show UID              Show local account metadata
+  account resetpassword UID     Read a new password from stdin and revoke sessions
+  account enable|disable UID    Change login eligibility
+  player show UID               Read a versioned player snapshot
+  player apply UID ACTION       Apply one admin action with a JSON object from stdin
+  give|take UID ITEM [COUNT]    Change an item stack
+  check-db                      Check the SQLite schema, data and foreign keys
+  backup DESTINATION            Create a new, consistent SQLite backup
+  migrate EXPORT_DIR [DEST]     Check mongoexport JSON lines, or create a new database
+  protocol verify|list          Verify schemas or list command numbers
+  protocol show TYPE            Describe a message by name or command number
+  protocol encode|decode TYPE   Read JSON or a hexadecimal payload from stdin
+  table FILE [ENTRY]            Read JSON/TSV/TSJ from a local file or ZIP member
+
+MODE is HYBRID, DISPATCH_ONLY or GAME_ONLY. Paths are relative to --root.
+Exit codes: 0 success, 1 operation failed, 2 usage error, 75 scheduled restart.
+)";
+fs::path as_path(const std::string& word) {
+    return fs::path(std::u8string(word.begin(), word.end()));
+}
+
+void print(const json& value, bool compact) {
+    std::cout << value.dump(compact ? -1 : 2) << '\n';
+}
+
+int fail(bool as_json, std::string_view code, int status = 1) {
+    if (as_json) print({{"ok", false}, {"error", code}}, true);
+    else {
+        std::cerr << code << '\n';
+        if (code == "USAGE") std::cerr << "Run astaps --help for command syntax.\n";
+        if (code == "NATIVE_CONFIG_REQUIRED") {
+            std::cerr << "Use --init-config for a new deployment or --import-config=old.json --config=native-config.json.\n";
+        }
+    }
+    return status;
+}
+
+int configuration_report(const Options& opts) {
+    json report;
+    const auto target = opts.root / opts.config;
+    if (opts.action == Action::initialize) {
+        report = configuration::initialize(target, opts.mode.value_or(Mode::HYBRID));
+    } else if (opts.action == Action::convert) {
+        report = configuration::convert(opts.root / opts.source, target, opts.mode);
+    } else {
+        const bool doctor = opts.action == Action::doctor;
+        report = configuration::inspect(opts.root, opts.config, opts.mode, doctor);
+        if (doctor && report.at("ok") && report.contains("stages") && !report.at("stages").empty() &&
+            report.at("stages").front() == "DATABASE") {
+            // Validate all operator-supplied rules without opening a database or network listener.
+            try {
+                auto config = server::settings(opts.root, configuration::preview_native(target, opts.mode));
+                const auto rules = server::load_rules(config);
+                domain::economy::validate(rules);
+                domain::world::validate(rules);
+            } catch (const std::exception&) {
+                report["ok"] = false;
+                report.at("findings").push_back({{"severity","ERROR"}, {"code","NATIVE_SETTINGS_INVALID"},
+                    {"field","native"}, {"message","Check native settings, numeric ranges and game rules."}});
+            }
+        }
+    }
+    if (opts.json) print(report, true);
+    else std::cout << configuration::format_report(report);
+    return report.at("ok").get<bool>() ? 0 : 1;
+}
+
+int command(const Options& options) {
+    const auto& w = options.words;
+    if (w[0] == "protocol") {
+        print(protocol_command(w), options.json);
+    } else if (w[0] == "table") {
+        print(tables::read(options.root / as_path(w[1]), w.size() > 2 ? w[2] : ""), options.json);
+    } else if (w[0] == "migrate") {
+        auto result = migration::import_records(options.root / as_path(w[1]),
+            w.size() > 2 ? std::optional(options.root / as_path(w[2])) : std::nullopt);
+        print(result, options.json);
+        return result.at("ok").get<bool>() ? 0 : 1;
+    } else {
+        const auto doc = configuration::preview_native(options.root / options.config, options.mode);
+        print(operate(options, server::settings(options.root, doc)), options.json);
+    }
+    return 0;
+}
+} // namespace
+
+int execute(const Options& options) {
+    switch (options.action) {
+        case Action::help:
+            std::cout << help;
+            return 0;
+        case Action::version:
+            if (options.json) print({{"package","io.xiaohua.astaps"}, {"version",ASTAPS_VERSION},
+                                     {"protocol","7.3.0"}, {"configuration",configuration::current_version}},true);
+            else std::cout << "AstaPS native " << ASTAPS_VERSION << " (io.xiaohua.astaps, protocol 7.3.0)\n";
+            return 0;
+        case Action::initialize: case Action::convert: case Action::plan: case Action::doctor:
+            return configuration_report(options);
+        case Action::command:
+            return command(options);
+        case Action::serve:
+            break;
+    }
+    if (!fs::is_regular_file(options.root / options.config)) {
+        std::cerr << "Missing configuration. Run astaps --init-config in the server directory.\n";
+        return 1;
+    }
+    const auto file = options.root / options.config;
+    (void)configuration::preview_native(file, options.mode);
+    auto check = configuration::inspect(options.root, options.config, options.mode, true);
+    if (!check.at("ok")) {
+        std::cerr << configuration::format_report(check);
+        return 1;
+    }
+    auto settings = server::settings(options.root, configuration::load_native(file, options.mode));
+    settings.metrics |= options.metrics;
+    std::signal(SIGINT, stop_handler);
+    std::signal(SIGTERM, stop_handler);
+#ifdef SIGPIPE
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
+    return server::run(std::move(settings), [] { return interrupted != 0; });
+}
+
+int entry(const std::vector<std::string>& args) {
+    const bool as_json = std::find(args.begin(), args.end(), "--json") != args.end();
+    try {
+        return execute(parse(args));
+    } catch (const UsageError&) {
+        return fail(as_json, "USAGE", 2);
+    } catch (const domain::Error& rejected) {
+        return fail(as_json, rejected.what());
+    } catch (const storage::Conflict&) {
+        return fail(as_json, "CONFLICT");
+    } catch (const json::exception&) {
+        return fail(as_json, "INVALID_DOCUMENT");
+    } catch (const std::invalid_argument&) {
+        return fail(as_json, "INVALID_INPUT");
+    } catch (const std::out_of_range&) {
+        return fail(as_json, "NOT_FOUND");
+    } catch (const std::exception& ex) {
+        // Low-level errors can contain paths, SQL, usernames, client bodies or settings.
+        if (std::string_view(ex.what()) == "NATIVE_CONFIG_REQUIRED") return fail(as_json, ex.what());
+        return fail(as_json, "OPERATION_FAILED");
+    }
+}
+} // namespace io::xiaohua::cli
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) {
+        auto value = std::filesystem::path(argv[i]).u8string();
+        args.emplace_back(value.begin(), value.end());
+    }
+    return io::xiaohua::cli::entry(args);
+}
+#else
+int main(int argc, char** argv) {
+    return io::xiaohua::cli::entry({argv + 1, argv + argc});
+}
+#endif

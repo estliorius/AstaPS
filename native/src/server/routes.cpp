@@ -1,0 +1,214 @@
+#include "responses.hpp"
+#include <io/xiaohua/support/json.hpp>
+#include <charconv>
+
+namespace io::xiaohua::server {
+namespace {
+
+struct Unauthorized {};
+
+std::string bearer(const Request& request) {
+    auto value = request.get_header_value("Authorization");
+    if (request.get_header_value_count("Authorization") != 1 || !value.starts_with("Bearer ") ||
+        value.size() > 256 || value.size() <= 7) throw Unauthorized{};
+    return value.substr(7);
+}
+
+std::string content_type(const Request& request) {
+    auto value = request.get_header_value("Content-Type");
+    value.resize(std::min(value.size(), value.find(';')));
+    for (char& c : value) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return value;
+}
+
+Json input(const Request& request, std::size_t limit = 65536) {
+    if (content_type(request) != "application/json") throw domain::Error("JSON_REQUIRED");
+    return support::document(request.body, limit);
+}
+
+Json account_info(const storage::Account& account) {
+    return {{"accountId", std::to_string(account.id)}, {"uid", account.uid}, {"username", account.username}};
+}
+
+void set_version(Response& response, std::int64_t version) {
+    response.set_header("ETag", "\"" + std::to_string(version) + "\"");
+}
+
+void send_record(Response& response, const storage::Player& record) {
+    set_version(response, record.version);
+    success(response, {{"uid", record.uid}, {"version", record.version}, {"state", record.state}});
+}
+
+std::optional<std::int64_t> revision(const Request& request) {
+    if (!request.has_header("If-Match")) return {};
+    const auto value = request.get_header_value("If-Match");
+    if (request.get_header_value_count("If-Match") != 1 || value.size() < 3 ||
+        value.front() != '"' || value.back() != '"') throw domain::Error("INVALID_REVISION");
+    const auto end = value.data() + value.size() - 1;
+    std::int64_t result = 0;
+    auto [pos, ec] = std::from_chars(value.data() + 1, end, result);
+    if (ec != std::errc{} || pos != end || result < 0) throw domain::Error("INVALID_REVISION");
+    return result;
+}
+
+} // namespace
+
+bool Admission::accept(const std::string& peer, Clock::time_point now) {
+    using namespace std::chrono_literals;
+    std::lock_guard lock(mutex_);
+    constexpr std::size_t max_peers = 4096;
+    if (buckets_.size() >= max_peers && !buckets_.contains(peer)) {
+        std::erase_if(buckets_, [&](const auto& entry) { return now - entry.second.updated > 1min; });
+        if (buckets_.size() >= max_peers) return false;
+    }
+    auto& bucket = buckets_.try_emplace(peer, Bucket{now, 12}).first->second;
+    bucket.credit = std::min(12.0, bucket.credit + std::chrono::duration<double>(now - bucket.updated).count() / 5.0);
+    bucket.updated = now;
+    if (bucket.credit < 1) return false;
+    bucket.credit -= 1;
+    return true;
+}
+
+storage::Account Node::authenticate(const Request& request) {
+    auto account = db_->validate(bearer(request));
+    if (!account) throw Unauthorized{};
+    return std::move(*account);
+}
+
+bool Node::account_route(const Request& request, Response& response) {
+    if (request.method == "GET" && request.path == "/api/v1/regions") {
+        success(response, options_.regions);
+    } else if (request.method == "GET" && request.path == "/api/v1/session") {
+        success(response, account_info(authenticate(request)));
+    } else if (request.method == "DELETE" && request.path == "/api/v1/session") {
+        if (!db_->revoke(bearer(request))) throw Unauthorized{};
+        success(response, {{"revoked", true}});
+    } else if (request.method == "POST" && (request.path == "/api/v1/login" || request.path == "/api/v1/register")) {
+        const bool registration = request.path == "/api/v1/register";
+        if (registration && !options_.registration) {
+            error(response, 403, "REGISTRATION_DISABLED");
+            return true;
+        }
+        if (!admission_.accept(request.remote_addr)) {
+            ++counters_.rejected_logins;
+            response.set_header("Retry-After", "5");
+            error(response, 429, "RATE_LIMITED");
+            return true;
+        }
+        auto body = input(request, 4096);
+        auto username = body.at("username").get<std::string>();
+        auto password = body.at("password").get<std::string>();
+        if (body.size() != 2) throw domain::Error("INVALID_PARAMETERS");
+        if (registration) {
+            success(response, account_info(db_->create_account(username, password)), 201);
+        } else {
+            auto session = db_->login(username, password, options_.session_lifetime, options_.max_players);
+            if (!session) {
+                ++counters_.rejected_logins;
+                throw Unauthorized{};
+            }
+            auto data = account_info(session->account);
+            data["token"] = session->token;
+            data["expiresAt"] = session->expires_at;
+            ++counters_.logins;
+            success(response, data);
+        }
+    } else return false;
+    return true;
+}
+
+bool Node::player_route(const Request& request, Response& response) {
+    if (request.method == "GET" && request.path == "/api/v1/player") {
+        send_record(response, players_->get(authenticate(request).uid));
+    } else if (request.method == "GET" && request.path == "/api/v1/catalog") {
+        authenticate(request);
+        success(response, players_->catalog());
+    } else if (request.method == "POST" && request.path == "/api/v1/actions") {
+        const auto account = authenticate(request);
+        auto body = input(request);
+        auto version = revision(request);
+        if (body.contains("version")) {
+            const auto supplied = domain::number(body.at("version"), 0, INT64_MAX - 1);
+            if (version && supplied != *version) throw domain::Error("INVALID_REVISION");
+            version = supplied;
+        }
+        if (!version) {
+            error(response, 428, "REVISION_REQUIRED");
+            return true;
+        }
+        for (const auto& [key, value] : body.items()) {
+            if (key != "action" && key != "args" && key != "version") throw domain::Error("INVALID_PARAMETERS");
+        }
+        auto player = players_->execute(account.uid, body.at("action").get<std::string>(),
+                                        body.value("args", Json::object()), version);
+        ++counters_.mutations;
+        send_record(response, player);
+    } else if (request.method == "GET" && request.path == "/api/v1/protocol") {
+        success(response, {{"version", "7.3.0"}, {"commands", registry_->command_count()},
+                           {"files", registry_->file_count()}, {"handlers", packets_->supported()}});
+    } else if (request.method == "POST" && request.path == "/api/v1/packet") {
+        const auto account = authenticate(request);
+        auto type = content_type(request);
+        if (type != "application/octet-stream" && type != "application/x-protobuf") {
+            error(response, 415, "BINARY_REQUIRED");
+            return true;
+        }
+        auto packet = packets_->dispatch(account.uid, protocol::Frame::parse(request.body), revision(request));
+        ++counters_.packets;
+        if (packet.revision) set_version(response, *packet.revision);
+        response.status = 200;
+        response.set_content(packet.frame.serialize(), "application/octet-stream");
+    } else return false;
+    return true;
+}
+
+void Node::handle(Role role, const Request& request, Response& response) {
+    if (monitoring_route(request, response)) return;
+    if (readiness() != "READY") {
+        error(response, 503, "UNAVAILABLE");
+        return;
+    }
+    if (request.method == "GET" && (request.path == "/" || request.path == "/api/help")) {
+        Json endpoints = {"/health/live", "/health/ready", "/api/status", "/status/server", "/metrics"};
+        if (role == Role::dispatch) {
+            for (auto route : {"/api/v1/login", "/api/v1/session", "/api/v1/regions"}) endpoints.push_back(route);
+            if (options_.registration) endpoints.push_back("/api/v1/register");
+        }
+        if (options_.has_game()) {
+            for (auto route : {"/api/v1/player", "/api/v1/catalog", "/api/v1/actions", "/api/v1/packet",
+                               "/api/v1/protocol"}) endpoints.push_back(route);
+        }
+        success(response, {{"server", "io.xiaohua.astaps"}, {"endpoints", std::move(endpoints)}});
+        return;
+    }
+    if (role == Role::dispatch && account_route(request, response)) return;
+    if (options_.has_game() && player_route(request, response)) return;
+    error(response, 404, "NOT_FOUND");
+}
+
+void Node::route(Role role, const Request& request, Response& response) {
+    ++counters_.requests;
+    try {
+        handle(role, request, response);
+    } catch (const Unauthorized&) {
+        response.set_header("WWW-Authenticate", "Bearer");
+        error(response, 401, "UNAUTHORIZED");
+    } catch (const domain::Error& rejected) {
+        std::string_view code = rejected.what();
+        error(response, code == "ADMIN_REQUIRED" ? 403 : code == "REVISION_REQUIRED" ? 428 : 422, code);
+    } catch (const storage::Conflict&) {
+        error(response, 409, "CONFLICT");
+    } catch (const storage::CapacityReached&) {
+        error(response, 503, "SERVER_FULL");
+    } catch (const Json::exception&) {
+        error(response, 400, "INVALID_REQUEST");
+    } catch (const std::invalid_argument&) {
+        error(response, 400, "INVALID_REQUEST");
+    } catch (const std::out_of_range&) {
+        error(response, 404, "NOT_FOUND");
+    } catch (const std::exception&) {
+        error(response, 500, "INTERNAL_ERROR");
+    }
+    if (response.status >= 400) ++counters_.errors;
+}
+} // namespace io::xiaohua::server

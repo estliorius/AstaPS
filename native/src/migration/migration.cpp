@@ -1,0 +1,481 @@
+#include <io/xiaohua/migration/migration.hpp>
+#include <io/xiaohua/domain/values.hpp>
+#include <io/xiaohua/storage/storage.hpp>
+#include <io/xiaohua/support/json.hpp>
+
+#include <openssl/crypto.h>
+#include <openssl/rand.h>
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <initializer_list>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace io::xiaohua::migration {
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+using Id = std::int32_t;
+
+constexpr std::size_t line_limit = 1U << 20;
+constexpr std::size_t byte_limit = 1U << 30;
+constexpr std::size_t state_limit = 128U << 20;
+constexpr std::size_t record_limit = 1'000'000;
+constexpr std::size_t account_limit = 25'000;
+constexpr std::array collections{"accounts", "players", "avatars", "items"};
+
+// Never propagate parser diagnostics, database messages, input paths or record values.
+struct Failure { const char* code; };
+
+void check(bool condition, const char* code) {
+    if (!condition) throw Failure{code};
+}
+
+struct Report {
+    const char* collection = "input";
+    std::size_t line = 0, bytes = 0, rows = 0;
+    std::size_t accounts = 0, players = 0, avatars = 0, items = 0, stacks = 0;
+    std::size_t teams = 0, default_teams = 0, waypoints = 0, balances = 0;
+    std::size_t equipment = 0, trial = 0, empty_teams = 0, extra_fields = 0, other_properties = 0;
+
+    void fields(const Json& row, std::initializer_list<std::string_view> allowed) {
+        for (const auto& [name, value] : row.items()) {
+            if (std::find(allowed.begin(), allowed.end(), name) == allowed.end()) ++extra_fields;
+        }
+    }
+
+    Json result(bool dry_run, const char* error = nullptr) const {
+        Json out = {{"ok", !error}, {"dryRun", dry_run}, {"published", !dry_run && !error},
+                    {"counts", {{"accounts", accounts}, {"players", players}, {"avatars", avatars},
+                                {"stackRows", items}, {"stacks", stacks}, {"balances", balances},
+                                {"teams", teams}, {"defaultTeams", default_teams}, {"waypoints", waypoints}}},
+                    {"skipped", {{"equipmentRows", equipment}, {"trialAvatars", trial},
+                                 {"emptyTeams", empty_teams}, {"otherProperties", other_properties},
+                                 {"extraFields", extra_fields}}},
+                    {"excludedCategories", {"credentials", "sessions", "permissions", "bans", "mail",
+                                            "social", "quests", "achievements", "combat", "rewardHistory",
+                                            "shopLimits", "otherCollections"}},
+                    {"accountsRequireResetAndEnable", true}};
+        if (error) out["error"] = {{"code", error}, {"collection", collection}, {"line", line}};
+        return out;
+    }
+};
+
+template<class Visit>
+void read_rows(const fs::path& directory, const char* name, Report& report, Visit visit) {
+    report.collection = name;
+    report.line = 0;
+    const auto path = directory / (std::string(name) + ".jsonl");
+    check(fs::is_regular_file(fs::symlink_status(path)), "MISSING_OR_UNSAFE_FILE");
+    check(fs::file_size(path) <= byte_limit - report.bytes, "INPUT_LIMIT");
+    std::ifstream input(path, std::ios::binary);
+    check(input.is_open(), "READ_FAILED");
+    std::vector<char> buffer(line_limit + 2);
+    for (;;) {
+        input.getline(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        check(!input.bad(), "READ_FAILED");
+        auto size = static_cast<std::size_t>(input.gcount());
+        if (input.eof() && !size) break;
+        ++report.line;
+        check(!input.fail(), "LINE_LIMIT");
+        report.bytes += size;
+        check(report.bytes <= byte_limit && ++report.rows <= record_limit, "INPUT_LIMIT");
+        if (!input.eof()) --size; // getline counts the LF but doesn't put it in the buffer.
+        check(size <= line_limit, "LINE_LIMIT");
+        Json row;
+        try {
+            row = support::document(std::string_view(buffer.data(), size), line_limit);
+        } catch (const std::exception&) {
+            throw Failure{"INVALID_JSON"};
+        }
+        visit(row);
+        if (input.eof()) break;
+    }
+}
+
+// Relaxed JSON integers and canonical MongoDB Extended JSON int32/int64.
+// Parse directly into the Java field width. Never round via double or wrap unsigned values.
+Id integer(const Json& value, Id minimum = 0, Id maximum = INT32_MAX) {
+    if (!value.is_object()) return static_cast<Id>(domain::number(value, minimum, maximum));
+    check(value.size() == 1 && (value.contains("$numberInt") || value.contains("$numberLong")) &&
+          value.begin()->is_string(), "INVALID_INTEGER");
+    const auto& str = value.begin()->get_ref<const std::string&>();
+    Id id{};
+    const auto [end, ec] = std::from_chars(str.data(), str.data() + str.size(), id);
+    check(ec == std::errc{} && end == str.data() + str.size() && id >= minimum && id <= maximum &&
+          str == std::to_string(id), "INVALID_INTEGER");
+    return id;
+}
+
+Id field(const Json& row, std::string_view key, Id fallback = 0) {
+    return row.contains(key) ? integer(row.at(key)) : fallback;
+}
+
+std::string reference(const Json& id) {
+    if (id.is_string()) return domain::text(id, 64);
+    if (id.is_object() && id.size() == 1 && id.contains("$oid")) {
+        auto hex = domain::text(id.at("$oid"), 24);
+        check(hex.size() == 24 && hex.find_first_not_of("0123456789abcdef") == std::string::npos,
+              "INVALID_OBJECT_ID");
+        return hex;
+    }
+    return std::to_string(integer(id, 1));
+}
+
+const Json& object(const Json& row, std::string_view key) {
+    static const auto empty = Json::object();
+    if (!row.contains(key)) return empty;
+    check(row.at(key).is_object(), "EXPECTED_OBJECT");
+    return row.at(key);
+}
+
+struct Avatar {
+    Id born, level, exp, promotion, friendship, friendship_exp;
+};
+
+struct Player {
+    std::size_t line = 0;
+    std::string projected;
+    std::map<Id, Avatar> avatars;
+    std::map<Id, Id> items;
+    std::set<Id> virtual_items;
+};
+
+struct Account {
+    std::string username;
+    std::size_t line;
+    Id uid;
+    Player player;
+};
+
+// Matches PlayerProperty and Inventory.getVirtualItemCount in the Java server.
+constexpr std::pair<const char*, Id> currencies[] = {
+    {"10015", 201}, {"10016", 202}, {"10025", 203}, {"10020", 106}, {"10027", 107}, {"10042", 204}
+};
+
+Json profile(const Json& row, Player& player, Id uid, Report& report) {
+    const auto& props = object(row, "properties");
+    Json result = {{"nickname", row.contains("nickname") ? domain::text(row.at("nickname"), 16)
+                                                         : "Player" + std::to_string(uid)},
+                   {"signature", row.contains("signature") ? domain::text(row.at("signature"), 140, true) : ""},
+                   {"avatarId", field(row, "headImage")}, {"nameCard", field(row, "nameCardId")},
+                   {"level", props.contains("10013") ? integer(props.at("10013"), 1, 255) : 1}};
+    if (row.contains("birthday")) {
+        const auto& birthday = object(row, "birthday");
+        const auto month = integer(birthday.at("month"), 0, 12);
+        const auto day = integer(birthday.at("day"), 0, 31);
+        if (month || day) {
+            check(std::chrono::month_day(std::chrono::month(month), std::chrono::day(day)).ok(),
+                  "INVALID_BIRTHDAY");
+            result["birthday"] = {{"month", month}, {"day", day}};
+        }
+    }
+    for (const auto& [key, item] : currencies) {
+        if (!props.contains(key)) continue;
+        player.virtual_items.insert(item);
+        if (auto balance = integer(props.at(key))) {
+            player.items.emplace(item, balance);
+            ++report.balances;
+        }
+    }
+    report.other_properties += props.size() - props.count("10013") - player.virtual_items.size();
+    return result;
+}
+
+void waypoints(const Json& row, Json& world, Report& report) {
+    // A legacy reward can have an ambiguous journal outcome. Replaying or dropping it is unsafe.
+    for (const auto& [scene, pending] : object(row, "pendingTransPointRewards").items())
+        check(pending.is_array() && pending.empty(), "UNSETTLED_WAYPOINT_REWARD");
+    check(object(row, "transPointRewardSnapshots").empty(), "UNSETTLED_WAYPOINT_REWARD");
+    for (const auto& [scene, locked] : object(row, "forceLockedScenePoints").items())
+        check(locked.is_array() && locked.empty(), "UNSUPPORTED_WAYPOINT_LOCK");
+
+    std::size_t total = 0, scenes = 0;
+    for (const auto& [scene, points] : object(row, "unlockedScenePoints").items()) {
+        domain::identifier(scene);
+        check(points.is_array() && points.size() <= 4096, "INVALID_WAYPOINTS");
+        if (points.empty()) continue;
+        total += points.size();
+        check(++scenes <= 128 && total <= 16384, "WAYPOINT_LIMIT");
+        auto& entries = world["scenes"][scene]["points"];
+        for (const auto& value : points) {
+            auto key = std::to_string(integer(value, 1));
+            check(!entries.contains(key), "DUPLICATE_WAYPOINT");
+            entries[key] = {{"unlockedAt", 0}, {"claimedAt", 0}};
+            ++report.waypoints;
+        }
+    }
+}
+
+void teams(const Json& row, Json& world, Report& report) {
+    const auto& manager = object(row, "teamManager");
+    const auto selected = field(manager, "currentTeamIndex");
+    const auto index = field(manager, "currentCharacterIndex");
+    Id lowest = INT32_MAX;
+    auto& mapped = world["teams"] = Json::object();
+    for (const auto& [key, team] : object(manager, "teams").items()) {
+        const auto id = domain::identifier(key);
+        // TeamManager.restoreTeams and TeamInfo.restoreMissingFields restore
+        // empty slots when Morphia omitted an empty collection or wrote null.
+        check(team.is_null() || team.is_object(), "INVALID_TEAM");
+        if (!team.contains("avatars") || team.at("avatars").is_null()) {
+            ++report.empty_teams;
+            continue;
+        }
+        const auto& members = team.at("avatars");
+        check(members.is_array(), "INVALID_TEAM");
+        if (members.empty()) {
+            ++report.empty_teams;
+            continue;
+        }
+        check(id <= 20 && members.size() <= 4, "TEAM_LIMIT");
+        lowest = std::min(lowest, id);
+        std::set<Id> seen;
+        auto& entry = mapped[key];
+        for (const auto& member : members) {
+            auto avatar = integer(member, 1);
+            check(seen.insert(avatar).second, "DUPLICATE_TEAM_MEMBER");
+            entry["avatarIds"].push_back(avatar);
+        }
+        if (team.contains("name") && !team.at("name").is_null() && team.at("name") != "")
+            entry["name"] = domain::text(team.at("name"), 16);
+        ++report.teams;
+    }
+    if (mapped.empty()) return;
+    const auto active = selected ? selected : lowest;
+    check(mapped.contains(std::to_string(active)), "MISSING_ACTIVE_TEAM");
+    const auto& members = mapped.at(std::to_string(active)).at("avatarIds");
+    check(static_cast<std::size_t>(index) < members.size(), "INVALID_ACTIVE_MEMBER");
+    world["activeTeamId"] = active;
+    world["activeAvatarId"] = members.at(index);
+}
+
+void avatar(const Json& row, Player& player, Report& report) {
+    report.fields(row, {"_id", "ownerId", "avatarId", "trialAvatarId", "bornTime", "level", "exp",
+                        "promoteLevel", "fetterLevel", "fetterExp"});
+    const auto id = integer(row.at("avatarId"), 1);
+    if (integer(row.at("trialAvatarId"))) {
+        ++report.trial;
+        return;
+    }
+    check(player.avatars.size() < 1024, "ROSTER_LIMIT");
+    Avatar data{field(row, "bornTime"), field(row, "level", 1), field(row, "exp"), field(row, "promoteLevel"),
+                field(row, "fetterLevel", 1), field(row, "fetterExp")};
+    check(data.level && data.friendship, "INVALID_AVATAR_LEVEL");
+    check(player.avatars.emplace(id, data).second, "DUPLICATE_AVATAR");
+    ++report.avatars;
+}
+
+void item(const Json& row, Player& player, Report& report) {
+    report.fields(row, {"_id", "ownerId", "itemId", "count", "level", "exp", "totalExp", "promoteLevel",
+                        "refinement", "mainPropId", "equipCharacter", "affixes", "appendPropIdList",
+                        "purchasedAppendPropIdList", "definiteAppendPropIdList", "tpsAccessoryIds"});
+    auto id = integer(row.at("itemId"), 1);
+    auto count = integer(row.at("count"), 1);
+    // Java GameItem initializes all weapons, TPS weapons and relics at level 1.
+    // Require the discriminator so an incomplete projection cannot convert gear into currency.
+    bool equipment = integer(row.at("level")) != 0;
+    for (auto key : {"exp", "totalExp", "promoteLevel", "refinement", "mainPropId", "equipCharacter"})
+        equipment |= field(row, key) != 0;
+    for (auto key : {"affixes", "appendPropIdList", "purchasedAppendPropIdList",
+                     "definiteAppendPropIdList", "tpsAccessoryIds"}) {
+        if (!row.contains(key) || row.at(key).is_null()) continue;
+        check(row.at(key).is_array(), "INVALID_ITEM");
+        equipment |= !row.at(key).empty();
+    }
+    if (equipment) {
+        ++report.equipment;
+        return;
+    }
+    check(!player.virtual_items.contains(id), "AMBIGUOUS_BALANCE");
+    auto& balance = player.items[id];
+    check(count <= INT32_MAX - balance, "STACK_OVERFLOW");
+    balance += count;
+    check(player.items.size() <= 4096, "INVENTORY_LIMIT");
+    ++report.items;
+}
+
+// Keep only a bounded, allowlisted projection between passes. Item/roster maps
+// accept arbitrary mongoexport row ordering and do not retain raw BSON documents.
+void project(Player& player, const Json& state, std::size_t& bytes) {
+    bytes -= player.projected.size();
+    player.projected = state.dump();
+    bytes += player.projected.size();
+    check(bytes <= state_limit && player.projected.size() <= (16U << 20), "STATE_LIMIT");
+}
+
+void complete(Player& player, Report& report, std::size_t& bytes) {
+    auto state = Json::parse(player.projected);
+    auto& world = state.at("world");
+    auto& teams = world.at("teams");
+    for (const auto& team : teams) {
+        for (const auto& id : team.at("avatarIds"))
+            check(player.avatars.contains(domain::positive(id)), "UNOWNED_TEAM_MEMBER");
+    }
+    if (!player.avatars.empty() && teams.empty()) {
+        auto first = player.avatars.begin()->first;
+        teams["1"] = {{"avatarIds", Json::array({first})}};
+        world["activeTeamId"] = 1;
+        world["activeAvatarId"] = first;
+        ++report.default_teams;
+    }
+    for (const auto& [id, data] : player.avatars) {
+        world["avatars"][std::to_string(id)] = {
+            {"obtainedAt", data.born}, {"level", data.level}, {"exp", data.exp},
+            {"promoteLevel", data.promotion}, {"fetterLevel", data.friendship}, {"fetterExp", data.friendship_exp}};
+    }
+    for (const auto& [id, count] : player.items) state["inventory"][std::to_string(id)] = count;
+    report.stacks += player.items.size();
+    project(player, state, bytes);
+    player.avatars.clear();
+    player.items.clear();
+    player.virtual_items.clear();
+}
+
+using Accounts = std::map<std::string, Account>;
+
+Accounts read_export(const fs::path& directory, Report& report) {
+    check(!directory.empty() && directory.native().find(fs::path::value_type{}) == fs::path::string_type::npos &&
+          fs::is_directory(fs::symlink_status(directory)), "INVALID_DIRECTORY");
+    for (const auto& entry : fs::directory_iterator(directory)) {
+        check(std::any_of(collections.begin(), collections.end(), [&](auto name) {
+            return entry.path().filename() == std::string(name) + ".jsonl";
+        }), "UNEXPECTED_FILE");
+    }
+
+    Accounts accounts;
+    std::map<Id, Player*> players;
+    std::set<std::string> usernames;
+    std::set<Id> reserved;
+    read_rows(directory, "accounts", report, [&](const Json& row) {
+        report.fields(row, {"_id", "username", "reservedPlayerId"});
+        check(accounts.size() < account_limit, "ACCOUNT_LIMIT");
+        auto username = domain::text(row.at("username"), 64);
+        check(username.size() <= 64 && username.find_first_of("@.") == std::string::npos, "INVALID_USERNAME");
+        check(usernames.insert(username).second, "DUPLICATE_USERNAME");
+        auto uid = field(row, "reservedPlayerId");
+        check(!uid || reserved.insert(uid).second, "DUPLICATE_UID");
+        check(accounts.emplace(reference(row.at("_id")), Account{username, report.line, uid, {}}).second,
+              "DUPLICATE_ACCOUNT");
+        ++report.accounts;
+    });
+    check(!accounts.empty(), "EMPTY_ACCOUNTS");
+    std::size_t bytes = 0;
+    read_rows(directory, "players", report, [&](const Json& row) {
+        report.fields(row, {"_id", "accountId", "nickname", "signature", "headImage", "nameCardId", "properties",
+                            "birthday", "teamManager", "unlockedScenePoints", "pendingTransPointRewards",
+                            "transPointRewardSnapshots", "forceLockedScenePoints"});
+        auto it = accounts.find(reference(row.at("accountId")));
+        check(it != accounts.end(), "UNKNOWN_ACCOUNT");
+        auto& account = it->second;
+        auto& player = account.player;
+        check(!player.line, "DUPLICATE_PLAYER");
+        auto uid = integer(row.at("_id"), 1);
+        check(!account.uid || uid == account.uid, "RESERVED_UID_MISMATCH");
+        check(account.uid || reserved.insert(uid).second, "DUPLICATE_UID");
+        account.uid = uid;
+        player.line = report.line;
+        players.emplace(uid, &player);
+        Json state = {{"schema", 1}, {"profile", profile(row, player, uid, report)},
+                      {"mail", Json::array()}, {"inventory", Json::object()}, {"world", Json::object()}};
+        teams(row, state.at("world"), report);
+        waypoints(row, state.at("world"), report);
+        project(player, state, bytes);
+        ++report.players;
+    });
+    for (const auto& [key, account] : accounts) {
+        if (!account.uid) {
+            report.collection = "accounts";
+            report.line = account.line;
+            throw Failure{"MISSING_UID"};
+        }
+    }
+
+    auto owned = [&](const char* name, auto consume) {
+        std::set<std::string> ids;
+        read_rows(directory, name, report, [&](const Json& row) {
+            check(ids.insert(reference(row.at("_id"))).second, "DUPLICATE_DOCUMENT");
+            auto it = players.find(integer(row.at("ownerId"), 1));
+            check(it != players.end(), "UNKNOWN_PLAYER");
+            consume(row, *it->second, report);
+        });
+    };
+    owned("avatars", avatar);
+    owned("items", item);
+    report.collection = "players";
+    for (const auto& [uid, player] : players) {
+        report.line = player->line;
+        complete(*player, report, bytes);
+    }
+    return accounts;
+}
+
+struct Password {
+    std::array<unsigned char, 32> random{};
+    std::array<char, 64> hex{};
+    ~Password() {
+        OPENSSL_cleanse(random.data(), random.size());
+        OPENSSL_cleanse(hex.data(), hex.size());
+    }
+    std::string_view generate() {
+        constexpr std::string_view digits = "0123456789abcdef";
+        check(RAND_bytes(random.data(), static_cast<int>(random.size())) == 1, "RANDOM_FAILED");
+        for (std::size_t i = 0; i < random.size(); ++i) {
+            hex[i * 2] = digits[random[i] >> 4];
+            hex[i * 2 + 1] = digits[random[i] & 15];
+        }
+        return {hex.data(), hex.size()};
+    }
+};
+
+void publish(const Accounts& accounts, const fs::path& destination) {
+    storage::Repository staging(":memory:");
+    for (const auto& [key, account] : accounts) {
+        Password secret;
+        auto created = staging.create_account(account.username, secret.generate(), account.uid);
+        check(created.uid == account.uid, "UID_CHANGED");
+        staging.set_disabled(account.uid, true);
+        if (account.player.line)
+            staging.save_player(account.uid, 0, Json::parse(account.player.projected));
+    }
+    check(staging.healthy(), "STAGING_FAILED");
+    staging.backup(destination); // Verified, exclusive publication. No existing target is opened.
+}
+} // namespace
+
+Json import_records(const fs::path& directory, std::optional<fs::path> destination) {
+    Report report;
+    try {
+        if (destination) {
+            report.collection = "destination";
+            check(!fs::exists(fs::symlink_status(*destination)), "DESTINATION_EXISTS");
+            report.collection = "input";
+        }
+        auto accounts = read_export(directory, report);
+        if (!destination) return report.result(true);
+        report.collection = "destination";
+        report.line = 0;
+        auto success = report.result(false);
+        publish(accounts, *destination);
+        return success;
+    } catch (const Failure& failure) {
+        return report.result(!destination, failure.code);
+    } catch (const domain::Error&) {
+        return report.result(!destination, "INVALID_VALUE");
+    } catch (const Json::exception&) {
+        return report.result(!destination, "INVALID_RECORD");
+    } catch (const std::exception&) {
+        return report.result(!destination,
+                             std::string_view(report.collection) == "destination" ? "PUBLISH_FAILED" : "READ_FAILED");
+    }
+}
+} // namespace io::xiaohua::migration

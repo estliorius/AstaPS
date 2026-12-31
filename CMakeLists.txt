@@ -126,3 +126,42 @@ astaps_test(players Threads::Threads)
 astaps_module(cli native/src/cli/options.cpp)
 target_link_libraries(astaps_cli PUBLIC io::xiaohua::configuration)
 astaps_test(cli)
+
+astaps_module(server native/src/server/application.cpp native/src/server/status.cpp native/src/server/routes.cpp)
+target_link_libraries(astaps_server PUBLIC io::xiaohua::settings io::xiaohua::protocol io::xiaohua::players)
+
+astaps_module(tables native/src/tables/tables.cpp)
+target_link_libraries(astaps_tables PUBLIC nlohmann_json::nlohmann_json PRIVATE LibArchive::LibArchive)
+target_link_libraries(astaps_settings PRIVATE io::xiaohua::tables)
+astaps_module(migration native/src/migration/migration.cpp)
+target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::xiaohua::support OpenSSL::Crypto)
+astaps_module(dispatcher native/src/protocol/dispatcher.cpp)
+target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players)
+target_link_libraries(astaps_server PRIVATE io::xiaohua::dispatcher)
+
+astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
+target_link_libraries(astaps_operator PRIVATE io::xiaohua::cli io::xiaohua::settings io::xiaohua::players
+    io::xiaohua::protocol OpenSSL::Crypto)
+
+add_executable(astaps native/src/cli/main.cpp)
+target_compile_definitions(astaps PRIVATE ASTAPS_VERSION="${PROJECT_VERSION}")
+target_link_libraries(astaps PRIVATE io::xiaohua::cli io::xiaohua::operator io::xiaohua::server
+    io::xiaohua::tables io::xiaohua::migration io::xiaohua::world)
+if(MINGW)
+    target_link_options(astaps PRIVATE -municode)
+endif()
+astaps_target(astaps)
+install(TARGETS astaps RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/io.xiaohua.astaps)
+install(DIRECTORY native/examples/ DESTINATION ${CMAKE_INSTALL_DATADIR}/io.xiaohua.astaps/examples)
+
+astaps_test(tables LibArchive::LibArchive)
+astaps_test(migration)
+astaps_test(dispatcher Threads::Threads)
+
+if(BUILD_TESTING)
+    find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME system COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/native/tests/system.py" $<TARGET_FILE:astaps>)
+    set_tests_properties(system PROPERTIES TIMEOUT 180)
+endif()

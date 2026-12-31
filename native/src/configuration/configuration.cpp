@@ -280,7 +280,7 @@ json convert(const fs::path& source, const fs::path& target, std::optional<Mode>
 
 namespace {
 
-json load_settings(const fs::path& target, std::optional<Mode> override_mode, bool require_native) {
+json load_settings(const fs::path& target, std::optional<Mode> override_mode, bool require_native, bool write_back = true) {
     detail::Stamp before{};
     if (!detail::snapshot(target, before)) invalid();
     auto settings = detail::read_document(target);
@@ -290,7 +290,7 @@ json load_settings(const fs::path& target, std::optional<Mode> override_mode, bo
     }
     const int version = settings.at("version").get<int>();
     detail::fill_defaults(settings, false);
-    if (version < current_version) {
+    if (write_back && version < current_version) {
         try {
             migrate(target, before, settings);
         } catch (const std::runtime_error&) {
@@ -309,6 +309,10 @@ json load(const fs::path& target, std::optional<Mode> override_mode) {
 
 json load_native(const fs::path& target, std::optional<Mode> override_mode) {
     return load_settings(target, override_mode, true);
+}
+
+json preview_native(const fs::path& target, std::optional<Mode> override_mode) {
+    return load_settings(target, override_mode, true, false);
 }
 
 } // namespace io::xiaohua::configuration

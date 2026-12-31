@@ -1,5 +1,6 @@
 #include <io/xiaohua/server/settings.hpp>
 #include <io/xiaohua/support/json.hpp>
+#include <io/xiaohua/tables/tables.hpp>
 #include <io/xiaohua/domain/values.hpp>
 
 namespace io::xiaohua::server {
@@ -67,6 +68,12 @@ Settings settings(const std::filesystem::path& root, const json& config) {
 }
 
 json load_rules(const Settings& settings) {
-    return settings.rules ? support::read_file(*settings.rules) : json::object();
+    if (!settings.rules) return json::object();
+    auto extension = settings.rules->extension().string();
+    for (char& c : extension) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    if (extension == ".zip") {
+        return tables::read(*settings.rules, "rules.json", 4U << 20);
+    }
+    return support::read_file(*settings.rules);
 }
 } // namespace io::xiaohua::server
