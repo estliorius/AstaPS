@@ -471,6 +471,31 @@ void validate(const Json& rules) {
 
 Json catalog(const Json& rules) { return section(rules, "field"); }
 
+Json perception(const Json& state) {
+    const auto& run = section(section(state, "field"), "active");
+    if (run.empty()) throw Error("NO_ACTIVE_FIELD");
+    const auto here = point(run.at("position"));
+    const auto last = number(run.at("lastAt"), 0, 253402300799);
+    const Grid grid(run, here);
+    const auto& enemies = run.at("enemies");
+    if (!enemies.is_array() || enemies.empty() || enemies.size() > 8) throw Error("INVALID_FIELD_STATE");
+    auto result = Json::array();
+    for (const auto& foe : enemies) {
+        if (number(foe.at("hp")) == 0) continue;
+        const auto from = point(foe.at("position"));
+        const auto remaining = [&](const char* timer) {
+            return std::max<std::int64_t>(0, number(foe.at(timer), 0, 253402300799) - last);
+        };
+        const auto warning = foe.contains("strikeAt") ? remaining("strikeAt") : 0;
+        const auto attack = warning > 0 ? warning + positive(foe.at("attackEvery")) : remaining("attackAt");
+        const bool alert = warning > 0 || (distance(from, here) <= positive(foe.at("reach")) && grid.visible(from, here));
+        result.push_back({{"id", foe.at("entityId")}, {"name", foe.at("name")}, {"position", from},
+                          {"hp", foe.at("hp")}, {"maxHp", foe.at("maxHp")}, {"path", grid.steps(from) >= 0},
+                          {"alert", alert}, {"strikeIn", warning}, {"attackIn", attack}, {"moveIn", remaining("moveAt")}});
+    }
+    return result;
+}
+
 bool apply(Json& state, string_view action, const Json& args, const Json& rules, std::int64_t now,
            bool /*admin*/, Signals& signals) {
     if (action != "field.start" && action != "field.move" && action != "field.tick" &&

@@ -207,6 +207,41 @@ class Native(unittest.TestCase):
             for url in ("/console/", "/console/style.css", "/console/app.js"):
                 self.assertEqual(self.call(url)[0], 404)
 
+    def test_committed_market(self):
+        self.seed_demo()
+        with self.running():
+            token = self.login()
+            def get(route="player"):
+                return self.call("/api/v1/" + route, token=token)[2]["data"]
+            def post(suffix, body):
+                return self.call("/api/v1/actions" + suffix, body, token=token)
+            initial = get()
+            self.assertNotIn("reserve", get("catalog")["bargains"]["81"])
+            action = {"action": "bargains.offer", "args": {"bargainId": 81, "price": 1, "version": 1}}
+            enter = {"action": "scene.enter", "args": {"sceneId": 1}}
+            for path, body in [("/preview", action), ("/preview", {"actions": [enter, action]}),
+                               ("/batch", {"actions": [enter, action]})]:
+                result = post(path, dict(body, version=initial["version"]))
+                self.assertEqual((result[0], result[2]["error"]), (422, "SINGLE_ACTION_REQUIRED"))
+            self.assertEqual(get(), initial)
+            def apply(body):
+                code, _, data = post("", dict(body, version=get()["version"]))
+                self.assertEqual(code, 200, data.get("error"))
+                return data["data"]["state"]
+            apply(enter)
+            first = apply(action)
+            self.assertEqual(first["bargains"]["records"]["81"]["status"], "counter")
+            self.assertEqual(first["inventory"], initial["state"]["inventory"])
+            action["args"]["price"] = 5
+            settled = apply(action)
+            self.assertEqual(settled["bargains"]["records"]["81"]["paid"], 5)
+            self.assertNotIn("reserve", json.dumps(settled["bargains"]))
+            self.assertEqual(settled["inventory"]["101"], initial["state"]["inventory"]["101"] - 5)
+            started = apply({"action": "story.start", "args": {"storyId": 7}})
+            self.assertEqual(started["stories"]["7"]["stageId"], 2)
+            self.assertEqual(post("", dict(action, version=initial["version"]))[0], 409)
+            self.assertEqual(get()["state"], started)
+
     def test_offline_modes_and_import(self):
         before = self.file.read_bytes()
         self.assertEqual(self.cli("--plan")["mode"], "HYBRID")

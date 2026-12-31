@@ -46,6 +46,10 @@ public:
     Frame answer(const Registry& schema, Access session, const ConnectionRoute& route, const Json& input,
                  std::string header, const social::Service* social = nullptr, Clock::time_point now = Clock::now());
 
+    // A fresh read-only projection of the active scene or real-time field.
+    std::string scene_snapshot(const Registry& schema, Access session, const storage::Player& player,
+                               const Json& catalog, Clock::time_point now = Clock::now());
+
     // Build all pushes from one immutable player revision. No other player's
     // data, credentials, configuration secrets or login metadata is emitted.
     std::string snapshot(const Registry& schema, Access session, const storage::Player& player,

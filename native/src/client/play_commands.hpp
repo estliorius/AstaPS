@@ -1,0 +1,162 @@
+#pragma once
+#include "play.hpp"
+#include <io/xiaohua/domain/abilities.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <set>
+#include <utility>
+#include <vector>
+
+namespace io::xiaohua::client::detail::commands {
+using Json = nlohmann::json;
+
+inline constexpr auto help =
+    "help | status | sync | scene | quit | needs STORY | start STORY | choose STORY STAGE SEQUENCE CHOICE | "
+    "claim STORY | story.spawn STORY STAGE ENTITY | story.despawn STORY STAGE ENTITY | "
+    "story.continue STORY STAGE | story.deliver STORY STAGE ITEM COUNT [ITEM COUNT ...] | "
+    "enter SCENE | scene.move X Y Z | interact ENTITY | daily.claim | shop.buy ID COUNT | craft ID COUNT | "
+    "quest.accept QUEST | quest.claim QUEST | objective.submit WATCHER COUNT [STAGE] | objective.cancel QUEST | "
+    "fight ENCOUNTER AVATAR | turn basic/flare/guard/mend [TARGET] | "
+    "trials.enter TRIAL | trials.turn basic/flare/guard/mend [TARGET] | trials.exit | trials.claim TRIAL | "
+    "field.start FIELD AVATAR | field.move X Z | field.focus enter/update X Z | field.focus exit | "
+    "field.lock TARGET_OR_0 | field.tick | field.retreat | field.claim FIELD | "
+    "field.skill strike/burst/guard/mend/bolt/dash [TARGET] | field.prepare SKILL [SKILL ...] | "
+    "field.change SKILL [SKILL ...] | field.invoke SKILL SEQUENCE [TARGET] | "
+    "field skill numbers 1=strike 2=burst 3=guard 4=mend 5=bolt 6=dash";
+
+struct Command {
+    std::string name;
+    const char* operation;
+    Json args;
+    bool packet = false;
+    bool write = true;
+};
+
+[[noreturn]] inline void invalid() { throw Rejected{"INVALID_COMMAND"}; }
+
+inline std::int32_t integer(const std::string& text, std::int32_t low = 1, std::int32_t high = INT32_MAX) {
+    const auto end = text.data() + text.size();
+    std::int32_t value{};
+    const auto [pos, ec] = std::from_chars(text.data(), end, value);
+    if (ec != std::errc{} || pos != end || value < low || value > high || text != std::to_string(value)) invalid();
+    return value;
+}
+
+inline std::int32_t ability(const std::string& text) {
+    const auto& names = domain::field::abilities;
+    const auto found = std::find(names.begin(), names.end(), text);
+    return found == names.end() ? integer(text, 1, static_cast<std::int32_t>(names.size())) :
+                                  static_cast<std::int32_t>(found - names.begin()) + 1;
+}
+
+inline Command field(const std::vector<std::string>& words) {
+    const auto& name = words.front();
+    const auto n = words.size();
+    if (n == 3 && name == "field.start")
+        return {name, "field.start", {{"fieldId", integer(words[1])}, {"avatarId", integer(words[2])}}};
+    if (n == 1 && name == "field.tick") return {name, "field.tick", Json::object()};
+    if (n == 1 && name == "field.retreat") return {name, "field.retreat", Json::object()};
+    if (n == 2 && name == "field.claim") return {name, "field.claim", {{"fieldId", integer(words[1])}}};
+    if (n == 2 && name == "field.lock") return {name, "field.lock", {{"target", integer(words[1], 0)}}};
+    auto coordinate = [&](std::size_t i) { return integer(words.at(i), -1'000'000, 1'000'000); };
+    if (n == 3 && name == "field.move")
+        return {name, "field.move", {{"position", {coordinate(1), 0, coordinate(2)}}}};
+    if (n == 2 && name == "field.focus" && words[1] == "exit")
+        return {name, "field.focus", {{"mode", "exit"}}};
+    if (n == 4 && name == "field.focus" && (words[1] == "enter" || words[1] == "update")) {
+        const auto x = coordinate(2), z = coordinate(3);
+        if (!x && !z) invalid();
+        return {name, "field.focus", {{"mode", words[1]}, {"forward", {x, 0, z}}}};
+    }
+    if (n >= 2 && n <= 5 && (name == "field.prepare" || name == "field.change")) {
+        Json ids = Json::array();
+        std::set<std::int32_t> unique;
+        for (std::size_t i = 1; i < n; ++i) {
+            const auto id = ability(words[i]);
+            if (!unique.insert(id).second) invalid();
+            ids.push_back(id);
+        }
+        return {name, name == "field.prepare" ? "field.prepare" : "field.change", {{"abilities", ids}}};
+    }
+    const bool invoke = name == "field.invoke";
+    const std::size_t required = invoke ? 3 : 2;
+    if ((invoke || name == "field.skill") && (n == required || n == required + 1)) {
+        const auto id = ability(words[1]);
+        Json args;
+        if (invoke) args = {{"abilityId", id}, {"sequence", integer(words[2])}};
+        else args = {{"skill", domain::field::ability_name(id)}};
+        if (n > required) {
+            if (id != 1 && id != 2 && id != 5) invalid();
+            args["target"] = integer(words[required]);
+        }
+        return {name, invoke ? "field.invoke" : "field.skill", std::move(args)};
+    }
+    invalid();
+}
+
+inline Command parse(const std::vector<std::string>& words) {
+    const auto& name = words.front();
+    const auto n = words.size();
+    auto id = [&](std::size_t index) { return integer(words.at(index)); };
+    if (name.starts_with("field.")) return field(words);
+    if (n == 1 && name == "scene") return {name, "connect/scene", Json::object(), false, false};
+    if (n == 1 && (name == "sync" || name == "status"))
+        return {name, "PersonalLineAllDataReq", Json::object(), true, false};
+    if (n == 2 && name == "needs")
+        return {name, "GetQuestLackingResourceReq", {{"quest_id", id(1)}}, true, false};
+    if (n == 2 && name == "start")
+        return {name, "UnlockPersonalLineReq", {{"personal_line_id", id(1)}}, true};
+    if (n == 2 && name == "claim")
+        return {name, "_AnecdoteFinishReq", {{"_anecdote_id", id(1)}}, true};
+    if (n == 5 && name == "choose") {
+        const Json op{{"index", id(2)}, {"value", id(4)}};
+        return {name, "QuestUpdateQuestVarReq",
+                {{"parent_quest_id", id(1)}, {"quest_id", id(2)}, {"parent_quest_var_seq", id(3)},
+                 {"quest_var_op_list", Json::array({op})}}, true};
+    }
+    if (n == 3 && name == "story.continue")
+        return {name, "story.continue", {{"storyId", id(1)}, {"stageId", id(2)}}};
+    if (n == 4 && (name == "story.spawn" || name == "story.despawn"))
+        return {name, name == "story.spawn" ? "scene.spawn" : "scene.despawn",
+                {{"storyId", id(1)}, {"stageId", id(2)}, {"entityId", id(3)}}};
+    if (n >= 5 && n % 2 == 1 && name == "story.deliver") {
+        Json cost = Json::object();
+        for (std::size_t i = 3; i < n; i += 2) {
+            const auto key = std::to_string(id(i));
+            if (cost.contains(key)) invalid();
+            cost[key] = id(i + 1);
+        }
+        return {name, "story.deliver", {{"storyId", id(1)}, {"stageId", id(2)}, {"items", cost}}};
+    }
+    if (n == 2 && name == "enter") return {name, "scene.enter", {{"sceneId", id(1)}}};
+    if (n == 4 && name == "scene.move") {
+        auto coordinate = [&](std::size_t i) { return integer(words[i], -1'000'000, 1'000'000); };
+        return {name, "scene.move", {{"position", {coordinate(1), coordinate(2), coordinate(3)}}}};
+    }
+    if (n == 2 && name == "interact") return {name, "scene.interact", {{"entityId", id(1)}}};
+    if (n == 1 && name == "daily.claim") return {name, "daily.claim", Json::object()};
+    if (n == 3 && (name == "shop.buy" || name == "craft"))
+        return {name, name == "craft" ? "craft" : "shop.buy", {{"id", id(1)}, {"count", id(2)}}};
+    if (n == 2 && name == "quest.accept") return {name, "quest.accept", {{"questId", id(1)}}};
+    if (n == 2 && name == "quest.claim") return {name, "quest.claim", {{"questId", id(1)}}};
+    if (n == 2 && name == "objective.cancel") return {name, "objective.cancel", {{"questId", id(1)}}};
+    if ((n == 3 || n == 4) && name == "objective.submit") {
+        Json args{{"watcherId", id(1)}, {"count", id(2)}};
+        if (n == 4) args["stage"] = id(3);
+        return {name, "objective.submit", std::move(args)};
+    }
+    if (n == 3 && name == "fight") return {name, "combat.start", {{"encounterId", id(1)}, {"avatarId", id(2)}}};
+    if (n == 2 && name == "trials.enter") return {name, "trials.enter", {{"trialId", id(1)}}};
+    if (n == 2 && name == "trials.claim") return {name, "trials.claim", {{"trialId", id(1)}}};
+    if (n == 1 && name == "trials.exit") return {name, "trials.exit", Json::object()};
+    if ((n == 2 || n == 3) && (name == "turn" || name == "trials.turn")) {
+        const auto& skill = words[1];
+        if (skill != "basic" && skill != "flare" && (n == 3 || (skill != "guard" && skill != "mend"))) invalid();
+        Json args{{"skill", skill}};
+        if (n == 3) args["target"] = id(2);
+        return {name, name == "turn" ? "combat.turn" : "trials.turn", std::move(args)};
+    }
+    invalid();
+}
+} // namespace io::xiaohua::client::detail::commands

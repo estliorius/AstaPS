@@ -18,6 +18,22 @@
 
 设置了 `clientRegions` 后只发布列出的分区。未知名称、空列表和重复地区会令启动检查失败。地区信息只用于地址选择，同一个数据库中的访问范围由账号和会话决定。仅向验证过的本服地址发送登录凭据。外部网络部署需要有效的 TLS 证书。可用 [C++ 客户端的 HTTPS 模式](probe.md#跨设备连接自建节点)验证两个节点，执行进场流程并游玩。
 
+## 二进制入口
+
+自有客户端在登录节点取得本服 Bearer 会话后，可以直接向游戏节点的 `/api/v1/packet` 发送 `GetPlayerTokenReq`。也可以在开启本机 KCP 时通过该通道发送同样的二进制帧。每个请求都要携带与登录时相同的本服会话。正式跨设备部署应使用验证证书的 HTTPS。
+
+客户端先从 `GET /api/v1/discovery` 核对应用、版本和地区地址。只对 `binaryEntry.request` 为 `GetPlayerTokenReq` 的节点使用这条流程。选择 `binaryEntry.channels` 中的分区编号，OS 为 1，CN 为 2。`sub_channel_id` 是对应 `editions` 列表中目标地区从 1 开始的下标。下例选择 CN 列表中的第一个地区。
+
+```json
+{"auth_appid":"io.xiaohua.astaps","client_version":"7.3.0","channel_id":2,"sub_channel_id":1}
+```
+
+- 可选 `uid` 与十进制字符串 `account_uid` 必须属于当前本服账号。请求不能附带 `account_token`、第三方认证或设备字段。
+- 确认 `GetPlayerTokenRsp` 中的账号、UID、应用、版本和两个分区编号与请求一致。`tag` 为本次进场编号，`token` 为前缀 `local.` 的 30 秒票据。它只用于当前节点、账号、会话与本次进场，请勿记录、持久化或用它替换 Bearer。
+- 发送 `PlayerLoginReq` 时同时填写 `client_version`、`target_uid` 和 `token`，随后按下节步骤 4 和 5 读取快照、完成进场。客户端可用 `GET /api/v1/connect` 确认当前地区与进场编号。没有额外的 `POST /api/v1/connect` 步骤。
+- 响应丢失或票据过期时，尚未通过 `PlayerLoginReq` 的连接可以重新取票，原票立即失效。登录已通过时先查进场阶段，按 `next` 恢复。进入准备阶段后删除票据摘要。当前连接使用不同地区时要显式关闭再重新选区。
+- 网页自动进场不能接管正在等待票据的连接。要切换到网页流程，先关闭连接或显式传入 `restart:true` 重新建连。账号退出和令牌更换同样使旧票据失效。
+
 ## 首次进入
 
 1. 在登录节点调用 `POST /api/v1/login`，使用本地账号密码。后续每个请求都需要这个账号的 Bearer 会话，游戏节点每次都检查会话是否有效。
@@ -25,6 +41,8 @@
 3. 向 [二进制接口](packets.md) 发送 `PlayerLoginReq`。必填字段为 `client_version`。可选字段为 `account_uid`、`target_uid`、`language_type`、`platform_type` 和 `platform`。用户名与账户编号不同。传入的编号必须与当前会话相符。
 4. 读取 `GET /api/v1/connect/snapshot`。响应为七个顺序拼接的二进制帧，按每帧的头长度和正文长度读取。它们依次为 `PlayerDataNotify`、`PlayerTimeNotify`、`PlayerStoreNotify`、`AvatarDataNotify`、`QuestListNotify`、`AchievementAllDataNotify`、`PlayerEnterSceneNotify`。所有帧来自同一个玩家版本，HTTP 的 `ETag` 表示这个版本。内容是个人资料、材料、队伍、基础任务与成就的投影，全部存档仍通过 `GET /api/v1/player` 获取。
 5. 按照 `next` 顺序发送 `EnterSceneReadyReq`、`SceneInitFinishReq`、`EnterSceneDoneReq` 和 `PostEnterSceneReq`。字段 `enter_scene_token` 填入步骤 2 的编号。上一步响应遗失时允许重复该步。跳步、回退和过期编号均会被拒绝。就绪后的 `PlayerSetPauseReq` 只改变界面暂停标记。
+
+就绪后，进入已有场景的玩家还可以通过 [场景快照](scene-sync.md)重新取得实体、角色位置、敌人和攻击倒计时。初次进场的七帧保持原样。
 
 ## 网页进场和在线队友
 

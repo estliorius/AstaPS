@@ -153,6 +153,80 @@ struct Temporary {
     }
 };
 
+void local_entry() {
+    Connections gateway(discovery, 3);
+    Registry schema;
+    const auto zero = Connections::Clock::time_point{};
+    constexpr ConnectionRoute begin{"GetPlayerTokenReq", "GetPlayerTokenRsp"};
+    constexpr ConnectionRoute login{"PlayerLoginReq", "PlayerLoginRsp"};
+    constexpr ConnectionRoute ready{"EnterSceneReadyReq", "EnterSceneReadyRsp"};
+    const Json request{{"auth_appid", "io.xiaohua.astaps"}, {"client_version", "7.3.0"},
+                       {"channel_id", 2}, {"sub_channel_id", 1}};
+    const Json no_ticket{{"client_version", "7.3.0"}};
+    auto send = [&](Access who, ConnectionRoute route, const Json& body, std::chrono::seconds at = 0s) {
+        const auto reply = gateway.answer(schema, who, route, body, {}, nullptr, zero + at);
+        check(reply.opcode == schema.id(route.response));
+        check(reply.body.find(secret) == std::string::npos);
+        return schema.decode(route.response, reply.body);
+    };
+    auto issue = [&](const Json& input) { return send(one, begin, input); };
+    auto body = [&](const Json& issued) { return Json{{"client_version", "7.3.0"}, {"token", issued.at("token")}}; };
+    auto invalid = [&](auto code, const char* key, const Json& value) {
+        auto bad = request;
+        bad[key] = value;
+        rejects(code, [&] { issue(bad); });
+    };
+    invalid("UID_MISMATCH", "account_uid", "10002");
+    invalid("UID_MISMATCH", "uid", 52);
+    invalid("UNKNOWN_APPLICATION", "auth_appid", "invalid");
+    invalid("UNKNOWN_EDITION", "channel_id", 3);
+    invalid("REGION_UNAVAILABLE", "sub_channel_id", 2);
+    invalid("CLIENT_VERSION_MISMATCH", "client_version", "1");
+    for (const auto* name : {"account_token", "client_rand_key", "device_name", "key_id"})
+        invalid("INVALID_FIELDS", name, "invalid");
+    rejects("UNSUPPORTED_PACKET", [&] { send(one, {begin.request, "MissingResponse"}, request); });
+    rejects("CONNECTION_REQUIRED", [&] { gateway.status(one, zero); });
+
+    const auto grant = issue(request);
+    const auto state = gateway.status(one, zero);
+    check(grant.at("uid") == one.uid && grant.at("account_uid") == "10001");
+    check(grant.at("channel_id") == 2 && grant.at("tag") == state.at("enterSceneToken"));
+    check(state.at("ticketRequired") == true && state.at("edition") == "CN" && state.at("region") == "east");
+    const auto ticket = grant.at("token").get<std::string>();
+    check(ticket.starts_with("local.") && ticket.size() == 70 && state.dump().find(ticket) == std::string::npos);
+    rejects("ENTRY_TICKET_REQUIRED", [&] { send(one, login, no_ticket); });
+    rejects("ENTRY_TICKET_REQUIRED", [&] { gateway.web(one, setup, zero); });
+    check(gateway.begin(one, setup, zero) == state);
+    rejects("CONNECTION_REQUIRED", [&] { send(fresh, login, body(grant)); });
+    const auto b = send(two, begin, request);
+    rejects("INVALID_ENTRY_TICKET", [&] { send(two, login, body(grant)); });
+    rejects("INVALID_ENTRY_TICKET", [&] { send(one, login, body(b)); });
+    auto different = request;
+    different["channel_id"] = 1;
+    rejects("CONNECTION_IN_USE", [&] { issue(different); });
+    const auto newer = issue(request);
+    check(newer.at("tag") == grant.at("tag") && newer.at("token") != ticket);
+    rejects("INVALID_ENTRY_TICKET", [&] { send(one, login, body(grant)); });
+    rejects("ENTRY_TICKET_EXPIRED", [&] { send(one, login, body(newer), 30s); });
+    check(gateway.status(one, zero + 30s).at("phase") == "connected");
+    const auto renewed = send(one, begin, request, 31s);
+    const auto attempt = body(renewed);
+    const auto accepted = send(one, login, attempt, 33s);
+    check(accepted.at("target_uid") == one.uid && !accepted.contains("token"));
+    check(send(one, login, attempt, 34s) == accepted);
+    rejects("CONNECTION_SEQUENCE", [&] { send(one, begin, request, 34s); });
+    check(!gateway.status(one, zero + 35s).contains("ticketRequired"));
+    send(one, ready, {{"enter_scene_token", renewed.at("tag")}}, 36s);
+    rejects("CONNECTION_SEQUENCE", [&] { send(one, login, attempt, 37s); });
+    gateway.close(one);
+    const auto os = send(one, begin, different, 38s);
+    check(gateway.status(one, zero + 38s).at("region") == "west");
+    rejects("INVALID_ENTRY_TICKET", [&] { send(one, login, attempt, 39s); });
+    check(send(one, login, body(os), 40s).at("target_uid") == one.uid);
+    check(gateway.web(one, {{"edition", "OS"}, {"region", "west"}, {"version", "7.3.0"}}, zero + 41s)
+              .at("phase") == "ready");
+}
+
 void presence() {
     Temporary temp;
     const auto file = temp.root / "playing.sqlite";
@@ -216,6 +290,7 @@ void presence() {
 int main() {
     timeout();
     lifecycle();
+    local_entry();
     presence();
     std::cout << "Verified session binding, region selection, scene sequence, snapshot and reconnect\n";
 }

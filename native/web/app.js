@@ -143,7 +143,16 @@
     TRIAL_REWARD_NOT_READY: "尚未获得试炼奖励。", TRIAL_ENTRY_MISMATCH: "角色试炼已变更，请刷新。",
     OBJECTIVE_NOT_ACTIVE: "对应任务或阶段已结束，请刷新。", OBJECTIVE_TYPE_MISMATCH: "任务条件已变化，请刷新。",
     OBJECTIVE_STAGE_MISMATCH: "任务阶段已变化，请刷新。", OBJECTIVE_CREDIT_REQUIRED: "已记录进度不足，请减少提交数量。",
-    TOO_MANY_ACTIVE_OBJECTIVES: "请先完成一个分阶段任务。", AMBIGUOUS_WATCHER: "当前目标对应多个任务，请联系管理员。"
+    TOO_MANY_ACTIVE_OBJECTIVES: "请先完成一个分阶段任务。", AMBIGUOUS_WATCHER: "当前目标对应多个任务，请联系管理员。",
+    BARGAIN_LIMIT: "已达到议价记录上限。", UNKNOWN_BARGAIN: "该交易已下架，请刷新。", BARGAIN_LOCKED: "请先满足商贩的交易条件。",
+    BARGAIN_COMPLETED: "该交易已完成。", BARGAIN_COOLDOWN: "请等商贩休息完再出价。",
+    BARGAIN_RAISE_REQUIRED: "本次出价必须高于上一次。", BARGAIN_TERMS_CHANGED: "商贩已变更交易条件，请刷新后重新确认。",
+    UNKNOWN_DEVICE: "设备不存在，请刷新。", DEVICE_NOT_FOUND: "设备已被移除，请刷新。",
+    DEVICE_EXPIRED: "设备已过期，可重新放置。", DEVICE_CHANGED: "设备配置已变化，请刷新。",
+    DEVICE_ALREADY_PLACED: "该设备已放置。", DEVICE_LIMIT: "已达到临时设备上限。",
+    DEVICE_COOLDOWN: "设备仍在冷却，请稍候。", DEVICE_UNCHANGED: "设备已处于所选状态。",
+    DEVICE_OCCUPIED: "请先离开设备位置或拆除阻挡的设备。", DEVICE_LAMP_REQUIRED: "请先点亮对应提灯。",
+    DEVICE_FLAG_REQUIRED: "请先完成场景中的前置交互。", DEVICE_POSITION_REQUIRED: "请先站在浮台所在端点。"
   };
   let token = "", etag = "", page = "overview", busy = false, toast;
   let player, catalog, contacts, chat, queueTimer, clockTimer, trainedAvatar = "", cookingAvatar = "";
@@ -981,6 +990,19 @@
     const id = String(stage.id);
     const scenes = catalog.scenes || {};
     if (stage.signal === "story.claim") return button("查看故事", () => navigateAdventure({mode: "map", story: id}));
+    if (stage.signal === "device.activate" || stage.signal === "bargain.complete") {
+      const trade = stage.signal === "bargain.complete";
+      const spec = trade ? catalog.bargains?.[id] : catalog.devices?.[id];
+      if (!spec) return small("此目标暂不可用，请刷新后查看。");
+      const scene = String(spec.sceneId);
+      const patch = {mode: "map", scene, [trade ? "showBargain" : "showDevice"]: id};
+      if (state.scene?.sceneId === spec.sceneId)
+        return button("查看" + spec.name, () => navigateAdventure(patch, (trade ? "bargain-" : "device-") + id));
+      const layout = scenes[scene];
+      if (layout && !layout.gateOnly && unlocked(state, layout))
+        return button("进入" + layout.name, () => enterScene(patch));
+      return button("查看目标所在场景", () => navigateAdventure(patch));
+    }
     if (stage.signal === "field.clear") return button("前往实时遭遇", () => navigateAdventure({mode: "field", field: id}));
     if (stage.signal === "waypoint.teleport") {
       const scene = entries(catalog.world?.scenes).find(([, def]) => def.points?.[id])?.[0];
@@ -1541,6 +1563,170 @@
     return box;
   }
 
+  function sceneDevices(state, layout, updates) {
+    const {position, sceneId, flags} = state.scene;
+    const records = state.devices?.instances || {};
+    const specs = catalog.devices || {};
+    const ids = [...new Set([...Object.keys(specs), ...Object.keys(records)])]
+      .filter(id => (records[id] || specs[id]).sceneId === sceneId);
+    if (!ids.length) return null;
+    const box = make("details", "route-planner", make("summary", "", "临时设备"));
+    box.id = "devices";
+    box.open = !!$(box.id)?.open || ids.includes(journey.showDevice);
+    if (box.open) delete journey.showDevice;
+    box.append(small("放置后开始计时，过期可重新放置。拆除或过期都不会退还材料。"));
+    const act = (cmd, args, note) => explore("devices." + cmd, args, note, box.id);
+    for (const id of ids) {
+      const spec = specs[id], unit = records[id];
+      const name = spec?.name || "设备 #" + id;
+      const remove = unit && button("拆除" + name, () => {
+        if (confirm("确定拆除「" + name + "」吗？不会返还已消耗的材料。"))
+          return act("remove", {entityId: unit.entityId}, "已拆除设备");
+      }, "danger");
+      if (!spec || spec.sceneId !== sceneId) {
+        box.append(row(info(name, "设备配置已变化。"), remove));
+        continue;
+      }
+      const platform = spec.kind === "platform", barrier = spec.kind === "barrier";
+      const label = platform ? "浮台" : barrier ? "路障" : "提灯";
+      const title = info(name + " · " + label, "设置点 " + spec.position.join(" / ") + " · 有效 " + spec.seconds + " 秒");
+      const status = small(""), note = text("");
+      title.append(status, note);
+      const out = spec.route?.[spec.route.length - 1];
+      if (platform) title.append(small("终点 " + out.join(" / ") + " · 乘坐时须站在浮台上"));
+      if (state.devices?.activated?.[id] != null) title.append(small("已记录首次启用"));
+      const install = button("放置" + name, () => {
+        if (confirm("消耗 " + items(spec.cost) + " 放置「" + name + "」吗？"))
+          return act("place", {deviceId: +id}, "已放置设备");
+      });
+      const action = unit && button((platform ? (unit.enabled ? "返程 · " : "乘坐") :
+        unit.enabled ? "关闭" : "开启") + name, () => act("set", {entityId: unit.entityId, enabled: !unit.enabled},
+          platform ? "浮台已到站" : "设备状态已更新"));
+      let next;
+      const walk = button("靠近" + name, () => explore("scene.move", {position: next}, "已向设备移动", box.id), "quiet");
+      const controls = [install, walk];
+      if (unit) controls.push(action, remove);
+      const enough = entries(spec.cost).every(([item, n]) => (state.inventory[item] || 0) >= n);
+      const occupied = position.every((v, i) => Math.abs(v - spec.position[i]) <= (spec.extents?.[i] || 0));
+      const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      const sides = offsets.map(([x,z]) => [spec.position[0] + x * ((spec.extents?.[0] || 0) + 1),
+        spec.position[1], spec.position[2] + z * ((spec.extents?.[2] || 0) + 1)])
+        .filter(p => distance(p, layout.spawn) <= layout.radius && distance(p, spec.position) <= spec.range)
+        .sort((a, b) => distance(position, a) - distance(position, b));
+      updates.push(() => {
+        const time = now();
+        const active = unit && unit.expiresAt > time;
+        const destination = active && platform && unit.enabled ? out : spec.position;
+        const missingFlag = spec.requiresFlag && !flags?.[spec.requiresFlag] && !(active && unit.enabled);
+        const lamp = records[spec.requiresLamp];
+        const unlit = active && !unit.enabled && spec.requiresLamp && !(lamp?.enabled && lamp.expiresAt > time);
+        const remaining = active ? unit.readyAt - time : 0;
+        const needStep = active && platform ? !!distance(position, destination) :
+          occupied || distance(position, destination) > spec.range;
+        const stop = active && platform ? destination : sides[0];
+        next = needStep && stop && nextPoint(layout, position, stop);
+        walk.hidden = !next;
+        walk.disabled = !!seated(state);
+        install.hidden = !!active;
+        install.disabled = !enough || !!seated(state) || needStep || !!missingFlag;
+        if (action) {
+          remove.hidden = action.hidden = !active;
+          action.disabled = remaining > 0 || needStep || !!unlit || !!missingFlag || !!seated(state);
+        }
+        const mode = platform ? (unit?.enabled ? "已到对岸" : "在起点") : unit?.enabled ? "已开启" : "已关闭";
+        status.textContent = active ? mode + " · 位置 " + unit.position.join(" / ") + " · 剩余 " + (unit.expiresAt - time) + " 秒" :
+          (unit ? "已过期 · " : "") + "放置消耗 " + items(spec.cost);
+        note.textContent = seated(state) ? "请先站起或离车。" : missingFlag ? "请先激活场景标记 #" + spec.requiresFlag + "。" :
+          !active && !enough ? "材料不足。" : unlit ? "请先点亮" + (specs[spec.requiresLamp]?.name || "提灯 #" + spec.requiresLamp) + "。" :
+          needStep ? active && platform ? "请到 " + destination.join(" / ") + " 登台。" :
+          occupied ? "请移出设备占用范围。" : "请靠近至 " + spec.range + " 格内。" :
+          remaining > 0 ? "还需 " + remaining + " 秒" : "";
+      });
+      const card = row(title, ...controls);
+      card.id = "device-" + id;
+      card.tabIndex = -1;
+      box.append(card);
+    }
+    return box;
+  }
+
+  function sceneBargains(state, layout, updates) {
+    const {sceneId, position, flags} = state.scene;
+    const offers = entries(catalog.bargains).filter(([, spec]) => spec.sceneId === sceneId);
+    if (!offers.length) return null;
+    const records = state.bargains?.records || {};
+    const box = make("details", "route-planner", make("summary", "", "商贩议价"));
+    box.id = "bargains";
+    box.open = !!$(box.id)?.open || offers.some(([id]) => id === journey.showBargain);
+    if (box.open) delete journey.showBargain;
+    box.append(small("每次出价都要比上一次高。商贩接受后立即扣款并交货，每笔交易只能完成一次。"));
+    for (const [id, spec] of offers) {
+      const record = records[id], name = spec.name;
+      const add = (...children) => {
+        const card = row(...children);
+        card.id = "bargain-" + id;
+        card.tabIndex = -1;
+        box.append(card);
+      };
+      const title = info(spec.merchant + " · " + name, "位置 " + spec.position.join(" / ") + " · 交易范围 " + spec.range + " 格");
+      if (record?.status === "complete") {
+        title.append(small("已支付 #" + record.currencyId + " × " + record.paid + " · 获得 " + items(record.items)));
+        add(title, tag("已成交"));
+        continue;
+      }
+      const balance = state.inventory[spec.currencyId] || 0;
+      const missing = spec.requiresBargain && records[spec.requiresBargain]?.status !== "complete";
+      const locked = missing ? "请先买下" + (catalog.bargains[spec.requiresBargain]?.name || "商品 #" + spec.requiresBargain) + "。" :
+        spec.requiresFlag && !flags?.[spec.requiresFlag] ? "请先激活场景标记 #" + spec.requiresFlag + "。" : "";
+      title.append(small("获得 " + items(spec.items) + " · 持有 #" + spec.currencyId + " × " + balance));
+      const far = distance(position, spec.position) > spec.range;
+      const next = far && nextPoint(layout, position, spec.position);
+      const walk = button("靠近" + spec.merchant, () =>
+        explore("scene.move", {position: next}, "已向商贩移动", box.id), "quiet");
+      walk.hidden = !next || !!locked;
+      walk.disabled = !!seated(state) || !!state.hazards?.active;
+      const status = text(""), note = small("");
+      title.append(status, note);
+      const price = integerField(name + "出价", 1, 1, spec.ask);
+      const submit = button("向" + spec.merchant + "出价", () => {
+        update();
+        if (submit.disabled || !price.reportValidity()) return;
+        const bid = price.valueAsNumber;
+        if (!confirm("向" + spec.merchant + "出价 #" + spec.currencyId + " × " + bid + " 吗？如果成交，会立即扣款并获得 " +
+            items(spec.items) + "。")) return;
+        return explore("bargains.offer", {bargainId: +id, price: bid, version: spec.version},
+          "已提交出价", "bargain-" + id);
+      });
+      const stale = record?.version !== spec.version ||
+        (record?.terms && JSON.stringify(record.terms) !== JSON.stringify(spec));
+      if (record?.status === "counter" && record.expiresAt > now()) price.value = String(record.lastOffer + 1);
+      function update() {
+        const time = now();
+        const counter = record?.status === "counter" && record.expiresAt > time;
+        const rest = counter ? 0 : (record?.readyAt || 0) - time;
+        const current = counter ? record.quote : spec.ask;
+        const minimum = counter ? record.lastOffer + 1 : 1;
+        price.min = String(minimum);
+        price.max = String(Math.min(current, balance));
+        status.textContent = rest > 0 ? "本轮已结束，" + rest + " 秒后可重新议价。" :
+          "要价 #" + spec.currencyId + " × " + current +
+          " · 剩余 " + (spec.attempts - (counter ? record.round : 0)) + " 次出价" +
+          (counter ? " · 上次出价 " + record.lastOffer + " · 心情 " + record.mood + " / 100 · 剩余 " +
+            (record.expiresAt - time) + " 秒" : " · 限时 " + spec.seconds + " 秒");
+        const block = locked || (seated(state) ? "请先站起或离车。" : state.hazards?.active ? "请先离开水域或复活。" :
+          rest > 0 ? "冷却后会重置报价和机会。" :
+          counter && stale ? "商贩调整了交易条件，请在 " + when(record.readyAt) + " 后重新出价。" :
+          far ? "请先靠近商贩。" :
+          balance < minimum ? "持有的交易物品不足。" : "");
+        note.textContent = block || "本次可出价 " + minimum + " 至 " + price.max + "。";
+        price.disabled = submit.disabled = !!block;
+      }
+      updates.push(update);
+      add(title, walk, label("出价 #" + spec.currencyId, price), submit);
+    }
+    return box;
+  }
+
   function sceneMap(state) {
     const scenes = catalog.scenes;
     const live = state.scene;
@@ -1656,6 +1842,10 @@
     if (facilities) container.append(facilities);
     const hazards = entered && hazardGuide(state, layout, updates);
     if (hazards) container.append(hazards);
+    const devices = entered && sceneDevices(state, layout, updates);
+    if (devices) container.append(devices);
+    const bargains = entered && sceneBargains(state, layout, updates);
+    if (bargains) container.append(bargains);
     const timers = entries(live?.timers);
     if (timers.length) {
       const countdown = text("");

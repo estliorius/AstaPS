@@ -3,7 +3,7 @@
 #include <io/xiaohua/social/service.hpp>
 #include "handlers.hpp"
 
-#include <openssl/evp.h>
+#include "local_entry.hpp"
 #include <openssl/rand.h>
 
 #include <algorithm>
@@ -21,7 +21,7 @@ using domain::identifier;
 using domain::positive;
 using namespace std::string_view_literals;
 using Clock = Connections::Clock;
-using Fingerprint = std::array<unsigned char, 32>;
+using entry::Fingerprint;
 
 constexpr auto idle = 5min;
 constexpr ConnectionRoute routes[] = {
@@ -32,18 +32,15 @@ constexpr ConnectionRoute routes[] = {
     {"PostEnterSceneReq", "PostEnterSceneRsp"},
     {"PlayerSetPauseReq", "PlayerSetPauseRsp"},
     {"GetOnlinePlayerListReq", "GetOnlinePlayerListRsp"},
+    {"GetPlayerTokenReq", "GetPlayerTokenRsp"},
 };
 
 constexpr std::array phases{"connected"sv, "loading"sv, "preparing"sv, "initialized"sv, "entered"sv, "ready"sv};
-static_assert(phases.size() + 1 == std::size(routes));
+static_assert(phases.size() + 2 == std::size(routes));
 
 Fingerprint fingerprint(Access session) {
     if (session.uid <= 0 || session.account <= 0 || session.token.size() != 64) throw Error("SESSION_REQUIRED");
-    Fingerprint result{};
-    unsigned length = 0;
-    if (EVP_Digest(session.token.data(), session.token.size(), result.data(), &length, EVP_sha256(), nullptr) != 1
-        || length != result.size()) throw std::runtime_error("Session binding unavailable");
-    return result;
+    return entry::digest(session.token);
 }
 
 std::uint32_t transition_id(std::uint32_t previous) {
@@ -64,16 +61,17 @@ struct Link {
     std::size_t phase = 0;
     bool paused = false;
     bool visible = false;
+    std::optional<entry::Ticket> ticket{};
 
     bool ready() const { return phase + 1 == phases.size(); }
 
-    void prepare_web(Access session) {
+    void prepare_web(Access session, Clock::time_point now) {
         // A web session runs the same ordered transitions. No client-supplied
         // UID, session token or phase is accepted in the JSON entry request.
         while (!ready()) {
             const Json body = phase == 0 ? Json{{"client_version", "7.3.0"}, {"target_uid", session.uid}}
                                          : Json{{"enter_scene_token", scene_token}};
-            apply(session, routes[phase].request, body);
+            apply(session, routes[phase].request, body, now);
         }
     }
 
@@ -81,11 +79,12 @@ struct Link {
         Json result{{"edition", edition}, {"region", region}, {"version", "7.3.0"},
                     {"phase", phases.at(phase)}, {"paused", paused}, {"reconnect", reconnect}, {"visible", visible},
                     {"enterSceneToken", scene_token}, {"idleSeconds", std::chrono::seconds(idle).count()}};
+        if (phase == 0 && ticket) result["ticketRequired"] = true;
         if (phase + 1 < phases.size()) result["next"] = routes[phase].request;
         return result;
     }
 
-    Json apply(Access session, std::string_view request, const Json& input) {
+    Json apply(Access session, std::string_view request, const Json& input, Clock::time_point now) {
         if (request == "PlayerSetPauseReq") {
             if (phase + 1 != phases.size()) throw Error("SCENE_NOT_READY");
             paused = input.value("is_paused", false);
@@ -101,7 +100,9 @@ struct Link {
         if (index == 0) {
             // Raw passwords and SDK tokens do not belong to this interface.
             domain::rule_data::fields(input, {"client_version"},
-                {"account_uid", "target_uid", "language_type", "platform_type", "platform"});
+                {"account_uid", "target_uid", "language_type", "platform_type", "platform", "token"});
+            if (ticket) ticket->verify(input, now);
+            else if (input.contains("token")) throw Error("INVALID_FIELDS");
             if (input.at("client_version") != "7.3.0") throw Error("CLIENT_VERSION_MISMATCH");
             if ((input.contains("account_uid") && input.at("account_uid") != std::to_string(session.account)) ||
                 (input.contains("target_uid") && input.at("target_uid") != session.uid)) throw Error("UID_MISMATCH");
@@ -109,6 +110,9 @@ struct Link {
                    {"platform_type", input.value("platform_type", 0U)}};
         } else {
             if (input.value("enter_scene_token", 0U) != scene_token) throw Error("STALE_SCENE");
+            // The immediately preceding login is retryable until the first
+            // scene step. Then forget its proof and reject all old logins.
+            ticket.reset();
             out = {{"enter_scene_token", scene_token}};
         }
         phase = index + 1;
@@ -128,6 +132,42 @@ struct Connections::Impl {
 
     void prune(Clock::time_point now) {
         std::erase_if(links, [&](const auto& entry) { return now - entry.second.seen >= idle; });
+    }
+
+    // Under the caller's lock, construct a proposed connection without publishing
+    // it. Failed validation, web steps and response encoding cannot replace it.
+    Link prepare(Access session, const Json& options, Clock::time_point now) {
+        domain::rule_data::fields(options, {"edition", "region", "version"}, {"restart"});
+        const auto& editions = discovery.at("editions");
+        const auto edition = domain::text(options.at("edition"), 8);
+        const auto region = domain::text(options.at("region"), 128);
+        if (options.contains("restart") && !options.at("restart").is_boolean()) throw Error("INVALID_FIELDS");
+        const bool restart = options.value("restart", false);
+        if (options.at("version") != discovery.at("version")) throw Error("CLIENT_VERSION_MISMATCH");
+        if (!editions.contains(edition)) throw Error("UNKNOWN_EDITION");
+        const auto& regions = editions.at(edition);
+        if (std::ranges::none_of(regions, [&](const auto& r) { return r.at("name") == region; }))
+            throw Error("REGION_UNAVAILABLE");
+        const auto owner = fingerprint(session);
+        auto it = links.find(session.uid);
+        bool reconnect = false;
+        std::uint32_t previous{};
+        if (it != links.end()) {
+            auto& old = it->second;
+            previous = old.scene_token;
+            // Expiry has the same meaning before and after the periodic purge.
+            reconnect = old.owner == owner && now - old.seen < idle;
+            if (reconnect && !restart) {
+                if (old.edition != edition || old.region != region) throw Error("CONNECTION_IN_USE");
+                auto resumed = old;
+                resumed.seen = std::max(now, old.seen);
+                return resumed;
+            }
+        } else if (links.size() >= capacity) {
+            prune(now);
+            if (links.size() >= capacity) throw storage::CapacityReached("Connection limit reached");
+        }
+        return Link{owner, edition, region, now, transition_id(previous), reconnect};
     }
 
     Link& lookup(Access session, Clock::time_point now) {
@@ -155,41 +195,10 @@ Connections::Json Connections::web(Access session, const Json& options, Clock::t
 }
 
 Connections::Json Connections::open(Access session, const Json& options, Clock::time_point now, bool web) {
-    domain::rule_data::fields(options, {"edition", "region", "version"}, {"restart"});
-    const auto& editions = impl_->discovery.at("editions");
-    const auto edition = domain::text(options.at("edition"), 8);
-    const auto region = domain::text(options.at("region"), 128);
-    if (options.contains("restart") && !options.at("restart").is_boolean()) throw Error("INVALID_FIELDS");
-    const bool restart = options.value("restart", false);
-    if (options.at("version") != impl_->discovery.at("version")) throw Error("CLIENT_VERSION_MISMATCH");
-    if (!editions.contains(edition)) throw Error("UNKNOWN_EDITION");
-    const auto& regions = editions.at(edition);
-    if (std::ranges::none_of(regions, [&](const auto& r) { return r.at("name") == region; }))
-        throw Error("REGION_UNAVAILABLE");
-    const auto owner = fingerprint(session);
     std::lock_guard guard(impl_->lock);
-    auto& links = impl_->links;
-    auto it = links.find(session.uid);
-    bool reconnect = false;
-    std::uint32_t previous{};
-    if (it != links.end()) {
-        auto& old = it->second;
-        previous = old.scene_token;
-        // Expiry has the same meaning before and after the periodic purge.
-        reconnect = old.owner == owner && now - old.seen < idle;
-        if (reconnect && !restart) {
-            if (old.edition != edition || old.region != region) throw Error("CONNECTION_IN_USE");
-            if (web) old.prepare_web(session);
-            old.seen = std::max(now, old.seen);
-            return old.info();
-        }
-    } else if (links.size() >= impl_->capacity) {
-        impl_->prune(now);
-        if (links.size() >= impl_->capacity) throw storage::CapacityReached("Connection limit reached");
-    }
-    Link link{owner, edition, region, now, transition_id(previous), reconnect};
-    if (web) link.prepare_web(session);
-    return links.insert_or_assign(session.uid, std::move(link)).first->second.info();
+    auto link = impl_->prepare(session, options, now);
+    if (web) link.prepare_web(session, now);
+    return impl_->links.insert_or_assign(session.uid, std::move(link)).first->second.info();
 }
 
 void Connections::touch(Access session, Clock::time_point now) {
@@ -281,6 +290,20 @@ void Connections::purge(Clock::time_point now) {
 
 Frame Connections::answer(const Registry& schema, Access session, const ConnectionRoute& route,
                           const Json& input, std::string header, const social::Service* service, Clock::time_point now) {
+    if (route.request == "GetPlayerTokenReq") {
+        const auto options = entry::select(impl_->discovery, session, input);
+        const auto value = entry::Ticket::generate();
+        std::lock_guard guard(impl_->lock);
+        auto next = impl_->prepare(session, options, now);
+        if (next.phase != 0) throw Error("CONNECTION_SEQUENCE");
+        const auto body = entry::reply(session, input, next.scene_token, value);
+        const auto opcode = schema.id(route.response);
+        if (!opcode) throw Error("UNSUPPORTED_PACKET");
+        Frame response{*opcode, std::move(header), schema.encode(route.response, body)};
+        next.ticket = entry::Ticket{entry::digest(value), now + entry::lifetime};
+        impl_->links.insert_or_assign(session.uid, std::move(next));
+        return response;
+    }
     if (route.request == "GetOnlinePlayerListReq") {
         if (!service) throw Error("ONLINE_UNAVAILABLE");
         domain::rule_data::fields(input, {});
@@ -294,7 +317,7 @@ Frame Connections::answer(const Registry& schema, Access session, const Connecti
     std::lock_guard guard(impl_->lock);
     auto& link = impl_->lookup(session, now);
     auto next = link;
-    const auto body = next.apply(session, route.request, input);
+    const auto body = next.apply(session, route.request, input, now);
     const auto opcode = schema.id(route.response);
     if (!opcode) throw Error("UNSUPPORTED_PACKET");
     Frame reply{*opcode, std::move(header), schema.encode(route.response, body)};

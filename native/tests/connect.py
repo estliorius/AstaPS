@@ -51,6 +51,48 @@ class Connections(unittest.TestCase):
             app.save()
             self.assertFalse(app.cli("--doctor", code=1)["ok"])
 
+    def test_binary_entry(self):
+        app = self.app
+        app.create_user()
+        ops = {r["request"]: r for r in app.cli("protocol", "handlers")}
+        take = ops["GetPlayerTokenReq"]
+        login = ops["PlayerLoginReq"]
+        info = {"client_version": self.setup["version"], "auth_appid": "io.xiaohua.astaps",
+                "channel_id": 2, "sub_channel_id": 1, "uid": 7001}
+        packet, connect = "/api/v1/packet", "/api/v1/connect"
+        with app.running("DISPATCH_ONLY"), app.running("GAME_ONLY"):
+            data = app.call("/api/v1/discovery", port=app.game)[2]["data"]
+            self.assertEqual(data["binaryEntry"]["channels"], {"CN": 2, "OS": 1})
+            self.assertEqual(data["binaryEntry"]["ticketSeconds"], 30)
+            start = self.encode(take, info)
+            self.assertEqual(app.call(packet, start, port=app.game)[0], 401)
+            token = app.login()
+            def send(wire, key=token):
+                return app.call(packet, wire, token=key, port=app.game)
+            code, _, raw = send(start)
+            self.assertEqual(code, 200)
+            self.assertNotIn(token.encode(), raw)
+            op, value = next(frames(raw))
+            self.assertEqual(op, take["responseOpcode"])
+            grant = app.cli("protocol", "decode", "GetPlayerTokenRsp", stdin=value.hex())
+            self.assertEqual(grant["uid"], 7001)
+            self.assertTrue(grant["token"].startswith("local."))
+            self.assertEqual(send(start, grant["token"])[0], 401)
+            current = app.call(connect, port=app.game, token=token)[2]["data"]
+            self.assertEqual(current["enterSceneToken"], grant["tag"])
+            self.assertTrue(current["ticketRequired"])
+            self.assertNotIn(grant["token"], json.dumps(current))
+            entry = {"client_version": self.setup["version"]}
+            self.assertEqual(send(self.encode(login, entry))[2]["error"], "ENTRY_TICKET_REQUIRED")
+            params = self.encode(login, dict(entry, token=grant["token"]))
+            self.assertEqual(send(params)[0], 200)
+            self.assertEqual(send(start)[2]["error"], "CONNECTION_SEQUENCE")
+            refreshed = app.login()
+            self.assertEqual(send(params)[0], 401)
+            self.assertEqual(send(params, refreshed)[2]["error"], "CONNECTION_REQUIRED")
+            self.assertEqual(send(start, refreshed)[0], 200)
+            self.assertEqual(send(params, refreshed)[2]["error"], "INVALID_ENTRY_TICKET")
+
     def test_ordered_kcp(self):
         app = self.app
         app.config["native"]["localKcp"] = True
@@ -153,6 +195,53 @@ class Connections(unittest.TestCase):
             app.cli("account", "disable", "7002")
             self.assertEqual(get(a)["players"], [])
             self.assertEqual(get(b, status=401), "UNAUTHORIZED")
+
+    def test_scene_snapshot(self):
+        app = self.app
+        app.seed_demo()
+        path = "/api/v1/connect/scene"
+        with app.running():
+            self.assertEqual(app.call(path)[0], 401)
+            for profile in ["OS", "CN"]:
+                token = app.login()
+                previous = app.call("/api/v1/player", token=token)[2]["data"]
+                self.assertEqual(app.call(path, token=token)[2]["error"], "CONNECTION_REQUIRED")
+                opts = dict(self.setup, edition=profile)
+                self.assertEqual(app.call("/api/v1/connect", opts, token=token)[0], 200)
+                self.assertEqual(app.call(path, token=token)[2]["error"], "SCENE_NOT_READY")
+                self.assertEqual(app.call("/api/v1/connect/web", opts, token=token)[0], 200)
+                def apply(action, **args):
+                    nonlocal previous
+                    body = {"version": previous["version"], "action": action, "args": args}
+                    code, _, result = app.call("/api/v1/actions", body, token=token)
+                    self.assertEqual(code, 200, result.get("error"))
+                    previous = result["data"]
+
+                def pull(expected):
+                    status, headers, raw = app.call(path, token=token, port=app.game)
+                    self.assertEqual(status, 200)
+                    self.assertNotIn(token.encode(), raw)
+                    self.assertNotIn(b"pendingRewards", raw)
+                    _, other, player = app.call("/api/v1/player", token=token)
+                    self.assertEqual(headers["ETag"], other["ETag"])
+                    self.assertEqual(player["data"]["version"], previous["version"])
+                    batch = list(frames(raw))
+                    self.assertEqual([op for op, _ in batch], expected)
+                    return [body for _, body in batch]
+
+                basic = [28216, 28560, 23648]
+                if profile == "OS":
+                    self.assertEqual(app.call(path, token=token)[2]["error"], "NO_ACTIVE_SCENE")
+                    apply("scene.enter", sceneId=1)
+                    self.assertEqual(pull(basic), pull(basic))
+                    apply("field.start", fieldId=1, avatarId=7)
+                # Renewing the login on a new profile must reuse the committed simulation.
+                active = pull(basic + [20522, 118, 27528])
+                self.assertEqual(active, pull(basic + [20522, 118, 27528]))
+                pos = app.cli("protocol", "decode", "ScenePlayerLocationNotify", stdin=active[1].hex())
+                self.assertEqual([p["uid"] for p in pos["player_loc_list"]], [7001])
+                self.assertEqual(app.call("/api/v1/session", method="DELETE", token=token)[0], 200)
+                self.assertEqual(app.call(path, token=token)[0], 401)
 
     def test_bootstrap(self):
         app = self.app

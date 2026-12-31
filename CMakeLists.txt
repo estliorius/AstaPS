@@ -168,6 +168,13 @@ foreach(name IN ITEMS equipment progression expeditions navigation seasons housi
     target_link_libraries(astaps_${name} PUBLIC io::xiaohua::economy)
     astaps_test(${name})
 endforeach()
+# Rule-source indexing has its own translation unit so adding a signal
+# does not rebuild every simulation that merely emits one.
+astaps_module(signals native/src/domain/signals.cpp)
+target_link_libraries(astaps_signals PUBLIC nlohmann_json::nlohmann_json)
+foreach(name IN ITEMS stories progression seasons investigation scenes)
+    target_link_libraries(astaps_${name} PUBLIC io::xiaohua::signals)
+endforeach()
 target_sources(astaps_scenes PRIVATE native/src/domain/scenarios.cpp)
 target_link_libraries(astaps_tower PUBLIC io::xiaohua::combat)
 target_link_libraries(astaps_gear PUBLIC io::xiaohua::equipment)
@@ -192,7 +199,11 @@ target_link_libraries(astaps_hazards PUBLIC io::xiaohua::scenes)
 astaps_module(trials native/src/domain/trials.cpp)
 target_link_libraries(astaps_trials PUBLIC io::xiaohua::combat io::xiaohua::economy)
 astaps_module(objectives native/src/domain/objectives.cpp)
-target_link_libraries(astaps_objectives PUBLIC io::xiaohua::world)
+target_link_libraries(astaps_objectives PUBLIC io::xiaohua::world io::xiaohua::signals)
+astaps_module(devices native/src/domain/devices.cpp)
+target_link_libraries(astaps_devices PUBLIC io::xiaohua::scenes io::xiaohua::economy)
+astaps_module(bargains native/src/domain/bargains.cpp)
+target_link_libraries(astaps_bargains PUBLIC io::xiaohua::devices io::xiaohua::economy)
 astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
     native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
@@ -214,6 +225,8 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::hazards
             io::xiaohua::trials
             io::xiaohua::objectives
+            io::xiaohua::devices
+            io::xiaohua::bargains
             io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
@@ -275,6 +288,9 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/hazards.cpp
     native/src/protocol/trials.cpp
     native/src/protocol/objectives.cpp
+    native/src/protocol/perception.cpp
+    native/src/protocol/devices.cpp
+    native/src/protocol/bargains.cpp
     native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
@@ -282,7 +298,7 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
 target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social OpenSSL::Crypto)
 target_link_libraries(astaps_server PRIVATE io::xiaohua::assets io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
-astaps_module(client native/src/client/session.cpp native/src/client/play.cpp)
+astaps_module(client native/src/client/session.cpp native/src/client/play.cpp native/src/client/play_scene.cpp)
 target_link_libraries(astaps_client PUBLIC io::xiaohua::protocol
     PRIVATE io::xiaohua::kcp io::xiaohua::support io::xiaohua::transport)
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
@@ -307,6 +323,7 @@ astaps_test(tables LibArchive::LibArchive)
 astaps_test(migration)
 astaps_test(dispatcher Threads::Threads)
 astaps_suite(connection io::xiaohua::dispatcher)
+astaps_suite(play_scene io::xiaohua::client)
 astaps_suite(bundle_packets io::xiaohua::dispatcher OpenSSL::Crypto)
 astaps_suite(rooms io::xiaohua::players io::xiaohua::social SQLite::SQLite3 Threads::Threads)
 astaps_suite(onboarding io::xiaohua::players)
@@ -340,6 +357,11 @@ astaps_suite(trials io::xiaohua::trials)
 astaps_suite(trials_packets io::xiaohua::dispatcher)
 astaps_suite(objectives io::xiaohua::players)
 astaps_suite(objectives_packets io::xiaohua::dispatcher)
+astaps_suite(perception_packets io::xiaohua::dispatcher)
+astaps_suite(devices io::xiaohua::devices io::xiaohua::navigation)
+astaps_suite(devices_packets io::xiaohua::dispatcher)
+astaps_suite(bargains io::xiaohua::bargains)
+astaps_suite(bargains_packets io::xiaohua::dispatcher)
 astaps_suite(areas io::xiaohua::dispatcher)
 astaps_suite(investigation_packets io::xiaohua::dispatcher)
 astaps_suite(coop io::xiaohua::dispatcher)

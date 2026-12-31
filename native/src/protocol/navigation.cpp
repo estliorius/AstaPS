@@ -1,4 +1,5 @@
 #include "navigation.hpp"
+#include <io/xiaohua/domain/devices.hpp>
 #include <io/xiaohua/domain/navigation.hpp>
 #include <io/xiaohua/domain/rule_data.hpp>
 
@@ -39,7 +40,9 @@ Json navigation_ready(Context& ctx) {
         throw Error("NAV_VERSION_MISMATCH");
     // Check that the saved position can return to spawn on this version of the
     // authoritative map. The request never creates geometry or moves the actor.
-    domain::navigation::path(ctx.read(), catalog, scene_id, scene.at("spawn"));
+    const auto& state = ctx.read();
+    const auto adjusted = domain::devices::overlay(state, catalog, ctx.now());
+    domain::navigation::path(state, adjusted ? *adjusted : catalog, scene_id, scene.at("spawn"));
     return Json::object();
 }
 
@@ -54,7 +57,9 @@ Json query_path(Context& ctx) {
     const auto& state = ctx.read();
     if (ctx.in.contains("source_pos") && section(section(state, "scene"), "position") != grid_point(ctx.in.at("source_pos")))
         throw Error("POSITION_MISMATCH");
-    const auto route = domain::navigation::path(state, ctx.players.catalog(), id(ctx.in, "scene_id"), target);
+    const auto& catalog = ctx.players.catalog();
+    const auto adjusted = domain::devices::overlay(state, catalog, ctx.now());
+    const auto route = domain::navigation::path(state, adjusted ? *adjusted : catalog, id(ctx.in, "scene_id"), target);
     Json out{{"query_id", ctx.in.value("query_id", 0)}, {"query_status", "PathStatusType_STATUS_SUCC"}};
     for (const auto& pos : route) {
         out["corners"].push_back({{"x", pos[0]}, {"y", pos[1]}, {"z", pos[2]}});

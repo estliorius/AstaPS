@@ -17,11 +17,16 @@ struct Rejected { const char* code; bool conflict = false; };
 
 using Post = std::function<kcp::Response(bool packet, std::string body, std::optional<std::int64_t> revision)>;
 
+using SceneRead = std::function<kcp::Response()>;
+nlohmann::json scene_view(const protocol::Registry& schema, std::uint32_t uid,
+                          const kcp::Response& reply, std::int64_t revision);
+
 struct Console {
     std::istream& input;
     const EventSink& emit;
     void run(const protocol::Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
-             std::int64_t revision, const Post& post, const std::function<void()>& check_connection,
+             std::int64_t revision, const Post& post, const SceneRead& read_scene,
+             const std::function<void()>& check_connection,
              nlohmann::json& report) const;
 };
 

@@ -433,6 +433,46 @@ def exercise(test, browser):
     expect(page.locator(".battle-result")).to_contain_text("命中", timeout=12000)
     test.assertEqual(state()["field"]["last"]["lastProjectile"]["entityId"], 111)
     click("探索地图")
+    page.locator("#pick-story").select_option("7")
+    click("开始故事")
+    click("查看码头补给包")
+    expect(page.locator("#bargain-81")).to_be_focused()
+    expect(control("向西堤钟表匠出价")).to_be_disabled()
+    before = state()["inventory"]
+    price = page.get_by_label("码头补给包出价", exact=True)
+    expect(price).to_have_value("1")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    click("向港口木匠出价")
+    test.assertNotIn("81", state().get("bargains", {}).get("records", {}))
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("向港口木匠出价")
+    offer = state()["bargains"]["records"]["81"]
+    test.assertEqual((offer["status"], offer["round"], offer["lastOffer"]), ("counter", 1, 1))
+    test.assertEqual(state()["inventory"], before)
+    expect(price).to_have_value("2")
+    price.fill("1")
+    click("向港口木匠出价")
+    test.assertTrue(price.evaluate("el => el.validity.rangeUnderflow"))
+    price.fill(str(offer["quote"]))
+    check_widths()
+    snapshot("bargain-counter")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("向港口木匠出价")
+    receipt = state()["bargains"]["records"]["81"]
+    test.assertEqual((receipt["status"], receipt["paid"]), ("complete", offer["quote"]))
+    inventory = state()["inventory"]
+    test.assertEqual(inventory["101"], before["101"] - receipt["paid"])
+    for item, count in receipt["items"].items():
+        test.assertEqual(inventory[item], before.get(item, 0) + count)
+    expect(page.locator("#bargains")).to_contain_text("已成交")
+    expect(control("向港口木匠出价")).to_have_count(0)
+    expect(control("靠近西堤钟表匠")).to_be_visible()
+    check_widths()
+    snapshot("bargain-complete")
+    page.locator("#bargains summary").click()
+    expect(page.locator("#story-book")).to_contain_text("小铜环")
+    click("我带过去。")
+    expect(control("交付物品")).to_be_disabled()
     page.locator("#facilities summary").click()
     click("预约望潮长凳")
     click("取消预约")
@@ -455,6 +495,15 @@ def exercise(test, browser):
     click("离车")
     click("收回轨车")
     test.assertNotIn("vehicle", state()["facilities"])
+    # The rail car passed the delivery region. Hand over the goods on foot.
+    stock = state()["inventory"]
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("交付物品")
+    click("领取故事奖励")
+    delivered = state()
+    test.assertIn("claimedAt", delivered["stories"]["7"])
+    test.assertEqual(delivered["inventory"].get("102", 0), stock["102"] - 2)
+    test.assertEqual(delivered["inventory"]["109"], stock.get("109", 0) + 3)
     click("家园")
     click("进入家园")
     amount = page.get_by_label("兑换榆木数量", exact=True)
@@ -515,7 +564,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified staged objectives, maps, dynamic stories, deliveries, combat, tower, challenges, field tactics, civic rewards, facilities, trials and settlement across five widths.")
+    print("Verified staged objectives, maps, dynamic stories, deliveries, combat, tower, challenges, field tactics, civic rewards, bargaining, facilities, trials and settlement across five widths.")
 
 
 if __name__ == "__main__":

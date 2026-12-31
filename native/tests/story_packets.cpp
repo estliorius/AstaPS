@@ -5,8 +5,37 @@ using namespace io::xiaohua;
 using namespace io::xiaohua::testing;
 using domain::Json;
 
+void crossing(bool early) {
+    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "stories.json"}));
+    const Json story{{"storyId", 6}};
+    auto act = [&](string_view op, const Json& input) { f.players.execute(f.uid, op, input); };
+    auto progress = [&]() { return f.players.get(f.uid).state.at("stories").at("6").at("stageId"); };
+    f.players.administer(f.uid, "avatar.grant", {{"avatarId", 7}});
+    f.players.administer(f.uid, "inventory.give", {{"items", {{"101", 2}}}});
+    act("scene.enter", {{"sceneId", 1}});
+    if (early) act("story.start", story);
+    act("devices.place", {{"deviceId", 601}});
+    if (early) require(progress() == 2);
+    act("devices.place", {{"deviceId", 603}});
+    if (early) require(progress() == 2);
+    const auto instance = f.players.get(f.uid).state.at("devices").at("lastEntityId");
+    act("scene.move", {{"position", {0, 0, 3}}});
+    act("devices.set", {{"entityId", instance}, {"enabled", true}});
+    act("devices.remove", {{"entityId", instance}});
+    if (!early) act("story.start", story);
+    require(progress() == 3);
+    act("story.choose", {{"storyId", 6}, {"stageId", 3}, {"choiceId", early ? 1 : 2}});
+    act("story.claim", story);
+    const auto state = f.players.get(f.uid).state;
+    require(state.at("inventory").at(early ? "109" : "102") == (early ? 2 : 3));
+    require(state.at("scene").at("position") == Json::array({-6, 0, 3}));
+    f.denied("_AnecdoteFinishReq", {{"_anecdote_id", 6}}, "REWARD_ALREADY_CLAIMED");
+}
+
 int main() {
-    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "stories.json"}));
+    crossing(true);
+    crossing(false);
+    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "stories.json"}));
     constexpr auto lines = "PersonalLineAllDataReq", start = "UnlockPersonalLineReq";
     constexpr auto gates = "GetQuestLackingResourceReq", data = "_AnecdoteGetDataReq", claim = "_AnecdoteFinishReq";
     constexpr auto choose = "QuestUpdateQuestVarReq", deliver = "ItemGivingReq";
@@ -26,7 +55,9 @@ int main() {
     require(locked.back().at("lock_reason") == "LockReason_QUEST" && locked.back().at("quest_param").at("quest_id") == 2);
     require(f.send(gates, request).at("_lacking_resource_info").at("_focused_parent_quest_id_list") == Json::array({1}));
     const auto available = f.send(data).at("_anecdote_info_list");
-    require(available.front().at("state") == 1 && available.back().value("state", 0) == 0);
+    require(available.front().at("state") == 1 && available.at(1).value("state", 0) == 0);
+    require(available.size() == 6 && available.at(4).at("id") == 6 && available.at(4).at("state") == 1);
+    require(available.back().at("id") == 7 && available.back().at("state") == 1);
     f.denied(start, empty, "MISSING_FIELD");
     f.denied(start, third, "PREREQUISITE_NOT_MET");
     f.denied(gates, {{"quest_id", 404}}, "UNKNOWN_STORY");

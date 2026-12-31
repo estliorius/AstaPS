@@ -39,7 +39,7 @@ int main() {
     // Message body omitted for an empty protobuf. Clearing must roll back if a later item fails.
     const Json clear{{"message_id", f.registry.id("SetPlayerSignatureReq").value()}};
     f.denied(name, {{"cmd_list", {clear, item("GetPlayerSocialDetailReq", {{"uid", 7}})}}}, "UID_MISMATCH");
-    for (auto blocked : {"PingReq", "PlayerLoginReq", "UnionCmdNotify"})
+    for (auto blocked : {"PingReq", "PlayerLoginReq", "GetPlayerTokenReq", "BargainOfferPriceReq", "UnionCmdNotify"})
         f.denied(name, {{"cmd_list", {clear, item(blocked)}}}, "INVALID_BATCH_MEMBER");
     f.denied(name, {{"cmd_list", {Json{{"message_id", 65535}}}}}, "INVALID_BATCH_MEMBER");
     Json many = Json::array();

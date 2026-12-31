@@ -398,6 +398,52 @@
           "rewards": {"109": 1}
         }
       }
+    },
+    "6": {
+      "title": "夜渡小记",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站的入口放置引航提灯。需要 1 件物品 101。",
+          "signal": "device.activate", "id": 601, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "再用 1 件物品 101 放置夜航浮台。走到 [0,0,3]，趁灯还亮着时乘浮台渡河。",
+          "signal": "device.activate", "id": 603, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "dialogue", "speaker": "船工", "text": "浮台停稳了。今晚的渡口，给后面的人留点什么？",
+          "choices": {
+            "1": {"text": "刻下今晚的水位。", "next": 4},
+            "2": {"text": "画张夜行路线图。", "next": 5}
+          }
+        },
+        "4": {"type": "ending", "text": "你在石阶上刻下一道细线，船工递给你两根备用灯芯。", "rewards": {"109": 2}},
+        "5": {"type": "ending", "text": "船工把图钉在渡口的木牌上，又把剩下的颜料送给了你。", "rewards": {"102": 3}}
+      }
+    },
+    "7": {
+      "title": "迟来的零件",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站入口与港口木匠议价，成交后取得码头补给包。",
+          "signal": "bargain.complete", "id": 81, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "dialogue", "speaker": "木匠", "text": "包里还有一对小铜环。升降梯的摇铃坏了，有人要去送件吗？",
+          "choices": {
+            "1": {"text": "我带过去。", "next": 3},
+            "2": {"text": "我把尺寸记下来，另请人送去。", "next": 4}
+          }
+        },
+        "3": {
+          "type": "delivery", "text": "到观测站升降梯旁，交付两件物品 102。",
+          "regionId": 71, "cost": {"102": 2}, "next": 5
+        },
+        "4": {"type": "ending", "text": "你画好草图，学徒按图挑了两只合适的环。", "rewards": {"101": 1}},
+        "5": {"type": "ending", "text": "你把铜环交给修理工。船刚靠岸，摇铃就响了。", "rewards": {"109": 3}}
+      }
     }
   },
   "navigation": {
@@ -790,5 +836,35 @@
         }
       }
     ]
+  },
+  "devices": {
+    "601": {
+      "sceneId": 1, "kind": "lamp", "name": "引航提灯", "position": [-1, 0, 1], "range": 2,
+      "seconds": 600, "cooldownSeconds": 2, "cost": {"101": 1}
+    },
+    "602": {
+      "sceneId": 1, "kind": "barrier", "name": "检修路障", "position": [-4, 0, 0], "range": 4,
+      "seconds": 180, "cooldownSeconds": 2, "cost": {"101": 1}, "requiresFlag": 101, "extents": [1, 1, 1]
+    },
+    "603": {
+      "sceneId": 1, "kind": "platform", "name": "夜航浮台", "position": [0, 0, 3], "range": 3,
+      "seconds": 600, "cooldownSeconds": 3, "cost": {"101": 1}, "requiresLamp": 601,
+      "route": [[-3, 0, 3], [-6, 0, 3]]
+    }
+  },
+  "bargains": {
+    "81": {
+      "name": "码头补给包", "merchant": "港口木匠",
+      "sceneId": 1, "position": [2, 0, 2], "range": 3,
+      "currencyId": 101, "ask": 7, "reserve": 4, "items": {"42": 3, "102": 2},
+      "attempts": 3, "seconds": 120, "cooldownSeconds": 15, "version": 1
+    },
+    "82": {
+      "name": "潮表修理包", "merchant": "西堤钟表匠",
+      "sceneId": 1, "position": [-6, 0, 0], "range": 4,
+      "requiresBargain": 81, "requiresFlag": 101,
+      "currencyId": 102, "ask": 4, "reserve": 2, "items": {"103": 1, "109": 2},
+      "attempts": 2, "seconds": 90, "cooldownSeconds": 20, "version": 1
+    }
   }
 }

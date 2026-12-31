@@ -133,7 +133,10 @@ storage::Player transact(domain::Players& players, std::int32_t uid, const Reque
             if (key != "action" && key != "args" && (nested || key != "version"))
                 throw domain::Error("INVALID_PARAMETERS");
         }
-        pending.apply(action.at("action").get_ref<const std::string&>(), action.value("args", Json::object()));
+        const auto& name = action.at("action").get_ref<const std::string&>();
+        // Provisional prices must not be observable without consuming a bid.
+        if ((nested || preview) && name == "bargains.offer") throw domain::Error("SINGLE_ACTION_REQUIRED");
+        pending.apply(name, action.value("args", Json::object()));
     };
     if (request.path == "/api/v1/actions/batch" || (preview && body.contains("actions"))) {
         if (!body.contains("actions") || body.size() != 1u + body.contains("version"))
@@ -224,7 +227,8 @@ bool Node::player_route(const Request& request, Response& response) {
                                                request.method == "DELETE")) ||
         (request.path == "/api/v1/connect/web" && request.method == "POST") ||
         (request.path == "/api/v1/connect/online" && (request.method == "GET" || request.method == "POST")) ||
-        (request.path == "/api/v1/connect/snapshot" && request.method == "GET")) {
+        ((request.path == "/api/v1/connect/snapshot" || request.path == "/api/v1/connect/scene") &&
+         request.method == "GET")) {
         const auto token = bearer(request);
         const auto user = db_->validate(token);
         if (!user) throw Unauthorized{};
@@ -235,9 +239,11 @@ bool Node::player_route(const Request& request, Response& response) {
             if (!social_) throw domain::Error("ONLINE_UNAVAILABLE");
             if (request.method == "POST") success(response, connections_->visibility(session, input(request, 4096)));
             else success(response, connections_->online(session, *social_, cursor<std::int32_t>(request)));
-        } else if (request.path == "/api/v1/connect/snapshot") {
+        } else if (request.path == "/api/v1/connect/snapshot" || request.path == "/api/v1/connect/scene") {
             const auto player = players_->get(user->uid);
-            auto output = connections_->snapshot(*registry_, session, player, players_->catalog());
+            auto output = request.path == "/api/v1/connect/scene"
+                ? connections_->scene_snapshot(*registry_, session, player, players_->catalog())
+                : connections_->snapshot(*registry_, session, player, players_->catalog());
             set_version(response, player.version);
             response.status = 200;
             response.set_content(std::move(output), "application/octet-stream");
@@ -315,7 +321,7 @@ void Node::handle(Role role, const Request& request, Response& response) {
         }
         if (options_.has_game()) {
             for (auto route : {"/api/v1/connect", "/api/v1/connect/web", "/api/v1/connect/online",
-                               "/api/v1/connect/snapshot", "/api/v1/player", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
+                               "/api/v1/connect/snapshot", "/api/v1/connect/scene", "/api/v1/player", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
                                "/api/v1/actions/batch", "/api/v1/actions/preview", "/api/v1/packet",
                                "/api/v1/protocol"}) endpoints.push_back(route);
         }

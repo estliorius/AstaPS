@@ -6,6 +6,9 @@
 #include "binary.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
 #include "areas.hpp"
+#include "bargains.hpp"
+#include "devices.hpp"
+#include "perception.hpp"
 #include "objectives.hpp"
 #include "trials.hpp"
 #include "hazards.hpp"
@@ -553,6 +556,16 @@ constexpr Route routes[] = {
     {"WatcherEventStageNotify", "WatcherEventStageNotify", objectives_packet, true},
     {"WatcherEventTypeNotify", "WatcherEventTypeNotify", objectives_packet, true},
     {"CancelCoopTaskReq", "CancelCoopTaskRsp", objectives_packet, true},
+    {"EntityAiSyncNotify", "EntityAiSyncNotify", perception_packet, false},
+    {"EvtAiSyncCombatThreatInfoNotify", "EvtAiSyncCombatThreatInfoNotify", perception_packet, false},
+    {"EvtAiSyncSkillCdNotify", "EvtAiSyncSkillCdNotify", perception_packet, false},
+    {"EvtCreateGadgetNotify", "EvtCreateGadgetNotify", devices_packet, true},
+    {"EvtDestroyGadgetNotify", "EvtDestroyGadgetNotify", devices_packet, true},
+    {"UpdateAbilityCreatedMovingPlatformNotify", "UpdateAbilityCreatedMovingPlatformNotify", devices_packet, true},
+    {"ObstacleModifyNotify", "ObstacleModifyNotify", devices_packet, true},
+    {"GetAllActivatedBargainDataReq", "GetAllActivatedBargainDataRsp", bargains_packet, false},
+    {"GetBargainDataReq", "GetBargainDataRsp", bargains_packet, false},
+    {"BargainOfferPriceReq", "BargainOfferPriceRsp", bargains_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},
@@ -615,7 +628,8 @@ Json bundle(Context& ctx) {
         // Only ordinary player handlers can join this transaction. Cross-user
         // operations, connection transitions, the heartbeat and nested bundles
         // are deliberately outside this table or explicitly excluded.
-        if (route == std::end(routes) || route->handler == ping || route->handler == bundle)
+        if (route == std::end(routes) || route->handler == ping || route->handler == bundle ||
+            name == "BargainOfferPriceReq")
             throw Error("INVALID_BATCH_MEMBER");
         const auto payload = item.contains("body")
             ? binary::bytes(item.at("body"), 65536, "BATCH_TOO_LARGE") : std::string{};

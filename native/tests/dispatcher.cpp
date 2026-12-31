@@ -1,6 +1,9 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 
 #include "../src/protocol/areas.hpp"
+#include "../src/protocol/bargains.hpp"
+#include "../src/protocol/devices.hpp"
+#include "../src/protocol/perception.hpp"
 #include "../src/protocol/objectives.hpp"
 #include "../src/protocol/trials.hpp"
 #include "../src/protocol/hazards.hpp"
@@ -613,6 +616,9 @@ int main() {
     for (auto request : protocol::handlers::hazards_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::trials_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::objectives_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::perception_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::devices_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::bargains_requests) require(fixture.tested.emplace(request).second);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

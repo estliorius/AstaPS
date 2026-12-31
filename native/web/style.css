@@ -297,6 +297,7 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
 .route-planner {border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 1.2rem}
 .route-planner summary {font-weight: 600; color: var(--teal); cursor: pointer}
 .route-planner > .stack {margin-top: 1rem}
+.route-planner .row small {display: block}
 .time-face,.season-stats {
   display: grid; align-content: center; gap: .5rem; padding: 1.4rem; border-radius: 15px;
   background: radial-gradient(circle at 83% 30%,#ffe3ad 0 1.9rem,transparent 2rem),linear-gradient(145deg,#def4eb,#eff7e9);

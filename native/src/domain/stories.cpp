@@ -125,7 +125,8 @@ void check_stage(const Json& stage, std::vector<std::int32_t>& targets, const Js
         if (sources.once(signal, id) && target != 1) throw Error("INVALID_STORY_TARGET");
         if (stage.contains("retroactive") && !stage.at("retroactive").is_boolean())
             throw Error("INVALID_STORY_HISTORY");
-        const bool historical = signal == "scene.enter" || signal == "scene.interact" || signal == "scene.flag";
+        const bool historical = signal == "scene.enter" || signal == "scene.interact" ||
+                                signal == "scene.flag" || signal == "device.activate" || signal == "bargain.complete";
         if (stage.value("retroactive", false) && (target != 1 || !historical))
             throw Error("INVALID_STORY_HISTORY");
         targets.push_back(positive(stage.at("next")));
@@ -212,7 +213,13 @@ void check_history(const Json& state, Json& record, std::int64_t now, const Sign
         if (std::any_of(emitted.begin(), emitted.end(), [&](const auto& s) { return matches(s, stage); })) return;
         const auto& signal = stage.at("signal");
         const auto key = std::to_string(positive(stage.at("id")));
-        if (signal == "scene.enter") {
+        if (signal == "bargain.complete") {
+            const auto& deal = section(section(section(state, "bargains"), "records"), key);
+            if (!deal.contains("completedAt") || number(deal.at("completedAt"), 0, last_second) > now) return;
+        } else if (signal == "device.activate") {
+            const auto& ledger = section(section(state, "devices"), "activated");
+            if (!ledger.contains(key) || number(ledger.at(key), 0, last_second) > now) return;
+        } else if (signal == "scene.enter") {
             if (!scene.contains("sceneId") || scene.at("sceneId") != stage.at("id")) return;
         } else if (signal == "scene.interact") {
             const auto& entity = section(section(scene, "entities"), key);

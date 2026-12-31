@@ -38,7 +38,7 @@ class Probe(unittest.TestCase):
             if stage != "input":
                 expected["edition"] = edition
         else:
-            expected.update(edition=edition, packets=5, phase="ready", snapshotFrames=7,
+            expected.update(edition=edition, packets=6, phase="ready", snapshotFrames=7,
                             connectionClosed=True, sessionRevoked=True)
         self.assertEqual(report, expected)
 
@@ -102,6 +102,8 @@ class Probe(unittest.TestCase):
     def test_https_profiles(self):
         app = self.app
 
+        app.seed_demo()
+
         def certificate(name, san):
             subprocess.run(["openssl", "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
                             "-days", "1", "-subj", "/CN=private.test", "-addext", "subjectAltName=" + san,
@@ -118,7 +120,6 @@ class Probe(unittest.TestCase):
         app.config["native"]["clientRegions"] = {"CN": ["east"], "OS": ["west"]}
         app.save()
         app.context = ssl.create_default_context(cafile=str(app.root / "server.pem"))
-        app.create_user()
         with app.running("DISPATCH_ONLY"), app.running("GAME_ONLY"):
             self.probe("CN", "east", "https", failure=("discovery", "TRANSPORT_FAILED"))
             self.probe("CN", "east", "https", ca="wrong-host.pem", failure=("discovery", "TRANSPORT_FAILED"))
@@ -126,8 +127,20 @@ class Probe(unittest.TestCase):
             self.assert_no_sessions()
             self.probe("CN", "east", "https", ca="server.pem")
             self.probe("OS", "west", "https", game_host="localhost", ca="server.pem")
-            events = self.script("status\nquit\n", region="east", transport="https", ca=app.root / "server.pem")
+            events = self.script(
+                "status\ntrials.enter 301\ntrials.exit\ntrials.enter 301\ntrials.turn flare\n"
+                "trials.turn guard\ntrials.turn basic\ntrials.turn basic\ntrials.claim 301\n"
+                "trials.claim 301\nquit\n", region="east", transport="https", ca=app.root / "server.pem")
             self.assertEqual(events[0]["transport"], "https")
+            self.assertEqual(events[2]["trials"]["requiredSkill"], "guard")
+            self.assertEqual(events[3]["trials"]["result"], "retreat")
+            self.assertEqual(events[5]["error"], "TRIAL_SKILL_LOCKED")
+            self.assertEqual(events[6]["trials"]["usedSkills"], {"guard": 1})
+            self.assertEqual(events[8]["trials"]["result"], "win")
+            self.assertTrue(events[8]["trials"]["rewardReady"])
+            self.assertFalse(events[9]["trials"]["rewardReady"])
+            self.assertEqual(events[10]["error"], "REWARD_ALREADY_CLAIMED")
+            self.assertEqual(events[-1]["rejected"], 2)
             self.assertTrue(events[-1]["sessionRevoked"])
         self.assert_no_sessions()
         app.config["native"].update(tlsCertificate="wrong-host.pem", tlsPrivateKey="wrong-host.key")
@@ -224,6 +237,158 @@ class Probe(unittest.TestCase):
         self.assertTrue(report["ok"] and report["sessionRevoked"] and report["connectionClosed"])
         self.assert_no_sessions()
 
+    def test_play_story_actors_and_delivery(self):
+        app = self.app
+        app.seed_demo()
+        app.config["native"]["localKcp"] = True
+        app.save()
+        with app.running():
+            events = self.script(
+                "enter 1\nstart 4\nstory.spawn 4 1 31\nstory.despawn 4 1 31\ninteract 31\n"
+                "story.spawn 4 1 31\ninteract 31\nstory.spawn 4 2 32\ninteract 32\n"
+                "story.continue 4 3\nclaim 4\nquit\n", edition="OS", transport="kcp")
+            self.assertEqual(events[5]["error"], "ACTOR_NOT_SPAWNED")
+            self.assertEqual(events[5]["version"], events[4]["version"])
+            self.assertEqual(events[7]["stages"]["4"], 2)
+            self.assertEqual(events[9]["stages"]["4"], 3)
+            self.assertNotIn("4", events[10]["stages"])
+            self.assertEqual(events[11]["stories"]["4"], "claimed")
+            self.assertEqual(events[-1]["rejected"], 1)
+            self.assertNotIn("守塔员", json.dumps(events, ensure_ascii=False))
+            delivery = self.script(
+                "start 1\ninteract 11\nchoose 1 3 1 1\nfight 1 7\nturn basic\nturn basic\nclaim 1\n"
+                "start 3\nstory.deliver 3 1 101 2 102 1\nscene.move 4 0 0\nscene.move 7 0 0\n"
+                "story.deliver 3 1 101 2\nstory.deliver 3 1 101 2 102 1\n"
+                "story.deliver 3 1 101 2 102 1\nclaim 3\nquit\n")
+            self.assertEqual(delivery[9]["error"], "STORY_REGION_REQUIRED")
+            self.assertEqual(delivery[11]["position"], [7, 0, 0])
+            self.assertEqual(delivery[12]["error"], "STORY_COST_MISMATCH")
+            self.assertTrue(delivery[13]["ok"])
+            self.assertEqual(delivery[14]["error"], "STALE_STORY_STAGE")
+            self.assertEqual(delivery[14]["version"], delivery[13]["version"])
+            self.assertEqual(delivery[15]["stories"]["3"], "claimed")
+            self.assertEqual(delivery[-1]["rejected"], 3)
+        self.assert_no_sessions()
+
+    def test_play_quests_and_objectives(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            events = self.script(
+                "quest.accept 3\nobjective.submit 301 2\nobjective.cancel 3\nquest.accept 3\n"
+                "daily.claim\nshop.buy 12 2\ncraft 22 1\nobjective.submit 301 2 2\n"
+                "objective.submit 301 2 1\nobjective.submit 302 1\nenter 1\n"
+                "field.start 1 7\nfield.skill burst 111\nfight 1 7\nturn basic\nturn basic\n"
+                "objective.submit 303 1 2\nobjective.submit 304 1 2\nquest.claim 3\nquest.claim 3\n")
+        self.assertEqual(events[1]["quest"], {"id": 3, "status": "active", "target": 2, "progress": 0})
+        self.assertEqual(events[2]["error"], "OBJECTIVE_CREDIT_REQUIRED")
+        self.assertEqual(events[3]["quest"]["status"], "inactive")
+        self.assertEqual(events[6]["objectives"]["3"]["goals"]["301"]["pending"], 2)
+        self.assertEqual(events[8]["error"], "OBJECTIVE_STAGE_MISMATCH")
+        self.assertEqual(events[9]["objectives"]["3"]["goals"]["301"]["submitted"], 2)
+        self.assertEqual(events[10]["objectives"]["3"]["stage"], 2)
+        self.assertEqual(events[18]["objectives"], {})
+        self.assertEqual(events[19]["quest"]["status"], "claimed")
+        self.assertEqual(events[20]["error"], "REWARD_ALREADY_CLAIMED")
+        self.assertEqual(events[-1]["rejected"], 3)
+        self.assertEqual(events[-1]["version"], events[0]["version"] + 17)
+        self.assert_no_sessions()
+
+    def test_play_field_loadout(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            events = self.script(
+                "enter 1\nfield.start 1 7\nfield.move 0 -1\nfield.focus enter 1 0\n"
+                "field.focus update 0 -1\nfield.focus exit\nfield.lock 111\nfield.lock 0\n"
+                "field.retreat\nfield.start 1 7\nfield.prepare strike 3 bolt 6\nfield.skill burst 111\n"
+                "field.invoke 5 2 111\nfield.invoke bolt 1 111\nfield.retreat\nfield.start 1 7\n"
+                "field.focus enter 0 -1\nfield.skill 6\nfield.change 1 2\nfield.retreat\n")
+        self.assertEqual(events[3]["field"]["position"], [0, 0, -1])
+        self.assertEqual(events[5]["field"]["focus"], [0, 0, -1])
+        self.assertNotIn("focus", events[6]["field"])
+        self.assertEqual(events[7]["field"]["lock"], 111)
+        self.assertNotIn("lock", events[8]["field"])
+        self.assertEqual(events[11]["field"]["abilities"], [1, 3, 5, 6])
+        self.assertEqual(events[12]["error"], "ABILITY_NOT_EQUIPPED")
+        self.assertEqual(events[13]["error"], "INVALID_CAST_SEQUENCE")
+        self.assertEqual(events[13]["version"], events[11]["version"])
+        self.assertEqual(events[14]["field"]["projectile"]["position"], [0, 0, 0])
+        self.assertEqual(events[14]["field"]["nextCast"], 2)
+        self.assertEqual(events[18]["field"]["position"], [0, 0, -2])
+        self.assertEqual(events[19]["error"], "ABILITIES_NOT_BOUND")
+        self.assertEqual(events[-1]["rejected"], 3)
+        self.assert_no_sessions()
+
+    def test_scene_is_read_only(self):
+        app = self.app
+        app.seed_demo()
+        app.config["native"]["localKcp"] = True
+        app.save()
+        with app.running():
+            events = self.script(
+                "scene\nenter 1\nscene\nstart 4\nstory.spawn 4 1 31\nscene\n"
+                "story.despawn 4 1 31\nscene\nfield.start 1 7\nscene\nscene\n",
+                edition="OS", transport="kcp")
+            self.assertEqual(events[1]["error"], "NO_ACTIVE_SCENE")
+            self.assertFalse(events[1]["syncRequired"])
+            self.assertEqual(events[3]["sceneFrames"], 3)
+            self.assertIn("11", events[3]["entities"])
+            self.assertNotIn("31", events[3]["entities"])
+            self.assertEqual(events[6]["entities"]["31"]["kind"], "npc")
+            self.assertNotIn("31", events[8]["entities"])
+            self.assertEqual(events[10]["sceneFrames"], 6)
+            self.assertEqual(events[10]["position"], [0, 0, 0])
+            self.assertEqual(set(events[10]["entities"]), {"111"})
+            enemy = events[10]["entities"]["111"]
+            self.assertEqual((enemy["hp"], enemy["maxHp"], enemy["position"]), (32, 32, [2, 0, 0]))
+            self.assertTrue(enemy["path"])
+            self.assertEqual((enemy["alert"], enemy["threat"], enemy["attackIn"]), (False, "chase", 1))
+            self.assertEqual(events[10], events[11])
+            for index in (1, 3, 6, 8, 10, 11):
+                self.assertEqual(events[index]["version"], events[index - 1]["version"])
+                self.assertNotIn("uid", json.dumps(events[index]))
+            before = app.cli("player", "show", "7001")
+            reconnect = self.script("scene\nscene\nquit\n")
+            self.assertEqual(reconnect[1], events[10])
+            self.assertEqual(reconnect[1], reconnect[2])
+            self.assertEqual(app.cli("player", "show", "7001"), before)
+        self.assert_no_sessions()
+
+    def test_scene_device_handle_and_template(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            # Place a lamp via the ordinary authenticated player API, then
+            # revoke that session before opening the independent CLI client.
+            token = app.login()
+            try:
+                status, headers, _ = app.call("/api/v1/player", token=token)
+                self.assertEqual(status, 200)
+                for action, args in (("scene.enter", {"sceneId": 1}), ("devices.place", {"deviceId": 601})):
+                    status, headers, _ = app.call("/api/v1/actions", {"action": action, "args": args},
+                                                  headers={"If-Match": headers["ETag"]}, token=token)
+                    self.assertEqual(status, 200)
+            finally:
+                self.assertEqual(app.call("/api/v1/session", token=token, method="DELETE")[0], 200)
+            self.assert_no_sessions()
+            before = app.cli("player", "show", "7001")
+            saved = before["state"]["devices"]["instances"]["601"]
+            handle = str(saved["entityId"])
+            self.assertNotEqual(handle, "601")
+            events = self.script("scene\nquit\n")
+            view = events[1]
+            self.assertEqual(view["sceneFrames"], 3)
+            self.assertEqual(view["version"], before["version"])
+            lamp = view["entities"][handle]
+            self.assertEqual((lamp["kind"], lamp["templateId"], lamp["state"]), ("gadget", 601, 2))
+            self.assertEqual(lamp["position"], saved["position"])
+            self.assertIsInstance(lamp["interactive"], bool)
+            self.assertNotIn("引航提灯", json.dumps(events, ensure_ascii=False))
+            self.assertTrue(events[-1]["connectionClosed"] and events[-1]["sessionRevoked"])
+            self.assertEqual(app.cli("player", "show", "7001"), before)
+        self.assert_no_sessions()
+
     def test_play_conflict_sync_and_rotation(self):
         app = self.app
         app.seed_demo()
@@ -249,6 +414,15 @@ class Probe(unittest.TestCase):
                     sync = command("sync")
                     self.assertEqual(sync["version"], ready["version"] + 1)
                     self.assertEqual(sync["stories"]["1"], "available")
+                    self.assertEqual(command("enter 1")["scene"], 1)
+                    app.cli("give", "7001", "101", "1")
+                    changed = command("scene")
+                    self.assertEqual(changed["error"], "VERSION_CHANGED")
+                    self.assertTrue(changed["syncRequired"])
+                    self.assertNotIn("entities", changed)
+                    self.assertEqual(command("start 1")["error"], "SYNC_REQUIRED")
+                    self.assertFalse(command("sync")["syncRequired"])
+                    self.assertEqual(command("scene")["sceneFrames"], 3)
                     self.assertEqual(command("start 1")["stories"]["1"], "active")
                     newer = app.login()
                     report = command("status")
@@ -271,6 +445,15 @@ class Probe(unittest.TestCase):
             events = self.script(f"give 7001 101 999\nstart 1 extra\nclaim -1\nfield.skill burst 111 123\n"
                                  f"{app.password}\nquit\n")
             self.assertEqual([event["error"] for event in events[1:-1]], ["INVALID_COMMAND"] * 5)
+            denied = ["quest.progress 1 99", "objective.submit 301 0", "story.spawn 4 1",
+                      "story.deliver 3 1 101 1 101 2", "story.deliver 3 1 101", "trials.turn guard 1",
+                      "field.focus update 0 0", "field.lock -1", "field.move -0 1", "field.move 1.0 0",
+                      "field.invoke 6 1 111", "field.prepare 1 strike", "field.change 1 2 3 4 5",
+                      "field.skill 7", "field.report 1 hit", "scene.move 1000001 0 0",
+                      "daily.claim 1", "shop.buy 1 -1", "craft 22 2147483648", "account list"]
+            events = self.script("\n".join(denied))
+            self.assertEqual([event["error"] for event in events[1:-1]], ["INVALID_COMMAND"] * len(denied))
+            self.assertEqual(events[-1]["version"], before["version"])
             report = self.script("x" * 800 + "\nstart 1\n", code=1)[-1]
             self.assertEqual(report["error"], "COMMAND_INPUT_FAILED")
             self.assertTrue(report["sessionRevoked"] and report["connectionClosed"])

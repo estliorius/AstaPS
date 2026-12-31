@@ -1,9 +1,8 @@
-#include "play.hpp"
+#include "play_commands.hpp"
 #include <io/xiaohua/protocol/frame.hpp>
 #include <io/xiaohua/support/json.hpp>
 
 #include <array>
-#include <charconv>
 #include <istream>
 #include <sstream>
 #include <utility>
@@ -15,61 +14,9 @@ using protocol::Frame;
 using protocol::Registry;
 using Revision = std::optional<std::int64_t>;
 
-constexpr auto help = "help | status | sync | needs STORY | start STORY | choose STORY STAGE SEQUENCE CHOICE | "
-                      "claim STORY | enter SCENE | interact ENTITY | fight ENCOUNTER AVATAR | "
-                      "turn basic/flare/guard/mend [TARGET] | field.start FIELD AVATAR | field.tick | "
-                      "field.skill strike/burst/guard/mend [TARGET] | field.retreat | quit";
-
-struct Command {
-    std::string name;
-    const char* operation;
-    Json args;
-    bool packet = false;
-    bool write = true;
-};
-
-Command parse(const std::vector<std::string>& words) {
-    const auto& name = words.front();
-    const auto n = words.size();
-    auto id = [&](std::size_t index) {
-        const auto& text = words.at(index);
-        const auto end = text.data() + text.size();
-        std::int32_t value{};
-        const auto [pos, ec] = std::from_chars(text.data(), end, value);
-        if (ec != std::errc{} || pos != end || text.front() == '0' || value < 1) throw Rejected{"INVALID_COMMAND"};
-        return value;
-    };
-    if (n == 1 && (name == "sync" || name == "status"))
-        return {name, "PersonalLineAllDataReq", Json::object(), true, false};
-    if (n == 2 && name == "needs")
-        return {name, "GetQuestLackingResourceReq", {{"quest_id", id(1)}}, true, false};
-    if (n == 2 && name == "start")
-        return {name, "UnlockPersonalLineReq", {{"personal_line_id", id(1)}}, true};
-    if (n == 2 && name == "claim")
-        return {name, "_AnecdoteFinishReq", {{"_anecdote_id", id(1)}}, true};
-    if (n == 5 && name == "choose") {
-        const Json op{{"index", id(2)}, {"value", id(4)}};
-        return {name, "QuestUpdateQuestVarReq",
-                {{"parent_quest_id", id(1)}, {"quest_id", id(2)}, {"parent_quest_var_seq", id(3)},
-                 {"quest_var_op_list", Json::array({op})}}, true};
-    }
-    if (n == 2 && name == "enter") return {name, "scene.enter", {{"sceneId", id(1)}}};
-    if (n == 2 && name == "interact") return {name, "scene.interact", {{"entityId", id(1)}}};
-    if (n == 3 && name == "fight") return {name, "combat.start", {{"encounterId", id(1)}, {"avatarId", id(2)}}};
-    if (n == 3 && name == "field.start") return {name, "field.start", {{"fieldId", id(1)}, {"avatarId", id(2)}}};
-    if (n == 1 && name == "field.tick") return {name, "field.tick", Json::object()};
-    if (n == 1 && name == "field.retreat") return {name, "field.retreat", Json::object()};
-    if ((n == 2 || n == 3) && (name == "turn" || name == "field.skill")) {
-        const auto& skill = words[1];
-        const bool field = name == "field.skill";
-        const bool attack = field ? skill == "strike" || skill == "burst" : skill == "basic" || skill == "flare";
-        if (!attack && (n == 3 || (skill != "guard" && skill != "mend"))) throw Rejected{"INVALID_COMMAND"};
-        Json args{{"skill", skill}};
-        if (n == 3) args["target"] = id(2);
-        return {name, field ? "field.skill" : "combat.turn", std::move(args)};
-    }
-    throw Rejected{"INVALID_COMMAND"};
-}
+using commands::Command;
+using commands::parse;
+using commands::help;
 
 std::uint32_t number(const Json& source, const char* key, bool zero = false) {
     if (zero && !source.contains(key)) return 0;
@@ -78,41 +25,125 @@ std::uint32_t number(const Json& source, const char* key, bool zero = false) {
     return value.get<std::uint32_t>();
 }
 
-// Only numeric fields and local labels cross the console boundary. The full
-// player record can contain mail, user-entered text and private preferences.
-void project_state(Json& event, const Json& state) {
-    if (state.contains("scene") && state.at("scene").contains("sceneId"))
+Json position(const Json& coordinates) {
+    require(coordinates.is_array() && coordinates.size() == 3);
+    for (const auto& part : coordinates) {
+        require(part.is_number_integer() && part <= 1'000'000 && (part.is_number_unsigned() || part >= -1'000'000));
+    }
+    return coordinates;
+}
+
+void identifier(const std::string& key) {
+    require(!key.empty() && key.size() <= 10 && key.front() != '0' &&
+            key.find_first_not_of("0123456789") == key.npos &&
+            (key.size() < 10 || key <= "2147483647"));
+}
+
+void project_tasks(Json& event, const Json& state, const Command& cmd) {
+    if (cmd.args.contains("questId")) {
+        const auto id = cmd.args.at("questId").get<std::int32_t>();
+        const auto key = std::to_string(id);
+        auto& quest = event["quest"] = {{"id", id}, {"status", "inactive"}};
+        if (state.contains("world") && state.at("world").contains("quests") &&
+            state.at("world").at("quests").contains(key)) {
+            const auto& saved = state.at("world").at("quests").at(key);
+            quest["status"] = saved.contains("claimedAt") ? "claimed" : saved.contains("completedAt") ?
+                              "completed" : "active";
+            quest["progress"] = number(saved, "progress", true);
+            quest["target"] = number(saved, "target");
+        }
+    }
+    if (!state.contains("objectives")) return;
+    auto& current = event["objectives"] = Json::object();
+    const auto& records = state.at("objectives");
+    require(records.is_object() && records.size() <= 12);
+    for (const auto& [key, chapter] : records.items()) {
+        identifier(key);
+        auto& summary = current[key];
+        summary["stage"] = number(chapter, "stage");
+        const auto& progress = chapter.at("progress");
+        require(progress.is_object() && progress.size() <= 8);
+        for (const auto& [watcher, row] : progress.items()) {
+            identifier(watcher);
+            summary["goals"][watcher] = {{"submitted", number(row, "submitted", true)},
+                                         {"pending", number(row, "pending", true)}};
+        }
+    }
+}
+
+void project_field(Json& details, const Json& active) {
+    details["hp"] = number(active.at("member"), "hp", true);
+    details["position"] = position(active.at("position"));
+    if (active.contains("focus")) details["focus"] = position(active.at("focus"));
+    if (active.contains("lock")) details["lock"] = number(active, "lock");
+    if (active.contains("abilities")) {
+        const auto& ids = active.at("abilities");
+        require(ids.is_array() && ids.size() <= 4);
+        for (const auto& id : ids) require(id.is_number_unsigned() && id > 0 && id <= 6);
+        details["abilities"] = ids;
+        details["nextCast"] = number(active, "nextCast");
+    }
+    if (active.contains("projectile")) {
+        const auto& shot = active.at("projectile");
+        details["projectile"] = {{"id", number(shot, "id")}, {"position", position(shot.at("position"))}};
+    }
+}
+
+// Server-provided labels, scripts, log entries and raw inventory never cross
+// the console boundary. Only validated numbers and local labels are emitted.
+void project_state(Json& event, const Json& state, const Command& cmd) {
+    project_tasks(event, state, cmd);
+    if (state.contains("scene") && state.at("scene").contains("sceneId")) {
         event["scene"] = number(state.at("scene"), "sceneId");
+        if (state.at("scene").contains("position")) event["position"] = position(state.at("scene").at("position"));
+    }
     if (state.contains("stories")) {
         auto stages = Json::object();
         for (const auto& [key, story] : state.at("stories").items()) {
             if (story.contains("completedAt")) continue;
-            require(!key.empty() && key.size() <= 10 && key.find_first_not_of("0123456789") == key.npos);
+            identifier(key);
             stages[key] = number(story, "stageId");
         }
         event["stages"] = std::move(stages);
     }
-    for (const auto* section : {"combat", "field"}) {
+    for (const auto* section : {"combat", "field", "trials"}) {
         if (!state.contains(section)) continue;
         const auto& battle = state.at(section);
         const bool field = std::string_view(section) == "field";
-        const auto key = field ? "id" : "encounterId";
+        const bool trial = std::string_view(section) == "trials";
+        const auto key = field ? "id" : trial ? "trialId" : "encounterId";
         if (battle.contains("active")) {
             const auto& active = battle.at("active");
+            const auto& fight = trial ? active.at("fight") : active;
             Json details{{"id", number(active, key)}, {"result", "active"}, {"enemies", Json::array()}};
-            if (field) details["hp"] = number(active.at("member"), "hp", true);
-            else details["turn"] = number(active, "turn", true);
-            for (const auto& enemy : active.at("enemies")) {
+            if (field) project_field(details, active);
+            else details["turn"] = number(fight, "turn", true);
+            if (trial) {
+                details["hp"] = number(fight.at("members").at(0), "hp", true);
+                details["wave"] = number(fight, "wave", true);
+                for (const auto* skill : {"basic", "flare", "guard", "mend"}) {
+                    if (active.contains("requiredSkill") && active.at("requiredSkill") == skill)
+                        details["requiredSkill"] = skill;
+                    if (active.at("usedSkills").contains(skill))
+                        details["usedSkills"][skill] = number(active.at("usedSkills"), skill);
+                }
+            }
+            for (const auto& enemy : fight.at("enemies")) {
                 auto& list = details.at("enemies");
                 const auto target = field ? number(enemy, "entityId") : list.size() + 1;
                 list.push_back({{"target", target}, {"hp", number(enemy, "hp", true)}});
+                if (field) list.back()["position"] = position(enemy.at("position"));
             }
             event[section] = std::move(details);
         } else if (battle.contains("last")) {
             const auto& last = battle.at("last");
             const auto& outcome = last.at("result");
-            for (const auto* label : {"win", "defeat", "retreat", "timeout"}) {
+            for (const auto* label : {"win", "defeat", "retreat", "timeout", "objective"}) {
                 if (outcome == label) event[section] = {{"id", number(last, key)}, {"result", label}};
+            }
+            if (trial && event.contains(section)) {
+                const auto id = number(last, key);
+                event[section]["rewardReady"] = battle.at("records").at(std::to_string(id)).contains("pending");
             }
         }
     }
@@ -213,7 +244,23 @@ struct Packets {
                                    "UNKNOWN_STORY_CHOICE", "AVATAR_NOT_OWNED", "INVALID_COMBAT_TARGET", "SKILL_COOLDOWN",
                                    "NO_ACTIVE_COMBAT", "NO_ACTIVE_FIELD", "FIELD_COOLDOWN", "NO_FIELD_TARGET",
                                    "FIELD_SKILL_COOLDOWN", "WRONG_FIELD_SCENE", "BATTLE_IN_PROGRESS",
-                                   "FIELD_IN_PROGRESS", "LEVEL_REQUIRED"}) {
+                                   "FIELD_IN_PROGRESS", "LEVEL_REQUIRED", "ALREADY_FOCUSED", "NOT_FOCUSED",
+                                   "INVALID_FIELD_STEP", "INVALID_FIELD_TARGET", "FIELD_MOVE_COOLDOWN",
+                                   "CARDINAL_DIRECTION_REQUIRED", "DIRECTION_REQUIRED", "PROJECTILE_IN_FLIGHT",
+                                   "ABILITIES_ALREADY_BOUND", "ABILITIES_NOT_BOUND", "REBIND_COOLDOWN",
+                                   "UNCHANGED_ABILITIES", "ABILITY_NOT_EQUIPPED", "INVALID_CAST_SEQUENCE",
+                                   "FIELD_CLAIM_REQUIRED", "REWARD_ALREADY_CLAIMED", "FULL_HEALTH",
+                                   "UNKNOWN_FIELD", "FIELD_TOO_FAR", "UNKNOWN_QUEST", "OBJECTIVE_NOT_ACTIVE",
+                                   "OBJECTIVE_STAGE_MISMATCH", "OBJECTIVE_CREDIT_REQUIRED", "TOO_MANY_ACTIVE_OBJECTIVES",
+                                   "NO_ACTIVE_TRIAL", "TRIAL_IN_PROGRESS", "TRIAL_LOCKED", "TRIAL_CLOSED",
+                                   "TRIAL_SKILL_LOCKED", "TRIAL_LIMIT", "TRIAL_CLAIM_REQUIRED", "UNKNOWN_TRIAL",
+                                   "TRIAL_REWARD_NOT_READY", "ACTOR_MISMATCH", "ACTOR_STAGE_REQUIRED",
+                                   "ACTOR_NOT_SPAWNED", "ACTOR_ALREADY_SPAWNED", "ENTITY_TOO_FAR", "ENTITY_ALREADY_USED",
+                                   "SCENE_STEP_TOO_LARGE", "SCENE_OBSTRUCTED", "NOT_AN_INTERLUDE", "INTERLUDE_NOT_READY",
+                                   "NOT_STORY_DELIVERY", "STORY_REGION_REQUIRED", "STORY_COST_MISMATCH",
+                                   "INVENTORY_FULL", "INSUFFICIENT_ITEMS", "STACK_LIMIT", "DAILY_ALREADY_CLAIMED",
+                                   "UNKNOWN_OFFER", "LIMIT_REACHED", "DAILY_DISABLED",
+                                   "NO_ACTIVE_SCENE", "SCENE_NOT_READY", "CONNECTION_REQUIRED", "SNAPSHOT_TOO_LARGE"}) {
             if (reason == code) throw Rejected{reason};
         }
         throw Rejected{"ACTION_REJECTED"};
@@ -222,7 +269,8 @@ struct Packets {
 }
 
 void Console::run(const Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
-                  std::int64_t revision, const Post& post, const std::function<void()>& check_connection,
+                  std::int64_t revision, const Post& post, const SceneRead& read_scene,
+                  const std::function<void()>& check_connection,
                   Json& report) const {
     Packets packets{schema, token, kcp_port, post};
     std::size_t commands = 0, errors = 0;
@@ -256,7 +304,11 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
             event["command"] = cmd.name;
             if (stale && cmd.write) throw Rejected{"SYNC_REQUIRED"};
             check_connection();
-            if (cmd.packet) {
+            if (cmd.name == "scene") {
+                // Publish only a complete snapshot. A read never acknowledges a
+                // changed revision or clears an outstanding sync requirement.
+                event.update(scene_view(schema, uid, read_scene(), revision));
+            } else if (cmd.packet) {
                 auto version = packets.send(cmd, cmd.write ? Revision{revision} : Revision{}, event);
                 if (!cmd.write && cmd.name != "sync" && version != revision) throw Rejected{"VERSION_CHANGED", true};
                 revision = version;
@@ -268,7 +320,7 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
                 const auto response = support::document(reply.body, 4 * protocol::max_body_bytes);
                 const auto& data = response.at("data");
                 require(response.at("retcode") == 0 && data.at("version") == *reply.revision && data.at("uid") == uid);
-                project_state(event, data.at("state"));
+                project_state(event, data.at("state"), cmd);
                 revision = *reply.revision;
             }
             event["ok"] = true;

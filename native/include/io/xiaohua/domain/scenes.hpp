@@ -8,6 +8,8 @@ namespace io::xiaohua::domain::scenes {
 Json expand_scenarios(Json rules);
 void validate(const Json& rules);
 Json catalog(const Json& rules);
+// Visible entities at the last committed scene tick. Never run timers or scripts here.
+Json visible(const Json& state, const Json& catalog);
 
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules,
            std::int64_t now, bool admin, Signals& signals);

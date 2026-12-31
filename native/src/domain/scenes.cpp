@@ -327,14 +327,14 @@ struct Engine {
     Signals signals;
     const Json* rewards = nullptr;
 
-    Engine(const Json& state, const Json& rules, std::int64_t time)
+    Engine(const Json& state, const Json& rules, std::int64_t time, bool advance = true)
         : scenes(section(rules, "scenes")), quests(section(section(state, "world"), "quests")),
           stories(section(state, "stories")), now(time), record(section(state, "scene")) {
         if (now < 0 || now > last_second) throw Error("INVALID_TIME");
         if (state.contains("scene")) {
             validate_record(record, now);
             if (!record.contains("visited")) record["visited"] = {{key(record.at("sceneId")), true}};
-            settle();
+            if (advance) settle();
         } else {
             record = {{"flags", Json::object()}, {"entities", Json::object()},
                       {"timers", Json::object()}, {"visited", Json::object()}};
@@ -576,6 +576,55 @@ void validate(const Json& rules) {
         }
     }
     if (reachable.size() != scenes.size()) throw Error("UNREACHABLE_SCENE");
+}
+
+Json visible(const Json& state, const Json& catalog) {
+    const auto& record = section(state, "scene");
+    if (!record.contains("sceneId")) throw Error("NO_ACTIVE_SCENE");
+    const auto now = number(record.at("lastAt"), 0, last_second);
+    const Engine engine(state, catalog, now, false);
+    const auto& scene = engine.current();
+    const auto& history = section(record, "entities");
+    const auto here = collision::point(record.at("position"));
+    const collision::Obstacles walls(scene);
+    const bool occupied = section(section(state, "facilities"), "chair").value("sitting", false) ||
+        section(section(state, "facilities"), "vehicle").value("aboard", false) ||
+        section(state, "hazards").contains("active") || section(state, "trials").contains("active");
+    Json rows = Json::array();
+    for (const auto& [key, entity] : section(scene, "entities").items()) {
+        const auto id = identifier(key);
+        const auto& saved = section(history, key);
+        if (entity.contains("storyRole")) {
+            if (!saved.contains("spawnedAt")) continue;
+            try { engine.require_actor_stage(entity.at("storyRole"), id); }
+            catch (const Error& e) {
+                const std::string_view code = e.what();
+                if (code == "ACTOR_STAGE_REQUIRED" || code == "ACTOR_MISMATCH") continue;
+                throw;
+            }
+        }
+        const auto& label = saved.contains("state") ? saved.at("state") : entity.at("initialState");
+        const auto& states = entity.at("states");
+        const auto found = std::find(states.begin(), states.end(), label);
+        if (found == states.end()) throw Error("INVALID_SCENE_STATE");
+        bool available = !occupied && !(saved.contains("usedAt") && entity.contains("once")) &&
+            (!saved.contains("readyAt") || number(saved.at("readyAt"), 0, last_second) <= now) &&
+            (!entity.contains("requiresState") || entity.at("requiresState") == label) &&
+            near(record.at("position"), entity.at("position"), entity.at("range")) &&
+            !walls.blocked(here, collision::point(entity.at("position")));
+        if (available) {
+            try { engine.check_flags(entity); }
+            catch (const Error& e) {
+                const std::string_view code = e.what();
+                if (code != "SCENE_QUEST_REQUIRED" && code != "SCENE_LOCKED") throw;
+                available = false;
+            }
+        }
+        rows.push_back({{"id", id}, {"name", entity.at("name")}, {"kind", entity.at("kind")},
+                        {"position", entity.at("position")}, {"state", std::distance(states.begin(), found) + 1},
+                        {"available", available}});
+    }
+    return rows;
 }
 
 Json catalog(const Json& rules) {

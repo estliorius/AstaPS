@@ -460,6 +460,37 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `WatcherEventTypeNotify` | 是 | 按触发类型、编号和当前阶段核验提交 |
 | `CancelCoopTaskReq` | 是 | 放弃未完成的组合任务，重新接取时从头开始 |
 
+## 场内敌人状态
+
+[规则与示例](scene-sync.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `EntityAiSyncNotify` | 否 | 查询存活敌人的寻路可达性和警戒状态 |
+| `EvtAiSyncCombatThreatInfoNotify` | 否 | 读取敌人对当前角色的追击、警戒与攻击预警 |
+| `EvtAiSyncSkillCdNotify` | 否 | 查询各敌人的下一次移动、攻击和预警剩余秒数 |
+
+## 场景装置与浮台
+
+[规则与示例](devices.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `EvtCreateGadgetNotify` | 是 | 按实例所有者、模板和场景校验材料与距离，返回本次实例号 |
+| `EvtDestroyGadgetNotify` | 是 | 拆除玩家在场景内放置的实例 |
+| `UpdateAbilityCreatedMovingPlatformNotify` | 是 | 沿预设线路载人往返，按段检查移动与区域脚本 |
+| `ObstacleModifyNotify` | 是 | 根据已配置的盒形路障启用或停用碰撞 |
+
+## 商贩与议价
+
+[规则与示例](bargains.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `GetAllActivatedBargainDataReq` | 否 | 查询当前地点可交易的全部商贩公开报价 |
+| `GetBargainDataReq` | 否 | 读取指定交易的报价与剩余耐心 |
+| `BargainOfferPriceReq` | 是 | 独立提交报价。成交时按实际价格扣费发货，未成交时记录还价和冷却 |
+
 ## 已认证连接与进场
 
 以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。
@@ -467,7 +498,8 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | 请求 | 行为 |
 | --- | --- |
 | `GetOnlinePlayerListReq` | 读取当前节点中完成进场并自愿公开的队友。隐藏自己与双向屏蔽的账号 |
-| `PlayerLoginReq` | 校验既有会话、客户端版本与可选的本人 UID。拒绝附带登录凭据 |
+| `GetPlayerTokenReq` | 通过[本服二进制入口](connections.md#二进制入口)选择分区并获取短期进场票据。要求已经通过本服 Bearer 认证 |
+| `PlayerLoginReq` | 校验本服会话、客户端版本与可选的本人 UID。只有二进制入口需要同时提交本次进场票据 |
 | `EnterSceneReadyReq` | 核对进场编号，从 loading 进入 preparing |
 | `SceneInitFinishReq` | 确认初始化完成 |
 | `EnterSceneDoneReq` | 确认进入场景 |

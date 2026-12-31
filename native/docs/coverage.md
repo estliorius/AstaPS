@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **269** 个请求处理器，其中 245 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **280** 个请求处理器，其中 256 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（245）
+## 原生版已注册同名处理器（256）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -41,6 +41,7 @@
 | `AvatarUpgradeReq` | 22924 | `HandlerAvatarUpgradeReq` | `AvatarUpgradeRsp` |
 | `AvatarWearFlycloakReq` | 7831 | `HandlerAvatarWearFlycloakReq` | `AvatarWearFlycloakRsp` |
 | `BackMyWorldReq` | 26567 | `HandlerBackMyWorldReq` | `BackMyWorldRsp` |
+| `BargainOfferPriceReq` | 29904 | `HandlerBargainOfferPriceReq` | `BargainOfferPriceRsp` |
 | `BuyGoodsReq` | 23220 | `HandlerBuyGoodsReq` | `BuyGoodsRsp` |
 | `CalcWeaponUpgradeReturnItemsReq` | 28588 | `HandlerCalcWeaponUpgradeReturnItemsReq` | `CalcWeaponUpgradeReturnItemsRsp` |
 | `CancelCoopTaskReq` | 5210 | `HandlerCancelCoopTaskReq` | `CancelCoopTaskRsp` |
@@ -76,7 +77,10 @@
 | `EnterTransPointRegionNotify` | 27327 | `HandlerEnterTransPointRegionNotify` | `ScenePointUnlockNotify` |
 | `EnterTrialAvatarActivityDungeonReq` | 20106 | `HandlerEnterTrialAvatarActivityDungeonReq` | `EnterTrialAvatarActivityDungeonRsp` |
 | `EnterWorldAreaReq` | 7583 | `HandlerEnterWorldAreaReq` | `EnterWorldAreaRsp` |
+| `EntityAiSyncNotify` | 20522 | `HandlerEntityAiSyncNotify` | `EntityAiSyncNotify` |
 | `EntityForceSyncReq` | 25063 | `HandlerEntityForceSyncReq` | `EntityForceSyncRsp` |
+| `EvtAiSyncCombatThreatInfoNotify` | 118 | `HandlerEvtAiSyncCombatThreatInfoNotify` | `EvtAiSyncCombatThreatInfoNotify` |
+| `EvtAiSyncSkillCdNotify` | 27528 | `HandlerEvtAiSyncSkillCdNotify` | `EvtAiSyncSkillCdNotify` |
 | `EvtAvatarEnterFocusNotify` | 1477 | `HandlerEvtAvatarEnterFocusNotify` | `EvtAvatarEnterFocusNotify` |
 | `EvtAvatarExitFocusNotify` | 9480 | `HandlerEvtAvatarExitFocusNotify` | `EvtAvatarExitFocusNotify` |
 | `EvtAvatarLockChairReq` | 27627 | `HandlerEvtAvatarLockChairReq` | `EvtAvatarLockChairRsp` |
@@ -86,6 +90,8 @@
 | `EvtBulletDeactiveNotify` | 21180 | `HandlerEvtBulletDeactiveNotify` | `EvtBulletDeactiveNotify` |
 | `EvtBulletHitNotify` | 690 | `HandlerEvtBulletHitNotify` | `EvtBulletHitNotify` |
 | `EvtBulletMoveNotify` | 210 | `HandlerEvtBulletMoveNotify` | `EvtBulletMoveNotify` |
+| `EvtCreateGadgetNotify` | 20129 | `HandlerEvtCreateGadgetNotify` | `EvtCreateGadgetNotify` |
+| `EvtDestroyGadgetNotify` | 22959 | `HandlerEvtDestroyGadgetNotify` | `EvtDestroyGadgetNotify` |
 | `EvtDoSkillSuccNotify` | 20286 | `HandlerEvtDoSkillSuccNotify` | `EvtDoSkillSuccNotify` |
 | `ExecuteGadgetLuaReq` | 5839 | `HandlerExecuteGadgetLuaReq` | `ExecuteGadgetLuaRsp` |
 | `ExecuteGroupTriggerReq` | 837 | `HandlerExecuteGroupTriggerReq` | `GadgetStateNotify` |
@@ -97,11 +103,13 @@
 | `FurnitureMakeStartReq` | 9652 | `HandlerFurnitureMakeStartReq` | `FurnitureMakeStartRsp` |
 | `GadgetInteractReq` | 27430 | `HandlerGadgetInteractReq` | `GadgetInteractRsp` |
 | `GetActivityInfoReq` | 29645 | `HandlerGetActivityInfoReq` | `GetActivityInfoRsp` |
+| `GetAllActivatedBargainDataReq` | 29380 | `HandlerGetAllActivatedBargainDataReq` | `GetAllActivatedBargainDataRsp` |
 | `GetAllMailNotify` | 28162 | `HandlerGetAllMailNotify` | `GetAllMailResultNotify` |
 | `GetAllSceneGalleryInfoReq` | 23662 | `HandlerGetAllSceneGalleryInfoReq` | `GetAllSceneGalleryInfoRsp` |
 | `GetAllUnlockNameCardReq` | 3242 | `HandlerGetAllUnlockNameCardReq` | `GetAllUnlockNameCardRsp` |
 | `GetAreaExplorePointReq` | 4213 | `HandlerGetAreaExplorePointReq` | `GetAreaExplorePointRsp` |
 | `GetAvatarReliquaryFilterReq` | 28516 | `HandlerReliquaryRequests` | `GetAvatarReliquaryFilterRsp` |
+| `GetBargainDataReq` | 1809 | `HandlerGetBargainDataReq` | `GetBargainDataRsp` |
 | `GetChatEmojiCollectionReq` | 28737 | `HandlerGetChatEmojiCollectionReq` | `GetChatEmojiCollectionRsp` |
 | `GetCityReputationMapInfoReq` | 9730 | `HandlerGetCityReputationMapInfoReq` | `GetCityReputationMapInfoRsp` |
 | `GetCompoundDataReq` | 4801 | `HandlerGetCompoundDataReq` | `GetCompoundDataRsp` |
@@ -119,6 +127,7 @@
 | `GetPlayerBlacklistReq` | 29248 | `HandlerGetPlayerBlacklistReq` | `GetPlayerBlacklistRsp` |
 | `GetPlayerFriendListReq` | 2562 | `HandlerGetPlayerFriendListReq` | `GetPlayerFriendListRsp` |
 | `GetPlayerSocialDetailReq` | 9386 | `HandlerGetPlayerSocialDetailReq` | `GetPlayerSocialDetailRsp` |
+| `GetPlayerTokenReq` | 9973 | `HandlerGetPlayerTokenReq` | `GetPlayerTokenRsp` |
 | `GetProfilePictureDataReq` | 3943 | `HandlerGetProfilePictureDataReq` | `GetProfilePictureDataRsp` |
 | `GetQuestLackingResourceReq` | 4815 | `HandlerGetQuestLackingResourceReq` | `GetQuestLackingResourceRsp` |
 | `GetRegionSearchReq` | 9861 | `HandlerGetRegionSearchReq` | `RegionSearchNotify` |
@@ -154,6 +163,7 @@
 | `MonsterAlertChangeNotify` | 23730 | `HandlerMonsterAlertChangeNotify` | `MonsterAlertChangeNotify` |
 | `MoveTeamReq` | 21709 | `HandlerMoveTeamReq` | `MoveTeamRsp` |
 | `NpcTalkReq` | 26297 | `HandlerNpcTalkReq` | `NpcTalkRsp` |
+| `ObstacleModifyNotify` | 2372 | `HandlerObstacleModifyNotify` | `ObstacleModifyNotify` |
 | `PathfindingEnterSceneReq` | 2382 | `HandlerPathfindingEnterSceneReq` | `PathfindingEnterSceneRsp` |
 | `PersonalLineAllDataReq` | 7545 | `HandlerPersonalLineAllDataReq` | `PersonalLineAllDataRsp` |
 | `PersonalSceneJumpReq` | 9407 | `HandlerPersonalSceneJumpReq` | `PersonalSceneJumpRsp` |
@@ -243,6 +253,7 @@
 | `UnlockAvatarTalentReq` | 21377 | `HandlerUnlockAvatarTalentReq` | `UnlockAvatarTalentRsp` |
 | `UnlockPersonalLineReq` | 4767 | `HandlerUnlockPersonalLineReq` | `UnlockPersonalLineRsp` |
 | `UnlockTransPointReq` | 26141 | `HandlerUnlockTransPointReq` | `UnlockTransPointRsp` |
+| `UpdateAbilityCreatedMovingPlatformNotify` | 29822 | `HandlerUpdateAbilityCreatedMovingPlatformNotify` | `UpdateAbilityCreatedMovingPlatformNotify` |
 | `UpdatePlayerShowAvatarListReq` | 2480 | `HandlerUpdatePlayerShowAvatarListReq` | `UpdatePlayerShowAvatarListRsp` |
 | `UpdatePlayerShowNameCardListReq` | 8547 | `HandlerUpdatePlayerShowNameCardListReq` | `UpdatePlayerShowNameCardListRsp` |
 | `UseItemReq` | 6682 | `HandlerUseItemReq` | `UseItemRsp` |
@@ -286,7 +297,7 @@
 | `TakeCityReputationParentQuestReq` | 9816 | — | `TakeCityReputationParentQuestRsp` |
 | `ToTheMoonQueryPathReq` | 6114 | — | `ToTheMoonQueryPathRsp` |
 
-## 原生版仅有编解码（83）
+## 原生版仅有编解码（72）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -298,7 +309,6 @@
 | `_GetBeyondPlayerSocialInfoReq` | 25554 | `HandlerGetBeyondPlayerSocialInfoReq` | — |
 | `_MusicGameBookSettleReq` | 21847 | `HandlerMusicGameSettleReq` | — |
 | `AvatarChangeElementTypeReq` | 27568 | `HandlerAvatarChangeElementTypeReq` | — |
-| `BargainOfferPriceReq` | 29904 | `HandlerBargainOfferPriceReq` | — |
 | `BeyondChangeHallAvatarReq` | 23651 | `HandlerBeyondSelectAvatarReq` | — |
 | `BeyondEnterDefaultHallReq` | 21802 | `HandlerBeyondEnterDefaultHallReq` | — |
 | `BeyondHallSwitchSceneTemplateReq` | 26166 | `HandlerBeyondHallTemplateReq` | — |
@@ -309,25 +319,17 @@
 | `ClientLoadingCostumeVerificationNotify` | 27994 | `HandlerClientLoadingCostumeVerificationNotify` | — |
 | `DoGachaReq` | 23198 | `HandlerDoGachaReq` | — |
 | `DungeonPlayerDieReq` | 29293 | `HandlerDungeonPlayerDieReq` | — |
-| `EntityAiSyncNotify` | 20522 | `HandlerEntityAiSyncNotify` | — |
-| `EvtAiSyncCombatThreatInfoNotify` | 118 | `HandlerEvtAiSyncCombatThreatInfoNotify` | — |
-| `EvtAiSyncSkillCdNotify` | 27528 | `HandlerEvtAiSyncSkillCdNotify` | — |
-| `EvtCreateGadgetNotify` | 20129 | `HandlerEvtCreateGadgetNotify` | — |
-| `EvtDestroyGadgetNotify` | 22959 | `HandlerEvtDestroyGadgetNotify` | — |
 | `EvtEntityRenderersChangedNotify` | 21832 | `HandlerEvtEntityRenderersChangedNotify` | — |
 | `GachaOpenWishNotify` | 1675 | `HandlerGachaOpenWishNotify` | — |
 | `GachaWishReq` | 8450 | `HandlerGachaWishReq` | — |
 | `GetActivityShopSheetInfoReq` | 29179 | `HandlerGetActivityShopSheetInfoReq` | — |
-| `GetAllActivatedBargainDataReq` | 29380 | `HandlerGetAllActivatedBargainDataReq` | — |
 | `GetAuthkeyReq` | 23536 | `HandlerGetAuthkeyReq` | — |
-| `GetBargainDataReq` | 1809 | `HandlerGetBargainDataReq` | — |
 | `GetBattlePassProductReq` | 5719 | `HandlerGetBattlePassProductReq` | — |
 | `GetBeyondGachaInfoReq` | 26042 | `HandlerGetBeyondGachaInfoReq` | — |
 | `GetGachaInfoReq` | 27996 | `HandlerGetGachaInfoReq` | — |
 | `GetGameplayRecommendationReq` | 20404 | `HandlerReliquaryRequests` | — |
 | `GetMapMarkTipsReq` | 9526 | `HandlerGetMapMarkTipsReq` | — |
 | `GetParentQuestVideoKeyReq` | 24281 | `HandlerGetParentQuestVideoKeyReq` | — |
-| `GetPlayerTokenReq` | 9973 | `HandlerGetPlayerTokenReq` | — |
 | `GetPushTipsRewardReq` | 1112 | `HandlerGetPushTipsRewardReq` | — |
 | `GetReliquaryDustReq` | 27753 | `HandlerReliquaryRequests` | — |
 | `GetReliquaryDustSelectReq` | 28859 | `HandlerReliquaryRequests` | — |
@@ -356,7 +358,6 @@
 | `McoinExchangeHcoinReq` | 25128 | `HandlerMcoinExchangeHcoinReq` | — |
 | `MonsterAIConfigHashNotify` | 5848 | `HandlerMonsterAIConfigHashNotify` | — |
 | `MusicGameStartReq` | 6275 | `HandlerMusicGameStartReq` | — |
-| `ObstacleModifyNotify` | 2372 | `HandlerObstacleModifyNotify` | — |
 | `PlayerApplyEnterHomeResultReq` | 2451 | `HandlerPlayerApplyEnterHomeResultReq` | — |
 | `PlayerGetForceQuitBanInfoReq` | 26157 | `HandlerPlayerGetForceQuitBanInfoReq` | — |
 | `ReformFireworksReq` | 21494 | `HandlerReformFireworksReq` | — |
@@ -371,7 +372,6 @@
 | `SnezhnayaTrainCallReq` | 9454 | `HandlerSnezhnayaTrainCallReq` | — |
 | `SnezhnayaTrainSetDestReq` | 7096 | `HandlerSnezhnayaTrainSetRouteReq` | — |
 | `TakeMaterialDeleteReturnReq` | 28970 | `HandlerTakeMaterialDeleteReturnReq` | — |
-| `UpdateAbilityCreatedMovingPlatformNotify` | 29822 | `HandlerUpdateAbilityCreatedMovingPlatformNotify` | — |
 | `WearTpsEquipReq` | 21692 | `HandlerWearTpsEquipReq` | — |
 
 ## 旧版因缺少应答号而禁用（1）

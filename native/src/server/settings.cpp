@@ -1,4 +1,5 @@
 #include <io/xiaohua/server/settings.hpp>
+#include <io/xiaohua/protocol/entry.hpp>
 #include <io/xiaohua/support/json.hpp>
 #include <io/xiaohua/tables/tables.hpp>
 #include <io/xiaohua/domain/values.hpp>
@@ -75,7 +76,11 @@ Settings settings(const std::filesystem::path& root, const json& config) {
     } else {
         editions = {{"CN", regions}, {"OS", regions}};
     }
-    json discovery{{"application", "io.xiaohua.astaps"}, {"version", "7.3.0"},
+    json discovery{{"application", protocol::entry::application}, {"version", "7.3.0"},
+                   {"binaryEntry", {{"request", "GetPlayerTokenReq"},
+                                    {"ticketSeconds", protocol::entry::lifetime.count()},
+                                    {"channels", {{"OS", protocol::entry::channel("OS")},
+                                                  {"CN", protocol::entry::channel("CN")}}}}},
                    {"editions", std::move(editions)}, {"authorization", "local-bearer"},
                    {"transport", tls ? "https" : "http"}, {"kcpLoopback", native.value("localKcp", false)}};
     return {

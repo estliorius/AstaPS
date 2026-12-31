@@ -1,7 +1,8 @@
 #include <io/xiaohua/client/session.hpp>
-#include "play.hpp"
+#include "snapshot.hpp"
 #include <io/xiaohua/kcp/local.hpp>
 #include <io/xiaohua/protocol/frame.hpp>
+#include <io/xiaohua/protocol/entry.hpp>
 #include <io/xiaohua/protocol/registry.hpp>
 #include <io/xiaohua/support/json.hpp>
 
@@ -20,7 +21,7 @@ namespace {
 using Json = nlohmann::json;
 using protocol::Frame;
 using protocol::Registry;
-constexpr auto application = "io.xiaohua.astaps";
+using protocol::entry::application;
 constexpr auto version = "7.3.0";
 constexpr auto loopback = "127.0.0.1";
 constexpr auto binary = "application/octet-stream";
@@ -76,6 +77,11 @@ public:
         client_((tls.enabled ? "https://" : "http://") + host + ":" + std::to_string(port)) {
         require(client_.is_valid(), "INVALID_ENDPOINT");
         if (tls.enabled) {
+            // The native listeners use IPv4. A Windows resolver can select
+            // ::1 first for localhost, consuming the entire connect timeout.
+            // Override only the socket address, retaining the DNS name for
+            // the HTTP Host, SNI and certificate identity checks.
+            if (host == "localhost") client_.set_hostname_addr_map({{host, loopback}});
             client_.enable_server_certificate_verification(true);
             client_.enable_server_hostname_verification(true);
             if (!tls.ca_file.empty()) client_.set_ca_cert_path(tls.ca_file);
@@ -110,7 +116,8 @@ public:
         };
         const auto result = client_.send(req);
         require(bool(result), "TRANSPORT_FAILED");
-        if (returned && result->status != 200 && req.method == "POST") {
+        if (returned && result->status != 200 &&
+            (req.method == "POST" || std::string_view(path) == "connect/scene")) {
             std::string code;
             if (result->status == 422 && bytes.size() <= 4096) {
                 auto problem = support::document(bytes, 4096);
@@ -128,7 +135,8 @@ public:
                     tag.back() == '"', "INVALID_REVISION");
             const auto end = tag.data() + tag.size() - 1;
             const auto [pos, ec] = std::from_chars(tag.data() + 1, end, *returned);
-            require(ec == std::errc{} && pos == end && *returned >= 0, "INVALID_REVISION");
+            require(ec == std::errc{} && pos == end && *returned >= 0 &&
+                    tag.substr(1, tag.size() - 2) == std::to_string(*returned), "INVALID_REVISION");
         }
         return bytes;
     }
@@ -151,7 +159,7 @@ public:
     }
 };
 
-void discover(Endpoint& node, const std::string& edition, std::string_view region, const std::string& game_host,
+std::size_t discover(Endpoint& node, const std::string& edition, std::string_view region, const std::string& game_host,
               int port, bool need_kcp, bool tls) {
     const auto data = node.api("GET", "discovery");
     require(data.at("application") == application && data.at("version") == version &&
@@ -159,14 +167,21 @@ void discover(Endpoint& node, const std::string& edition, std::string_view regio
     require(!need_kcp || data.at("kcpLoopback") == true, "KCP_UNAVAILABLE");
     const auto& editions = data.at("editions");
     require(editions.contains(edition) && editions.at(edition).is_array(), "REGION_UNAVAILABLE");
-    bool matched = false;
+    std::size_t slot = 0, index = 0;
     for (const auto& entry : editions.at(edition)) {
+        ++index;
         if (entry.at("name") != std::string(region)) continue;
-        require(!matched && entry.at("address") == game_host && entry.at("port").is_number_integer() &&
+        require(!slot && entry.at("address") == game_host && entry.at("port").is_number_integer() &&
                 entry.at("port") == port, "REGION_MISMATCH");
-        matched = true;
+        slot = index;
     }
-    require(matched, "REGION_UNAVAILABLE");
+    require(slot && slot <= INT32_MAX, "REGION_UNAVAILABLE");
+    if (!data.contains("binaryEntry")) return 0;
+    const auto& capability = data.at("binaryEntry");
+    require(capability.at("request") == "GetPlayerTokenReq" &&
+            capability.at("ticketSeconds") == protocol::entry::lifetime.count() &&
+            capability.at("channels").at(edition) == protocol::entry::channel(edition), "INCOMPATIBLE_NODE");
+    return slot;
 }
 
 struct Step { const char* request; const char* response; };
@@ -184,12 +199,48 @@ struct Handshake {
     Registry schema;
     std::uint32_t uid;
     std::uint32_t scene_token;
+    std::string ticket{};
+
+    void begin(Endpoint& game, const std::string& token, int port, bool local_kcp, std::string_view edition,
+               std::size_t slot, const Json& account) {
+        constexpr auto name = "GetPlayerTokenReq", reply = "GetPlayerTokenRsp";
+        const auto channel = protocol::entry::channel(edition);
+        const Json request{{"client_version", version}, {"auth_appid", application}, {"channel_id", channel},
+                           {"sub_channel_id", slot}, {"uid", uid}, {"account_uid", account}};
+        const auto wire = Frame{schema.id(name).value(), schema.encode("PacketHead", {{"client_sequence_id", 1}}),
+                                schema.encode(name, request)}.serialize();
+        std::string bytes;
+        if (local_kcp) {
+            const auto res = kcp::exchange(port, {token, std::nullopt, wire});
+            require(res.status == 200, "KCP_REJECTED");
+            bytes = res.body;
+        } else {
+            bytes = game.request("POST", "packet", token, wire, binary, frame_limit);
+        }
+        const auto frame = Frame::parse(bytes);
+        require(frame.opcode == schema.id(reply), "UNEXPECTED_PACKET");
+        require(schema.decode("PacketHead", frame.header).at("client_sequence_id") == 1, "SEQUENCE_MISMATCH");
+        const auto data = schema.decode(reply, frame.body);
+        require((!data.contains("retcode") || data.at("retcode") == 0) && data.at("uid") == uid &&
+                data.at("account_uid") == account && data.at("auth_appid") == application &&
+                data.at("game_biz") == application && data.at("client_version") == version &&
+                data.at("channel_id") == channel && data.at("sub_channel_id") == slot &&
+                data.at("tag").is_number_integer() && data.at("tag").get<std::int64_t>() > 0, "ENTRY_MISMATCH");
+        const auto& grant = data.at("token").get_ref<const std::string&>();
+        require(grant.size() == 70 && grant.starts_with("local.") &&
+                grant.find_first_not_of("0123456789abcdef", 6) == std::string::npos, "INVALID_ENTRY_TICKET");
+        scene_token = data.at("tag").get<std::uint32_t>();
+        ticket = grant;
+    }
+
+    std::size_t sequence(std::size_t index) const { return index + (ticket.empty() ? 1 : 2); }
 
     std::string encode(std::size_t i) const {
         const auto name = steps[i].request;
-        const Json body = i == 0 ? Json{{"client_version", version}, {"target_uid", uid}}
+        Json body = i == 0 ? Json{{"client_version", version}, {"target_uid", uid}}
                                  : Json{{"enter_scene_token", scene_token}};
-        return Frame{schema.id(name).value(), schema.encode("PacketHead", {{"client_sequence_id", i + 1}}),
+        if (i == 0 && !ticket.empty()) body["token"] = ticket;
+        return Frame{schema.id(name).value(), schema.encode("PacketHead", {{"client_sequence_id", sequence(i)}}),
                      schema.encode(name, body)}.serialize();
     }
 
@@ -198,7 +249,7 @@ struct Handshake {
         const auto name = steps[i].response;
         require(frame.opcode == schema.id(name), "UNEXPECTED_PACKET");
         const auto head = schema.decode("PacketHead", frame.header);
-        require(head.at("client_sequence_id") == i + 1, "SEQUENCE_MISMATCH");
+        require(head.at("client_sequence_id") == sequence(i), "SEQUENCE_MISMATCH");
         const auto body = schema.decode(name, frame.body);
         require(!body.contains("retcode") || body.at("retcode") == 0, "PACKET_REJECTED");
         if (i == 0)
@@ -225,30 +276,17 @@ struct Handshake {
     }
 
     void snapshot(std::string_view bytes) const {
-        std::string stamp;
+        detail::SnapshotReader frames(schema, bytes);
         for (const auto name : notifications) {
-            // 先按大端序读取长度，再交给 Frame 检查魔数、单帧上限与尾部。
-            require(bytes.size() >= 12, "INCOMPLETE_SNAPSHOT");
-            auto word = [&](std::size_t pos) -> std::uint64_t {
-                return (static_cast<unsigned char>(bytes[pos]) << 8) | static_cast<unsigned char>(bytes[pos + 1]);
-            };
-            const auto size = 12 + word(4) + (word(6) << 16) + word(8);
-            require(size <= bytes.size(), "INCOMPLETE_SNAPSHOT");
-            const auto frame = Frame::parse(bytes.substr(0, size));
-            bytes.remove_prefix(size);
-            require(frame.opcode == schema.id(name), "UNEXPECTED_NOTIFICATION");
-            const auto head = schema.decode("PacketHead", frame.header);
-            if (stamp.empty()) stamp = head.at("sent_ms").get<std::string>();
-            require(decimal(stamp) && head.at("sent_ms") == stamp);
-            const auto body = schema.decode(name, frame.body);
+            const auto body = frames.read(name);
             if (name == notifications[0] || name == notifications[1])
-                require(body.at("server_time") == stamp);
+                require(body.at("server_time") == frames.stamp());
             if (name == notifications.back())
                 require(body.at("target_uid") == uid && body.at("create_player_uid") == uid &&
                         body.at("enter_scene_token") == scene_token && positive(body.at("scene_id"), INT32_MAX),
                         "ARRIVAL_MISMATCH");
         }
-        require(bytes.empty(), "TRAILING_SNAPSHOT");
+        require(frames.empty(), "TRAILING_SNAPSHOT");
     }
 };
 Json session(std::string_view edition, std::string_view region, std::string_view host,
@@ -279,8 +317,9 @@ Json session(std::string_view edition, std::string_view region, std::string_view
         dispatch.emplace(std::string(host), dispatch_port, tls);
         game.emplace(game_host, game_port, tls);
         stage = "discovery";
-        discover(*dispatch, std::string(edition), region, game_host, game_port, false, tls.enabled);
-        discover(*game, std::string(edition), region, game_host, game_port, local_kcp, tls.enabled);
+        const auto slot = discover(*dispatch, std::string(edition), region, game_host, game_port, false, tls.enabled);
+        require(discover(*game, std::string(edition), region, game_host, game_port, local_kcp, tls.enabled) == slot,
+                "INCOMPATIBLE_NODE");
 
         stage = "login";
         const auto user = dispatch->api("POST", "login", {}, {{"username", username}, {"password", password}});
@@ -294,25 +333,32 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                 positive(user.at("expiresAt"), INT64_MAX) && user.at("expiresAt") > now);
 
         stage = "connect";
-        const Json options{{"edition", edition}, {"region", region}, {"version", version}};
         attempted = true;
-        const auto link = game->api("POST", "connect", token, options);
-        const auto matches = [&](const Json& info) {
-            return info.at("edition") == std::string(edition) && info.at("region") == std::string(region) &&
-                   info.at("version") == version && info.at("paused") == false &&
-                   positive(info.at("enterSceneToken"), UINT32_MAX) &&
-                   info.at("enterSceneToken") == link.at("enterSceneToken");
-        };
-        require(matches(link) && link.at("phase") == "connected" && link.at("next") == steps[0].request);
-
+        Handshake handshake{{}, user.at("uid").get<std::uint32_t>(), 0};
+        if (slot) {
+            handshake.begin(*game, token, game_port, local_kcp, edition, slot, user.at("accountId"));
+        } else {
+            // Preserve support for nodes predating binary entry. An invalid or
+            // mismatched capability on either node is never a reason to retry.
+            const Json options{{"edition", edition}, {"region", region}, {"version", version}};
+            const auto link = game->api("POST", "connect", token, options);
+            require(link.at("edition") == std::string(edition) && link.at("region") == std::string(region) &&
+                    link.at("version") == version && link.at("paused") == false &&
+                    positive(link.at("enterSceneToken"), UINT32_MAX) && link.at("phase") == "connected" &&
+                    link.at("next") == steps[0].request);
+            handshake.scene_token = link.at("enterSceneToken").get<std::uint32_t>();
+        }
         stage = "handshake";
-        Handshake handshake{{}, user.at("uid").get<std::uint32_t>(), link.at("enterSceneToken").get<std::uint32_t>()};
         handshake.run(*game, token, game_port, local_kcp);
-        result["packets"] = std::size(steps);
+        handshake.ticket.clear();
+        result["packets"] = std::size(steps) + (slot ? 1 : 0);
         stage = "ready";
         auto check_connection = [&] {
             const auto ready = game->api("GET", "connect", token);
-            require(matches(ready) && ready.at("phase") == "ready" && !ready.contains("next"), "CONNECTION_LOST");
+            require(ready.at("edition") == std::string(edition) && ready.at("region") == std::string(region) &&
+                    ready.at("version") == version && ready.at("paused") == false &&
+                    ready.at("enterSceneToken") == handshake.scene_token && ready.at("phase") == "ready" &&
+                    !ready.contains("next"), "CONNECTION_LOST");
         };
         check_connection();
         result["phase"] = "ready";
@@ -330,8 +376,20 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                                            &current, expected);
                 return kcp::Response{200, current, std::move(bytes)};
             };
+            auto read_scene = [&] {
+                std::int64_t current{};
+                try {
+                    auto bytes = game->request("GET", "connect/scene", token, {}, binary, snapshot_limit, &current);
+                    return kcp::Response{200, current, std::move(bytes)};
+                } catch (const Failure& problem) {
+                    // A read can fail without making the next write ambiguous.
+                    // Revoked sessions still terminate immediately.
+                    if (std::string_view(problem.code) == "UNAUTHORIZED") throw;
+                    throw detail::Rejected{problem.code};
+                }
+            };
             console->run(handshake.schema, handshake.uid, token, local_kcp ? game_port : 0, revision,
-                         post, check_connection, result);
+                         post, read_scene, check_connection, result);
         }
     } catch (const Failure& failure) {
         error = failure.code;

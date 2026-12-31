@@ -1,4 +1,6 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/bargains.hpp>
+#include <io/xiaohua/domain/devices.hpp>
 #include <io/xiaohua/domain/objectives.hpp>
 #include <io/xiaohua/domain/trials.hpp>
 #include <io/xiaohua/domain/hazards.hpp>
@@ -68,6 +70,8 @@ constexpr Section sections[] = {
     {"hazards", hazards::validate, hazards::catalog},
     {"trials", trials::validate, trials::catalog},
     {"objectives", objectives::validate, objectives::catalog},
+    {"devices", devices::validate, devices::catalog},
+    {"bargains", bargains::validate, bargains::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -114,6 +118,7 @@ struct Route {
 constexpr Route routes[] = {
     {"achievement", apply<world::apply>},
     {"avatar", avatar_action},
+    {"bargains", emit<bargains::apply>},
     {"challenge", apply<challenge::apply>},
     {"civic", apply<civic::apply>},
     {"clock", apply<navigation::apply>},
@@ -121,6 +126,7 @@ constexpr Route routes[] = {
     {"compound", apply<production::apply>},
     {"craft", apply<economy::apply>},
     {"daily", apply<economy::apply>},
+    {"devices", emit<devices::apply>},
     {"dungeon", [](const Action& a) { return dungeons::apply(a.state, a.name, a.args, a.rules); }},
     {"equipment", apply<equipment::apply>},
     {"expedition", [](const Action& a) { return expeditions::apply(a.state, a.name, a.args, a.rules, a.now); }},
@@ -232,8 +238,13 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
         throw Error("FIELD_IN_PROGRESS");
     const auto route = std::ranges::lower_bound(routes, prefix, {}, &Route::prefix);
     Signals signals;
+    // Restrict a temporary obstacle projection to actions that consume scene
+    // geometry. Never mutate the shared configuration or another player's map.
+    const bool needs_geometry = prefix == "scene" || prefix == "facilities" || prefix == "hazards" ||
+                                prefix == "field" || prefix == "waypoint";
+    const auto adjusted = needs_geometry ? devices::overlay(state, data_, now) : std::nullopt;
     if (route == std::end(routes) || route->prefix != prefix ||
-        !route->run({state, action, args, data_, now, admin, signals}))
+        !route->run({state, action, args, adjusted ? *adjusted : data_, now, admin, signals}))
         throw Error("UNKNOWN_ACTION");
     if (action == "quest.accept") objectives::accept(state, args.at("questId"), data_, now);
     hazards::after(state, action, args, data_, now);
