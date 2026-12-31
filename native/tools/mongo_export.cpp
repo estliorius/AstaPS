@@ -123,6 +123,23 @@ Json integer_map(const std::string& path, const Json& value) {
     return container(path, "object", {{"$arrayToObject", entries}});
 }
 
+Json map_marks() {
+    // Export only the values. Old map keys, extra Position fields and any
+    // plugin-specific annotations must not reach the local export.
+    Json position = Json::object();
+    for (const auto* axis : {"x", "y", "z"})
+        position[axis] = scalar(std::string("$$mark.v.position.") + axis, {"int", "long", "double"});
+    Json mark = {{"position", container("$$mark.v.position", "object", position)},
+                 {"name", scalar("$$mark.v.name", {"string"})}};
+    for (const auto* field : {"sceneId", "mapLayerId", "monsterId", "questId"})
+        mark[field] = scalar(std::string("$$mark.v.") + field);
+    for (const auto* field : {"mapMarkPointType", "mapMarkFromType"})
+        mark[field] = scalar(std::string("$$mark.v.") + field, {"int", "long", "string"});
+    const Json values = {{"$map", {{"input", {{"$objectToArray", "$mapMarks"}}}, {"as", "mark"},
+                                    {"in", container("$$mark.v", "object", mark)}}}};
+    return container("$mapMarks", "object", values, true);
+}
+
 Json projection(std::string_view name) {
     const Json references = {"int", "long", "string", "objectId"};
     Json p = {{"_id", scalar("$_id", references)}};
@@ -136,6 +153,8 @@ Json projection(std::string_view name) {
         p["headImage"] = scalar("$headImage");
         p["nameCardId"] = scalar("$nameCardId");
         p["profileFrameId"] = scalar("$profileFrameId");
+        p["mapMarks"] = map_marks();
+        p["chatEmojiIdList"] = numbers("$chatEmojiIdList", true);
         for (const auto* field : {"nameCardList", "flyCloakList", "costumeList", "traceEffectList", "weaponSkinList"})
             p[field] = numbers(std::string("$") + field, true);
         p["birthday"] = container("$birthday", "object", {{"month", scalar("$birthday.month")},

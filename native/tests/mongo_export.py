@@ -30,6 +30,10 @@ game.players.insertOne({
     _id: NumberLong("99"), accountId: "17", nickname: "测试", signature: "你好",
     profileFrameId: NumberInt(4), nameCardList: [NumberInt(6),NumberInt(7)],
     showNameCardList: canary, showAvatars: canary, flyCloakList: [NumberInt(12)],
+    chatEmojiIdList: [NumberInt(22), NumberInt(11)],
+    mapMarks: {[canary]: {sceneId: NumberInt(3), mapLayerId: NumberInt(2), name: "海边",
+                        position: {x: -3.5, y: NumberInt(0), z: 4.25, flag: canary}, secret: canary,
+                        mapMarkPointType: "MapMarkPointType_MINE", mapMarkFromType: "MapMarkFromType_NOE"}},
     birthday: {month: NumberInt(2), day: NumberInt(29), note: canary},
     properties: {"10013": NumberInt(55), "10015": NumberLong("8"), "10014": canary},
     teamManager: {currentTeamIndex: NumberInt(2), currentCharacterIndex: NumberInt(0),
@@ -99,6 +103,8 @@ def exercise(container, uri, root, exporter, astaps, original):
         assert player["_id"] == {"$numberLong": "99"}
         assert player["properties"] == {"10013": {"$numberInt": "55"}, "10015": {"$numberLong": "8"}}
         assert player["teamManager"]["teams"]["2"]["name"] == "探索"
+        assert player["mapMarks"][0]["position"]["x"] == {"$numberDouble": "-3.5"}
+        assert player["chatEmojiIdList"] == [{"$numberInt": "22"}, {"$numberInt": "11"}]
         items = [json.loads(line) for line in (target / "items.jsonl").read_text().splitlines()]
         gear = next(item for item in items if item["itemId"] == {"$numberInt": "46"})
         assert gear["locked"] is True and gear["equipCharacter"] == {"$numberInt": "20"}
@@ -106,6 +112,7 @@ def exercise(container, uri, root, exporter, astaps, original):
         assert validation["dryRun"] and not validation["published"]
         assert validation["counts"]["teams"] == validation["counts"]["balances"] == 1
         assert validation["counts"]["waypoints"] == validation["counts"]["stacks"] == 2
+        assert validation["counts"]["mapMarks"] == 1 and validation["counts"]["emojiIds"] == 2
         assert validation["skipped"]["equipmentRows"] == validation["skipped"]["trialAvatars"] == 1
         assert validation["skipped"]["emptyTeams"] == 1
         export(target, "DESTINATION_EXISTS")
@@ -164,6 +171,9 @@ game.players.updateOne({}, {$set:{transPointRewardSnapshots:{"3:9":{privateData:
     run = native("migrate", "HYBRID", "equipment.sqlite3")
     assert run["published"] and run["counts"] == dry["counts"]
     state = native("player", "show", "99")["state"]
+    assert state["profile"]["emoji"] == {"emojiIds": [22, 11], "setIds": []}
+    assert state["markers"] == [{"sceneId": 3, "layerId": 2, "name": "海边", "position": [-3.5, 0, 4.25],
+                                 "type": 3, "source": 0, "monsterId": 0, "questId": 0}]
     assert state["equipment"] == {"lastId": 1, "items": {
         "1": {"itemId": 46, "slot": 2, "avatarId": 20, "locked": True, "level": 1}}}
     assert "46" not in state["inventory"]

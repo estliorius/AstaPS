@@ -1,14 +1,11 @@
 #include "handlers.hpp"
+#include <io/xiaohua/domain/markers.hpp>
 #include <array>
 
 namespace io::xiaohua::protocol::handlers {
 namespace {
-constexpr std::array<string_view, 7> point_types = {
-    "MapMarkPointType_NPC", "MapMarkPointType_QUEST", "MapMarkPointType_SPECIAL",
-    "MapMarkPointType_MINE", "MapMarkPointType_COLLECTION", "MapMarkPointType_MONSTER",
-    "MapMarkPointType_FISH_POOL"};
-constexpr std::array<string_view, 3> sources = {
-    "MapMarkFromType_NOE", "MapMarkFromType_MONSTER", "MapMarkFromType_QUEST"};
+using domain::markers::point_types;
+using domain::markers::sources;
 
 template <std::size_t N>
 std::size_t index(const Json& value, string_view key, const std::array<string_view, N>& names) {

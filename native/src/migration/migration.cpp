@@ -1,3 +1,4 @@
+#include "fields.hpp"
 #include <io/xiaohua/migration/migration.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/domain/profile.hpp>
@@ -36,12 +37,10 @@ constexpr std::size_t record_limit = 1'000'000;
 constexpr std::size_t account_limit = 25'000;
 constexpr std::array collections{"accounts", "players", "avatars", "items"};
 
-// Never propagate parser diagnostics, database messages, input paths or record values.
-struct Failure { const char* code; };
-
-void check(bool condition, const char* code) {
-    if (!condition) throw Failure{code};
-}
+using detail::check;
+using detail::Failure;
+using detail::field;
+using detail::integer;
 
 struct Report {
     const char* collection = "input";
@@ -50,7 +49,7 @@ struct Report {
     std::size_t teams = 0, default_teams = 0, waypoints = 0, balances = 0;
     std::size_t skipped_equipment = 0, trial = 0, empty_teams = 0, extra_fields = 0, other_properties = 0;
     std::optional<std::size_t> imported_equipment;
-    std::size_t unlocks = 0, selections = 0;
+    std::size_t unlocks = 0, selections = 0, markers = 0, emojis = 0;
     std::size_t skills = 0, talents = 0, claims = 0, assumed_claims = 0;
 
     void fields(const Json& row, std::initializer_list<std::string_view> allowed) {
@@ -71,6 +70,8 @@ struct Report {
                                             "social", "quests", "achievements", "combat", "otherRewardHistory",
                                             "shopLimits", "otherCollections"}},
                     {"accountsRequireResetAndEnable", true}};
+        if (markers) out["counts"]["mapMarks"] = markers;
+        if (emojis) out["counts"]["emojiIds"] = emojis;
         if (unlocks) out["counts"]["cosmeticUnlocks"] = unlocks;
         if (selections) out["counts"]["avatarCosmetics"] = selections;
         if (skills) out["counts"]["skillLevels"] = skills;
@@ -116,24 +117,6 @@ void read_rows(const fs::path& directory, const char* name, Report& report, Visi
         visit(row);
         if (input.eof()) break;
     }
-}
-
-// Relaxed JSON integers and canonical MongoDB Extended JSON int32/int64.
-// Parse directly into the Java field width. Never round via double or wrap unsigned values.
-Id integer(const Json& value, Id minimum = 0, Id maximum = INT32_MAX) {
-    if (!value.is_object()) return static_cast<Id>(domain::number(value, minimum, maximum));
-    check(value.size() == 1 && (value.contains("$numberInt") || value.contains("$numberLong")) &&
-          value.begin()->is_string(), "INVALID_INTEGER");
-    const auto& str = value.begin()->get_ref<const std::string&>();
-    Id id{};
-    const auto [end, ec] = std::from_chars(str.data(), str.data() + str.size(), id);
-    check(ec == std::errc{} && end == str.data() + str.size() && id >= minimum && id <= maximum &&
-          str == std::to_string(id), "INVALID_INTEGER");
-    return id;
-}
-
-Id field(const Json& row, std::string_view key, Id fallback = 0) {
-    return row.contains(key) ? integer(row.at(key)) : fallback;
 }
 
 std::string reference(const Json& id) {
@@ -531,7 +514,7 @@ Accounts read_export(const fs::path& directory, Report& report, ItemTypes types)
         report.fields(row, {"_id", "accountId", "nickname", "signature", "headImage", "nameCardId", "properties",
                             "profileFrameId", "nameCardList", "flyCloakList", "costumeList", "traceEffectList",
                             "weaponSkinList", "birthday", "teamManager", "unlockedScenePoints", "pendingTransPointRewards",
-                            "transPointRewardSnapshots", "forceLockedScenePoints"});
+                            "transPointRewardSnapshots", "forceLockedScenePoints", "mapMarks", "chatEmojiIdList"});
         auto it = accounts.find(reference(row.at("accountId")));
         check(it != accounts.end(), "UNKNOWN_ACCOUNT");
         auto& account = it->second;
@@ -548,6 +531,10 @@ Accounts read_export(const fs::path& directory, Report& report, ItemTypes types)
         for (const auto id : player.virtual_items) types.observe(id, false);
         teams(row, state.at("world"), report);
         waypoints(row, state.at("world"), report);
+        detail::preferences(row, state);
+        if (state.contains("markers")) report.markers += state.at("markers").size();
+        if (state.at("profile").contains("emoji"))
+            report.emojis += state.at("profile").at("emoji").at("emojiIds").size();
         project(player, state, bytes);
         ++report.players;
     });

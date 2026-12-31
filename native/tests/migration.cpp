@@ -140,6 +140,57 @@ Json equipment_rules() {
         {"501", {{"slot", 1}}}, {"502", {{"slot", 1}}}, {"503", {{"slot", 2}}}}}}}};
 }
 
+void imported_preferences() {
+    Fixture f;
+    const Json mark = Json::parse(R"({
+        "sceneId":3,"mapLayerId":1,"name":"山顶","questId":48,
+        "mapMarkPointType":"MapMarkPointType_SPECIAL","mapMarkFromType":"MapMarkFromType_QUEST",
+        "position":{"x":{"$numberDouble":"-5.25"},"y":{"$numberInt":"-1"},"z":4.5,"note":"not-for-logs"}
+    })");
+    Json row = {{"_id", 99}, {"accountId", "17"}, {"chatEmojiIdList", {7, 1}},
+                {"mapMarks", {{"old-key", mark}, {"other", mark}}}};
+    row["mapMarks"]["other"]["mapLayerId"] = 2;
+    row["mapMarks"]["other"]["mapMarkPointType"] = 3;
+    write(f.players, row.dump());
+    const auto dry = import_records(f.input);
+    require(dry.at("ok") && dry.at("counts").at("mapMarks") == 2 && dry.at("counts").at("emojiIds") == 2);
+    const auto result = import_records(f.input, f.target);
+    require(result.at("published") && result.at("counts") == dry.at("counts"));
+    Repository db(f.target);
+    const auto state = db.load_player(99)->state;
+    require(state.at("profile").at("emoji").at("emojiIds") == Json::array({7, 1}));
+    const auto& marks = state.at("markers");
+    require(marks.size() == 2 && marks.at(1).at("layerId") == 2 && marks.at(1).at("type") == 3);
+    require(marks.at(0).at("name") == "山顶" && marks.at(0).at("position") == Json::array({-5.25, -1, 4.5}));
+    require(marks.at(0).at("source") == 2 && marks.at(0).at("type") == 2 && marks.at(0).at("questId") == 48);
+    require(state.dump().find("not-for-logs") == std::string::npos);
+
+    Fixture bad;
+    row["mapMarks"] = Json::array({mark, mark});
+    row["mapMarks"][1]["position"]["x"] = -5.9;
+    write(bad.players, row.dump());
+    bad.rejects("INVALID_MAP_MARKS");
+    row["mapMarks"] = Json::array({mark});
+    auto& first = row["mapMarks"][0];
+    first["mapMarkPointType"] = "not-for-logs";
+    write(bad.players, row.dump());
+    bad.rejects("INVALID_MAP_TYPE");
+    first = mark;
+    first["position"]["z"] = {{"$numberDouble", "Infinity"}};
+    write(bad.players, row.dump());
+    bad.rejects("INVALID_MAP_COORDINATE");
+    first["position"]["z"] = -1000001;
+    write(bad.players, row.dump());
+    bad.rejects("INVALID_MAP_MARKS");
+    row["mapMarks"] = nullptr;
+    row["chatEmojiIdList"] = {8, 8};
+    write(bad.players, row.dump());
+    bad.rejects("INVALID_EMOJI_LIST");
+    row["chatEmojiIdList"] = nullptr;
+    write(bad.players, row.dump());
+    require(import_records(bad.input).at("ok"));
+}
+
 void imported_training() {
     Fixture f;
     write(f.avatars, R"({"_id":"1","ownerId":99,"avatarId":7,"trialAvatarId":0,"fetterLevel":4,)"
@@ -391,7 +442,8 @@ int main() {
     try {
         round_trip();
         imported_appearance();
-    imported_training();
+        imported_preferences();
+        imported_training();
         equipment_round_trip();
         equipment_rejections();
         rejection_cases();

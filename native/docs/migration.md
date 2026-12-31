@@ -1,6 +1,6 @@
 # 从 Java 版 MongoDB 离线迁移到 SQLite
 
-`astaps migrate` 从本地四个 JSON Lines 文件迁移账号、玩家资料、货币和背包中的堆叠物品、常驻角色、队伍及已解锁的传送点。显式配置型号和槽位后还可以[迁移装备](#可选的装备迁移)。**这是一部分游戏进度，不能用导出文件代替完整备份。** 请先让旧服停止写入，保留可回滚的 MongoDB 一致性备份。先在独立目录试迁，核对预演报告和玩家存档，再切换服务。
+`astaps migrate` 从本地四个 JSON Lines 文件迁移账号、玩家资料、货币和背包中的堆叠物品、常驻角色、队伍、已解锁的传送点、个人地图标记和收藏表情。显式配置型号和槽位后还可以[迁移装备](#可选的装备迁移)。**这是一部分游戏进度，不能用导出文件代替完整备份。** 请先让旧服停止写入，保留可回滚的 MongoDB 一致性备份。先在独立目录试迁，核对预演报告和玩家存档，再切换服务。
 
 ## 1. 从同一份快照导出
 
@@ -13,7 +13,7 @@ mkdir export
 mongoexport --db grasscutter --collection accounts --jsonFormat=canonical \
   --fields '_id,username,reservedPlayerId' --out export/accounts.jsonl
 mongoexport --db grasscutter --collection players --jsonFormat=canonical \
-  --fields '_id,accountId,nickname,signature,headImage,nameCardId,profileFrameId,nameCardList,costumeList,flyCloakList,traceEffectList,weaponSkinList,birthday,properties,teamManager,unlockedScenePoints,forceLockedScenePoints,pendingTransPointRewards,transPointRewardSnapshots' \
+  --fields '_id,accountId,nickname,signature,headImage,nameCardId,profileFrameId,nameCardList,costumeList,flyCloakList,traceEffectList,weaponSkinList,mapMarks,chatEmojiIdList,birthday,properties,teamManager,unlockedScenePoints,forceLockedScenePoints,pendingTransPointRewards,transPointRewardSnapshots' \
   --out export/players.jsonl
 mongoexport --db grasscutter --collection avatars --jsonFormat=canonical \
   --fields '_id,ownerId,avatarId,trialAvatarId,bornTime,level,exp,promoteLevel,fetterLevel,fetterExp,flyCloak,costume,traceEffect,weaponSkinId,skillLevelMap,talentIdList,rewardedFetterLevels' \
@@ -23,7 +23,7 @@ mongoexport --db grasscutter --collection items --jsonFormat=canonical \
   --out export/items.jsonl
 ```
 
-请保留完整的字段清单，包括区分装备和试用角色的 `level`、`trialAvatarId`。用户名、昵称、生日和签名都可能含个人信息，按敏感数据保护导出目录。不要导出密码、邮箱、IP 地址、会话、密钥、令牌或权限。迁移器只投影指定字段，额外的顶层字段只计数，不进入新库或诊断。
+请保留完整的字段清单，包括区分装备和试用角色的 `level`、`trialAvatarId`。用户名、昵称、生日、地图标记名和签名都可能含个人信息，按敏感数据保护导出目录。不要导出密码、邮箱、IP 地址、会话、密钥、令牌或权限。迁移器只投影指定字段，额外的顶层字段只计数，不进入新库或诊断。手动使用 `mongoexport` 时会导出所选字段内的整个子文档。如果插件在地图标记或其他对象内保存了额外信息，建议改用[只读工具](mongo-export.md)在 MongoDB 端按字段筛选。
 
 目录中只允许这四个普通文件，空集合也要有对应的空文件。`accounts` 至少有一条记录。使用 UTF-8，每行一个完整对象，不加空行，不用 `--jsonArray` 或 `--pretty`。支持 LF、CRLF 和无末尾换行。整数可用 JSON 整数、`{"$numberInt":"42"}` 或 `{"$numberLong":"42"}`，不会经浮点数转换。对象标识符支持 `{"$oid":"0123456789abcdef01234567"}`。拒绝重复键、过深嵌套、非法 UTF-8、符号链接文件和超限数据。
 
@@ -79,6 +79,8 @@ astaps --config=config.json migrate export astaps.sqlite3 --json
 | 技能和天赋 | 按编号保留至多 128 个技能等级、64 个已解锁的天赋，等级范围 1 至 255。若非空，报告在 `counts.skillLevels` 和 `counts.talents` 中列出条目数。启用[训练规则](progression.md#角色技能天赋和好感)时请核对天赋顺序。 |
 | 好感奖励 | 存在 `rewardedFetterLevels` 数组时，保留领取过的等级，已领数量记入 `counts.friendshipClaims`。缺失或为 null 且好感等级大于 1 时，设置 `fetterRewardFloor`，不再发放当前和此前等级的奖励。这类角色数记入 `counts.unknownFriendshipHistories`。无记录的计数项省略。 |
 | 解锁和外观 | 保留 `profileFrameId`、已解锁的名片和四类外观列表，以及常驻角色的 `flyCloak`、`costume`、`traceEffect`、`weaponSkinId` 选择。选中的非零外观会并入对应列表，每类最多 4096 个，单个源列表中重复的编号会导致整批拒绝。仅保留数字，好友展示仍为私密。若有导入，报告的 `counts.cosmeticUnlocks` 为写入解锁列表的编号数，`counts.avatarCosmetics` 为常驻角色选中的非零外观数。 |
+| 地图标记 | `mapMarks` 可以是手工导出的对象或只读工具导出的数组。忽略旧键，按场景、图层及向零取整后的 X、Z 识别同一位置。保留名称、坐标、类型、来源、任务与目标编号。坐标支持 JSON 数值和 MongoDB 的 `$numberInt`、`$numberLong`、`$numberDouble`，每轴必须有限且绝对值不超过 1000000。最多 150 个标记。位置重复、无效类型或坐标会中止迁移。导入数量记入 `counts.mapMarks`。 |
+| 收藏表情 | 按原始顺序保留 `chatEmojiIdList`，最多 100 个不重复的正整数编号，分组列表初始为空。条目数记入 `counts.emojiIds`。不导入任何聊天内容。 |
 | 队伍 | 读取 `teamManager.teams` 中的名称和角色顺序。`currentTeamIndex` 是队伍编号，`currentCharacterIndex` 从 0 开始。忽略空槽并计入 `skipped.emptyTeams`。未指定队伍时选编号最小的非空队，未指定成员时选首位。有角色但没有非空队伍时，取最小角色 ID 创建一队。 |
 | 传送点 | 读取 `unlockedScenePoints`，把未知解锁时间和已结算标记写为 0，避免再次发奖。须在新服规则中存在对应场景和点位才可传送。探索度在下次新解锁时重算。旧服有强制锁定点、待结算奖励或奖励快照时拒绝迁移，先在旧服核查锁定条件和发奖流水。 |
 

@@ -2,12 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <tuple>
 
 namespace io::xiaohua::domain::markers {
 namespace {
-constexpr std::size_t limit = 150;
-
 Json normalize(const Json& value) {
     if (!value.is_object() || !value.contains("sceneId") || !value.contains("position")) throw Error("INVALID_MARK");
     for (const auto& [key, ignored] : value.items()) {
@@ -41,6 +40,18 @@ auto key(const Json& mark) {
                       static_cast<int>(pos.at(0).get<double>()), static_cast<int>(pos.at(2).get<double>())};
 }
 } // namespace
+
+Json normalized_list(const Json& marks) {
+    if (!marks.is_array() || marks.size() > limit) throw Error("INVALID_MAP");
+    std::set<decltype(key(marks))> seen;
+    auto list = Json::array();
+    for (const auto& raw : marks) {
+        auto mark = normalize(raw);
+        if (!seen.insert(key(mark)).second) throw Error("MARK_EXISTS");
+        list.push_back(std::move(mark));
+    }
+    return list;
+}
 
 bool apply(Json& state, std::string_view action, const Json& args) {
     const bool add = action == "map.add";
