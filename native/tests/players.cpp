@@ -55,4 +55,26 @@ int main() {
     check(smaller.state.at("inventory").at("7") == 4);
     rejects<domain::Error>([&]{ players.execute(uid, "inventory.discard", {{"items",{{"7",-1}}}}); });
     rejects<domain::Error>([&]{ players.execute(uid, "inventory.take", {{"items",{{"7",1}}}}); });
+
+    // A failed sub-operation permanently closes the staging area. Neither
+    // catching the error nor abandoning a reply may commit a partial change.
+    {
+        domain::Players::Transaction tx(players, uid, smaller.version);
+        tx.apply("inventory.discard", {{"items", {{"7", 1}}}});
+        rejects<domain::Error>([&]{ tx.apply("inventory.discard", {{"items", {{"7", 9}}}}); });
+        rejects<domain::Error>([&]{ tx.commit(); });
+    }
+    {
+        domain::Players::Transaction abandoned(players, uid, smaller.version);
+        abandoned.apply("profile.update", {{"nickname", "pending"}});
+    }
+    check(players.get(uid).state == smaller.state);
+    domain::Players::Transaction winner(players, uid, smaller.version);
+    domain::Players::Transaction late(players, uid, smaller.version);
+    winner.apply("profile.update", {{"nickname", "winner"}});
+    late.apply("profile.update", {{"nickname", "late"}});
+    check(winner.commit().version == smaller.version + 1);
+    rejects<domain::Error>([&]{ winner.commit(); });
+    rejects<storage::Conflict>([&]{ late.commit(); });
+    check(players.get(uid).state.at("profile").at("nickname") == "winner");
 }

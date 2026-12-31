@@ -79,7 +79,7 @@ Players::Players(storage::Repository& repository, Json rules)
     : Players(repository, Rules(std::move(rules))) {}
 
 Players::Players(storage::Repository& repository, Rules rules)
-    : repository_(repository), rules_(std::move(rules)) {}
+    : repository_(repository), rules_(std::move(rules)), catalog_(rules_.catalog()) {}
 
 storage::Player Players::get(std::int32_t uid) const {
     if (auto record = repository_.load_player(uid)) {
@@ -90,42 +90,60 @@ storage::Player Players::get(std::int32_t uid) const {
     return {uid, 0, initial(uid)};
 }
 
+Players::Transaction::Transaction(Players& players, std::int32_t uid, std::int64_t revision)
+    : players_(players), player_(players.get(uid)), now_(timestamp()) {
+    if (player_.version != revision) throw storage::Conflict("stale version");
+}
+
+const Json& Players::Transaction::apply(std::string_view action, const Json& args) {
+    if (closed_) throw Error("TRANSACTION_CLOSED");
+    closed_ = true;
+    if (++count_ > 32) throw Error("INVALID_BATCH");
+    players_.rules_.apply(player_.state, action, args, now_, false);
+    closed_ = false;
+    return state();
+}
+
+const Json& Players::Transaction::apply_many(std::string_view action, const Json& args_array) {
+    if (!args_array.is_array() || args_array.empty() || args_array.size() > 32) {
+        closed_ = true;
+        throw Error("INVALID_BATCH");
+    }
+    for (const auto& args : args_array) apply(action, args);
+    return state();
+}
+
+storage::Player Players::Transaction::commit() {
+    if (closed_ || !count_) throw Error("TRANSACTION_CLOSED");
+    closed_ = true;
+    return players_.repository_.save_player(player_.uid, player_.version, player_.state);
+}
+
 storage::Player Players::execute(std::int32_t uid, std::string_view action, const Json& args,
                                  std::optional<std::int64_t> revision) {
-    return apply(uid, action, args, revision, false);
+    if (!revision) return apply(uid, action, args, false);
+    Transaction transaction(*this, uid, *revision);
+    transaction.apply(action, args);
+    return transaction.commit();
 }
 
 storage::Player Players::execute_many(std::int32_t uid, std::string_view action, const Json& args_array,
-                                       std::int64_t revision) {
-    if (!args_array.is_array() || args_array.empty() || args_array.size() > 32) throw Error("INVALID_BATCH");
-    auto player = get(uid);
-    if (player.version != revision) throw storage::Conflict("stale version");
-    const auto now = timestamp();
-    for (const auto& args : args_array) rules_.apply(player.state, action, args, now, false);
-    return repository_.save_player(uid, revision, player.state);
+                                      std::int64_t revision) {
+    Transaction transaction(*this, uid, revision);
+    transaction.apply_many(action, args_array);
+    return transaction.commit();
 }
 
 storage::Player Players::administer(std::int32_t uid, std::string_view action, const Json& args) {
-    return apply(uid, action, args, std::nullopt, true);
+    return apply(uid, action, args, true);
 }
 
-storage::Player Players::apply(std::int32_t uid, std::string_view action, const Json& args,
-                               std::optional<std::int64_t> revision, bool admin) {
+storage::Player Players::apply(std::int32_t uid, std::string_view action, const Json& args, bool admin) {
     const auto now = timestamp();
-    auto edit = [&](Json& state) {
+    return repository_.update_player(uid, [&](Json& state) {
         if (state.empty()) state = initial(uid);
         check_record(state);
         rules_.apply(state, action, args, now, admin);
-    };
-    if (!revision) return repository_.update_player(uid, edit);
-    // Do not retry a client-supplied revision. A retry must never spend twice.
-    auto player = get(uid);
-    if (player.version != *revision) throw storage::Conflict("stale version");
-    edit(player.state);
-    return repository_.save_player(uid, player.version, player.state);
-}
-
-Json Players::catalog() const {
-    return rules_.catalog();
+    });
 }
 } // namespace io::xiaohua::domain

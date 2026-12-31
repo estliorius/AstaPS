@@ -57,21 +57,22 @@ struct Context {
     const Json& in;
     std::optional<std::int64_t> version;
 
+    std::optional<domain::Players::Transaction> transaction;
+
     void self(string_view field) const {
         if (in.contains(field) && in.at(field) != uid) throw Error("UID_MISMATCH");
     }
 
     Json read() {
+        if (transaction) return transaction->state();
         auto player = players.get(uid);
         version = player.version;
         return std::move(player.state);
     }
 
-    Json change(string_view action, const Json& args) {
-        auto player = args.is_array() ? players.execute_many(uid, action, args, expected.value())
-                                      : players.execute(uid, action, args, expected.value());
-        version = player.version;
-        return std::move(player.state);
+    const Json& change(string_view action, const Json& args) {
+        if (!transaction) throw Error("REVISION_REQUIRED");
+        return args.is_array() ? transaction->apply_many(action, args) : transaction->apply(action, args);
     }
 };
 
@@ -158,7 +159,7 @@ Json update_mail(Context& ctx) {
         return {{"mail_id_list", ids}};
     }
     const bool claim = ctx.request == "GetMailItemReq";
-    const auto state = ctx.change(claim ? "mail.claim" : "mail.read", args);
+    const auto& state = ctx.change(claim ? "mail.claim" : "mail.read", args);
     Json out = Json::object();
     if (claim) out["mail_id_list"] = ids;
     const auto& mailbox = state.at("mail");
@@ -190,7 +191,7 @@ Json discard(Context& ctx) {
 }
 
 Json daily(Context& ctx) {
-    const auto catalog = ctx.players.catalog();
+    const auto& catalog = ctx.players.catalog();
     ctx.change("daily.claim", Json::object());
     return {{"item_list", item_list(catalog.at("economy").at("daily"))}};
 }
@@ -198,7 +199,7 @@ Json daily(Context& ctx) {
 Json combine(Context& ctx) {
     const auto recipe = id(ctx.in, "combine_id");
     const auto count = domain::number(ctx.in.value("combine_count", Json(0)), 1, 10000);
-    const auto catalog = ctx.players.catalog();
+    const auto& catalog = ctx.players.catalog();
     const auto& recipes = catalog.at("economy").at("recipes");
     const auto key = std::to_string(recipe);
     if (!recipes.contains(key)) throw Error("UNKNOWN_OFFER");
@@ -248,7 +249,7 @@ Json shop(Context& ctx) {
                  : section(ctx.in, "shop_type") != shop_type)
         throw Error("UNKNOWN_SHOP");
 
-    const auto catalog = ctx.players.catalog();
+    const auto& catalog = ctx.players.catalog();
     const auto state = ctx.read();
     const auto now = milliseconds_now() / 1000;
     Json listing{{"shop_type", shop_type}};
@@ -268,7 +269,7 @@ Json shop(Context& ctx) {
 Json purchase(Context& ctx) {
     if (section(ctx.in, "shop_type") != shop_type) throw Error("UNKNOWN_SHOP");
     const bool multiple = ctx.request == "BatchBuyGoodsReq";
-    const auto catalog = ctx.players.catalog();
+    const auto& catalog = ctx.players.catalog();
     const auto& offers = catalog.at("economy").at("shop");
     auto args = Json::array();
     std::set<std::int32_t> unique;
@@ -285,7 +286,7 @@ Json purchase(Context& ctx) {
         add(ctx.in);
     }
 
-    const auto state = ctx.change("shop.buy", args);
+    const auto& state = ctx.change("shop.buy", args);
     const auto now = milliseconds_now() / 1000;
     Json out{{"shop_type", shop_type}};
     for (const auto& buy : args) {
@@ -306,7 +307,7 @@ Json scene_points(Context& ctx) {
     ctx.self("belong_uid");
     const auto scene = id(ctx.in, "scene_id");
     const auto key = std::to_string(scene);
-    const auto catalog = ctx.players.catalog();
+    const auto& catalog = ctx.players.catalog();
     const auto& scenes = section(catalog.at("world"), "scenes");
     if (!scenes.contains(key)) throw Error("UNKNOWN_SCENE");
     const auto state = ctx.read();
@@ -358,7 +359,7 @@ Json setup_team(Context& ctx) {
     if (!guids.is_array() || guids.empty() || guids.size() > 4) throw Error("INVALID_TEAM_SIZE");
     Json members = Json::array();
     for (const auto& guid : guids) members.push_back(identifier(guid.get_ref<const std::string&>()));
-    const auto state = ctx.change("team.set", {{"teamId", team}, {"avatarIds", members}});
+    const auto& state = ctx.change("team.set", {{"teamId", team}, {"avatarIds", members}});
     return {{"team_id", team}, {"avatar_team_guid_list", guids},
             {"cur_avatar_guid", state.at("world").at("activeAvatarId")}};
 }
@@ -371,14 +372,14 @@ Json rename_team(Context& ctx) {
 }
 
 Json select_team(Context& ctx) {
-    const auto state = ctx.change("team.select", {{"teamId", id(ctx.in, "team_id")}});
+    const auto& state = ctx.change("team.select", {{"teamId", id(ctx.in, "team_id")}});
     return {{"cur_team_id", state.at("world").at("activeTeamId")}};
 }
 
 Json switch_avatar(Context& ctx) {
     if (ctx.in.contains("move_pos") || ctx.in.contains("skill_id")) throw Error("UNSUPPORTED_AVATAR_ACTION");
     const auto member = identifier(ctx.in.value("guid", ""));
-    const auto state = ctx.change("team.switch", {{"avatarId", member}});
+    const auto& state = ctx.change("team.switch", {{"avatarId", member}});
     return {{"cur_guid", state.at("world").at("activeAvatarId")}};
 }
 
@@ -442,10 +443,18 @@ Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional
     if (!is_social && route->mutates && !revision) throw Error("REVISION_REQUIRED");
     const auto response_name = is_social ? extra->response : route->response;
     const auto opcode = registry_.id(response_name).value();
-    Context ctx{players_, uid, revision, name, input, {}};
+    Context ctx{players_, uid, revision, name, input, {}, {}};
+    if (!is_social && route->mutates) {
+        ctx.transaction.emplace(players_, uid, revision.value());
+        ctx.version = revision;
+    }
     const auto response = is_social ? extra->handler(*social_, uid, input) : route->handler(ctx);
     const auto header = registry_.encode("PacketHead", {{"client_sequence_id", head.value("client_sequence_id", 0U)},
                                                          {"sent_ms", std::to_string(milliseconds_now())}});
-    return {{opcode, header, registry_.encode(response_name, response)}, ctx.version};
+    // A projection error (including a too-large protobuf reply) must never
+    // charge a player for an operation reported as unsuccessful.
+    Frame frame{opcode, header, registry_.encode(response_name, response)};
+    if (ctx.transaction) ctx.version = ctx.transaction->commit().version;
+    return {std::move(frame), ctx.version};
 }
 } // namespace io::xiaohua::protocol

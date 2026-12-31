@@ -339,6 +339,35 @@ class Native(unittest.TestCase):
             self.assertNotEqual(execute(a,7002,"friend.request")[0],200)
             self.assertEqual(self.call(path,token=a)[2]["data"]["friends"],[])
 
+    def test_batch_commits_once_or_not_at_all(self):
+        self.create_user()
+        self.config["native"]["rules"] = "events.json"
+        shutil.copyfile(SOURCE / "native/examples/events.json", self.root / "events.json")
+        self.save()
+        with self.running():
+            token = self.login()
+            path = "/api/v1/actions/batch"
+            actions = [
+                {"action": "daily.claim"},
+                {"action": "quest.accept", "args": {"questId": 1}},
+                {"action": "shop.buy", "args": {"id": 11, "count": 2}},
+            ]
+            def post(entries, expected=0):
+                return self.call(path, {"actions": entries}, token=token, headers={"If-Match": f'"{expected}"'})
+
+            self.assertEqual(self.call(path, {"actions": actions}, token=token)[0], 428)
+            for invalid in ([], actions * 11, actions + [{"action": "daily.claim"}],
+                            actions + [{"action": "profile.update", "version": 0}]):
+                self.assertEqual(post(invalid)[0], 422)
+            self.assertEqual(post(actions + [{"action": "inventory.give", "args": {"items": {"17": 1}}}])[0], 403)
+            self.assertEqual(self.call("/api/v1/player", token=token)[2]["data"]["version"], 0)
+            code, headers, body = post(actions)
+            self.assertEqual((code, headers["ETag"], body["data"]["version"]), (200, '"1"', 1))
+            self.assertEqual(body["data"]["state"]["inventory"], {"102": 4})
+            self.assertEqual(body["data"]["state"]["world"]["quests"]["1"]["progress"], 2)
+            self.assertEqual(post(actions)[0], 409)
+        self.assertEqual(self.cli("player", "show", "7001")["version"], 1)
+
     def test_rules_progression_and_offline_orders(self):
         self.create_user()
         rules = {}

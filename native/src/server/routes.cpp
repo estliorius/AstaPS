@@ -74,6 +74,36 @@ std::optional<std::int64_t> revision(const Request& request) {
     return result;
 }
 
+storage::Player transact(domain::Players& players, std::int32_t uid, const Request& request) {
+    const auto body = input(request);
+    auto version = revision(request);
+    if (body.contains("version")) {
+        const auto supplied = domain::number(body.at("version"), 0, INT64_MAX - 1);
+        if (version && supplied != *version) throw domain::Error("INVALID_REVISION");
+        version = supplied;
+    }
+    if (!version) throw domain::Error("REVISION_REQUIRED");
+    domain::Players::Transaction pending(players, uid, *version);
+    const auto stage = [&](const Json& action, bool nested) {
+        if (!action.is_object() || !action.contains("action")) throw domain::Error("INVALID_PARAMETERS");
+        for (const auto& [key, value] : action.items()) {
+            if (key != "action" && key != "args" && (nested || key != "version"))
+                throw domain::Error("INVALID_PARAMETERS");
+        }
+        pending.apply(action.at("action").get_ref<const std::string&>(), action.value("args", Json::object()));
+    };
+    if (request.path == "/api/v1/actions/batch") {
+        if (!body.contains("actions") || body.size() != 1u + body.contains("version"))
+            throw domain::Error("INVALID_BATCH");
+        const auto& list = body.at("actions");
+        if (!list.is_array() || list.empty() || list.size() > 32) throw domain::Error("INVALID_BATCH");
+        for (const auto& action : list) stage(action, true);
+    } else {
+        stage(body, false);
+    }
+    return pending.commit();
+}
+
 } // namespace
 
 bool Admission::accept(const std::string& peer, Clock::time_point now) {
@@ -155,24 +185,9 @@ bool Node::player_route(const Request& request, Response& response) {
     } else if (request.method == "GET" && request.path == "/api/v1/catalog") {
         authenticate(request);
         success(response, players_->catalog());
-    } else if (request.method == "POST" && request.path == "/api/v1/actions") {
-        const auto account = authenticate(request);
-        auto body = input(request);
-        auto version = revision(request);
-        if (body.contains("version")) {
-            const auto supplied = domain::number(body.at("version"), 0, INT64_MAX - 1);
-            if (version && supplied != *version) throw domain::Error("INVALID_REVISION");
-            version = supplied;
-        }
-        if (!version) {
-            error(response, 428, "REVISION_REQUIRED");
-            return true;
-        }
-        for (const auto& [key, value] : body.items()) {
-            if (key != "action" && key != "args" && key != "version") throw domain::Error("INVALID_PARAMETERS");
-        }
-        auto player = players_->execute(account.uid, body.at("action").get<std::string>(),
-                                        body.value("args", Json::object()), version);
+    } else if (request.method == "POST" &&
+               (request.path == "/api/v1/actions" || request.path == "/api/v1/actions/batch")) {
+        auto player = transact(*players_, authenticate(request).uid, request);
         ++counters_.mutations;
         send_record(response, player);
     } else if (request.method == "GET" && request.path == "/api/v1/protocol") {
@@ -207,8 +222,8 @@ void Node::handle(Role role, const Request& request, Response& response) {
             if (options_.registration) endpoints.push_back("/api/v1/register");
         }
         if (options_.has_game()) {
-            for (auto route : {"/api/v1/player", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions", "/api/v1/packet",
-                               "/api/v1/protocol"}) endpoints.push_back(route);
+            for (auto route : {"/api/v1/player", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
+                               "/api/v1/actions/batch", "/api/v1/packet", "/api/v1/protocol"}) endpoints.push_back(route);
         }
         success(response, {{"server", "io.xiaohua.astaps"}, {"endpoints", std::move(endpoints)}});
         return;
