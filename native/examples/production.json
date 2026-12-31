@@ -1,6 +1,11 @@
 {
   "production": {
     "queueLevels": [1, 5, 10, 15],
+    "compounds": {
+      "31": {"groupId": 1, "seconds": 10, "maxCount": 5, "cost": {"201": 2}, "items": {"202": 1}},
+      "32": {"groupId": 1, "seconds": 20, "maxCount": 3, "cost": {"201": 1}, "items": {"202": 2}},
+      "33": {"groupId": 2, "seconds": 30, "maxCount": 4, "minLevel": 3, "cost": {"201": 3}, "items": {"203": 1}}
+    },
     "recipes": {
       "1": {
         "seconds": 10,

@@ -1,3 +1,5 @@
+#include "quantities.hpp"
+#include <io/xiaohua/domain/compounds.hpp>
 #include <io/xiaohua/domain/production.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 
@@ -23,19 +25,7 @@ const Json& levels(const Json& config) {
     return config.contains("queueLevels") ? config.at("queueLevels") : default_levels;
 }
 
-// The same bounds apply to live recipes and persisted per-unit snapshots.
-// No current stack or slot limit is applied to already purchased inputs.
-Json total(const Json& units, std::int64_t count) {
-    if (!units.is_object() || units.size() > 128) throw Error("INVALID_ITEMS");
-    Json result = Json::object();
-    for (const auto& [id, amount] : units.items()) {
-        identifier(id);
-        const auto quantity = count * positive(amount);
-        if (quantity > INT32_MAX) throw Error("STACK_LIMIT");
-        result[id] = quantity;
-    }
-    return result;
-}
+using quantities::total;
 
 void check_time(std::int64_t start, std::int64_t seconds, std::int64_t count) {
     if (seconds > (max_time - start) / count) throw Error("INVALID_TIME");
@@ -181,7 +171,8 @@ void settle(Json& state, Json& queue, const Json& args, const Json& rules, std::
 void validate(const Json& rules) {
     if (!rules.is_object()) throw Error("INVALID_RULES");
     const auto& config = section(rules, "production");
-    fields(config, {}, {"queueLevels", "recipes"});
+    fields(config, {}, {"queueLevels", "recipes", "compounds"});
+    compounds::validate(rules);
     const auto& thresholds = levels(config);
     if (!thresholds.is_array() || thresholds.empty() || thresholds.size() > max_queues) {
         throw Error("INVALID_QUEUE_LEVELS");
@@ -198,7 +189,9 @@ void validate(const Json& rules) {
 
 Json catalog(const Json& rules) {
     const auto& config = section(rules, "production");
-    return {{"queueLevels", levels(config)}, {"recipes", section(config, "recipes")}};
+    Json result{{"queueLevels", levels(config)}, {"recipes", section(config, "recipes")}};
+    if (config.contains("compounds")) result["compounds"] = config.at("compounds");
+    return result;
 }
 
 Json orders(const Json& state, std::int64_t now) {
@@ -212,6 +205,7 @@ Json orders(const Json& state, std::int64_t now) {
 
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules,
            std::int64_t now, bool /*admin*/) {
+    if (compounds::apply(state, action, args, rules, now)) return true;
     if (action != "forge.start" && action != "forge.claim" && action != "forge.cancel" &&
         action != "forge.claimAll") return false;
     if (now < 0 || now > max_time) throw Error("INVALID_TIME");

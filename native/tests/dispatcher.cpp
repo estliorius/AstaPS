@@ -402,6 +402,29 @@ void progression(Fixture& f) {
     f.error("AvatarPromoteReq", {{"guid", "4294967303"}}, "INVALID_ID");
 }
 
+void processing(Fixture& f) {
+    const auto info = f.send("GetCompoundDataReq", Json::object(), false);
+    require(info.at("unlock_compound_list") == Json::array({31, 32, 33}));
+    f.admin("inventory.give", {{"items", {{"201", 10}}}});
+    const auto start = f.send("PlayerCompoundMaterialReq", {{"compound_id", 31}, {"count", 2}});
+    require(start.at("compound_que_data").at("wait_count") == 2);
+    const Json take{{"compound_group_id", 1}};
+    f.error("TakeCompoundOutputReq", take, "COMPOUND_NOT_READY");
+    f.error("TakeCompoundOutputReq", Json::object(), "INVALID_COMPOUND_TARGET");
+    f.error("TakeCompoundOutputReq", {{"compound_id", 31}, {"_is_claim_all", true}}, "INVALID_COMPOUND_TARGET");
+    f.db.update_player(f.uid, [](Json& state) {
+        auto& order = state.at("compounds").at("31");
+        order["startedAt"] = 1;
+        order["updatedAt"] = 1;
+    });
+    const auto ready = f.send("GetCompoundDataReq", Json::object(), false);
+    require(ready.at("compound_que_data_list").at(0).at("output_count") == 2);
+    const auto response = f.send("TakeCompoundOutputReq", take);
+    const auto& item = response.at("item_list").at(0);
+    require(item.at("item_id") == 202 && item.at("count") == 2);
+    f.error("TakeCompoundOutputReq", {{"_is_claim_all", true}}, "COMPOUND_NOT_READY");
+}
+
 void use_item(Fixture& f) {
     f.admin("inventory.give", {{"items", {{"601", 2}}}});
     Json use{{"guid", "601"}, {"count", 2}};
@@ -514,6 +537,7 @@ int main() {
     appearance(fixture);
     training(fixture);
     use_item(fixture);
+    processing(fixture);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **75** 个请求处理器，其中 71 个与旧版同名，4 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **78** 个请求处理器，其中 74 个与旧版同名，4 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（71）
+## 原生版已注册同名处理器（74）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -45,6 +45,7 @@
 | `GetAllMailNotify` | 28162 | `HandlerGetAllMailNotify` | `GetAllMailResultNotify` |
 | `GetAllUnlockNameCardReq` | 3242 | `HandlerGetAllUnlockNameCardReq` | `GetAllUnlockNameCardRsp` |
 | `GetChatEmojiCollectionReq` | 28737 | `HandlerGetChatEmojiCollectionReq` | `GetChatEmojiCollectionRsp` |
+| `GetCompoundDataReq` | 4801 | `HandlerGetCompoundDataReq` | `GetCompoundDataRsp` |
 | `GetFriendShowAvatarInfoReq` | 21472 | `HandlerGetFriendShowAvatarInfoReq` | `GetFriendShowAvatarInfoRsp` |
 | `GetMailItemReq` | 23728 | `HandlerGetMailItemReq` | `GetMailItemRsp` |
 | `GetPlayerAskFriendListReq` | 28417 | `HandlerGetPlayerAskFriendListReq` | `GetPlayerAskFriendListRsp` |
@@ -57,6 +58,7 @@
 | `MarkMapReq` | 28887 | `HandlerMarkMapReq` | `MarkMapRsp` |
 | `MoveTeamReq` | 21709 | `HandlerMoveTeamReq` | `MoveTeamRsp` |
 | `PingReq` | 7921 | `HandlerPingReq` | `PingRsp` |
+| `PlayerCompoundMaterialReq` | 27715 | `HandlerPlayerCompoundMaterialReq` | `PlayerCompoundMaterialRsp` |
 | `PrivateChatReq` | 27434 | `HandlerPrivateChatReq` | `PrivateChatNotify` |
 | `PullPrivateChatReq` | 29210 | `HandlerPullPrivateChatReq` | `PullPrivateChatRsp` |
 | `PullRecentChatReq` | 142 | `HandlerPullRecentChatReq` | `PullRecentChatRsp` |
@@ -74,6 +76,7 @@
 | `SetPlayerSignatureReq` | 20939 | `HandlerSetPlayerSignatureReq` | `SetPlayerSignatureRsp` |
 | `SetUpAvatarTeamReq` | 26193 | `HandlerSetUpAvatarTeamReq` | `SetUpAvatarTeamRsp` |
 | `TakeAchievementRewardReq` | 5933 | `HandlerTakeAchievementRewardReq` | `TakeAchievementRewardRsp` |
+| `TakeCompoundOutputReq` | 4443 | `HandlerTakeCompoundOutputReq` | `TakeCompoundOutputRsp` |
 | `TakeoffEquipReq` | 9698 | `HandlerTakeoffEquipReq` | `TakeoffEquipRsp` |
 | `TakePlayerLevelRewardReq` | 1739 | `HandlerTakePlayerLevelRewardReq` | `TakePlayerLevelRewardRsp` |
 | `UnlockAvatarTalentReq` | 21377 | `HandlerUnlockAvatarTalentReq` | `UnlockAvatarTalentRsp` |
@@ -92,7 +95,7 @@
 | `GetAllMailReq` | 3276 | — | `GetAllMailRsp` |
 | `GetOnlinePlayerInfoReq` | 9298 | — | `GetOnlinePlayerInfoRsp` |
 
-## 原生版仅有编解码（257）
+## 原生版仅有编解码（254）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -188,7 +191,6 @@
 | `GetBattlePassProductReq` | 5719 | `HandlerGetBattlePassProductReq` | — |
 | `GetBeyondGachaInfoReq` | 26042 | `HandlerGetBeyondGachaInfoReq` | — |
 | `GetCityReputationMapInfoReq` | 9730 | `HandlerGetCityReputationMapInfoReq` | — |
-| `GetCompoundDataReq` | 4801 | `HandlerGetCompoundDataReq` | — |
 | `GetDailyDungeonEntryInfoReq` | 23795 | `HandlerGetDailyDungeonEntryInfoReq` | — |
 | `GetDungeonEntryExploreConditionReq` | 23138 | `HandlerGetDungeonEntryExploreConditionReq` | — |
 | `GetFurnitureCurModuleArrangeCountReq` | 25828 | `HandlerGetFurnitureCurModuleArrangeCountReq` | — |
@@ -269,7 +271,6 @@
 | `PlayerApplyEnterMpResultReq` | 27007 | `HandlerPlayerApplyEnterMpResultReq` | — |
 | `PlayerCancelMatchReq` | 26522 | `HandlerPlayerCancelMatchReq` | — |
 | `PlayerChatReq` | 8107 | `HandlerPlayerChatReq` | — |
-| `PlayerCompoundMaterialReq` | 27715 | `HandlerPlayerCompoundMaterialReq` | — |
 | `PlayerConfirmMatchReq` | 25317 | `HandlerPlayerConfirmMatchReq` | — |
 | `PlayerCookArgsReq` | 22608 | `HandlerPlayerCookArgsReq` | — |
 | `PlayerCookReq` | 25501 | `HandlerPlayerCookReq` | — |
@@ -326,7 +327,6 @@
 | `TakeAchievementGoalRewardReq` | 22499 | `HandlerTakeAchievementGoalRewardReq` | — |
 | `TakeBattlePassMissionPointReq` | 28389 | `HandlerTakeBattlePassMissionPointReq` | — |
 | `TakeBattlePassRewardReq` | 7178 | `HandlerTakeBattlePassRewardReq` | — |
-| `TakeCompoundOutputReq` | 4443 | `HandlerTakeCompoundOutputReq` | — |
 | `TakeFurnitureMakeReq` | 29585 | `HandlerTakeFurnitureMakeReq` | — |
 | `TakeInvestigationRewardReq` | 20195 | `HandlerTakeInvestigationRewardReq` | — |
 | `TakeInvestigationTargetRewardReq` | 3038 | `HandlerTakeInvestigationTargetRewardReq` | — |

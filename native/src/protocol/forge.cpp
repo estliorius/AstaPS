@@ -1,8 +1,48 @@
 #include "handlers.hpp"
 #include <io/xiaohua/domain/production.hpp>
+#include <io/xiaohua/domain/compounds.hpp>
 #include <algorithm>
 
 namespace io::xiaohua::protocol::handlers {
+
+namespace {
+Json compound_order(const Json& order) {
+    if (order.at("outputTime") > UINT32_MAX) throw Error("TIMESTAMP_OUT_OF_RANGE");
+    return {{"compound_id", order.at("id")}, {"output_count", order.at("outputCount")},
+            {"wait_count", order.at("waitCount")}, {"output_time", order.at("outputTime")}};
+}
+} // namespace
+
+Json get_compounds(Context& ctx) {
+    const auto& state = ctx.read();
+    const auto& table = section(ctx.players.catalog().at("production"), "compounds");
+    Json output = Json::object();
+    for (const auto& [key, recipe] : table.items()) {
+        if (domain::compounds::eligible(state, recipe)) output["unlock_compound_list"].push_back(identifier(key));
+    }
+    for (const auto& order : domain::compounds::orders(state, ctx.now()))
+        output["compound_que_data_list"].push_back(compound_order(order));
+    return output;
+}
+
+Json start_compound(Context& ctx) {
+    const auto recipe = id(ctx.in, "compound_id");
+    const auto& state = ctx.change("compound.start", {{"id", recipe}, {"count", id(ctx.in, "count")}});
+    for (const auto& order : domain::compounds::orders(state, ctx.now())) {
+        if (order.at("id") == recipe) return {{"compound_que_data", compound_order(order)}};
+    }
+    throw Error("INVALID_COMPOUND_QUEUE");
+}
+
+Json take_compound(Context& ctx) {
+    Json args = Json::object();
+    if (ctx.in.contains("compound_id")) args["id"] = id(ctx.in, "compound_id");
+    if (ctx.in.contains("compound_group_id")) args["groupId"] = id(ctx.in, "compound_group_id");
+    if (ctx.in.value("_is_claim_all", false)) args["all"] = true;
+    const auto items = domain::compounds::rewards(ctx.read(), args, ctx.now());
+    ctx.change("compound.claim", args);
+    return {{"item_list", item_list(items)}};
+}
 
 Json start_forge(Context& ctx) {
     Json args{{"id", id(ctx.in, "forge_id")}, {"count", id(ctx.in, "forge_count")}};
