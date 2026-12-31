@@ -16,6 +16,7 @@ struct Settings {
     int max_players;
     bool metrics;
     bool registration;
+    bool local_kcp;
     nlohmann::json regions;
     bool has_game() const { return mode != configuration::Mode::DISPATCH_ONLY; }
     bool has_dispatch() const { return mode != configuration::Mode::GAME_ONLY; }

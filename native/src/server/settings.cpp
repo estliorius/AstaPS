@@ -58,12 +58,14 @@ Settings settings(const std::filesystem::path& root, const json& config) {
         native.contains("rules") ? std::optional(local_file(root, native.at("rules").get<std::string>())) : std::nullopt,
         endpoint(http, *mode != Mode::GAME_ONLY), endpoint(game, *mode != Mode::DISPATCH_ONLY),
         std::chrono::milliseconds(field(game, "tickRateMs", 200, 1, 60000)),
-        std::chrono::seconds(field(watchdog, "databaseCheckIntervalSeconds", 10, 1, 86400)),
+        std::chrono::seconds(watchdog.value("enableDatabaseMonitor", true) ?
+            field(watchdog, "databaseCheckIntervalSeconds", 10, 1, 86400) : 0),
         std::chrono::hours(field(native, "sessionHours", 24, 1, 720)),
         std::chrono::hours(watchdog.value("enableAutoRestart", false) ?
             field(watchdog, "autoRestartIntervalHours", 24, 1, 8760) : 0),
         field(config.at("account"), "maxPlayer", -1, -1, INT32_MAX),
-        native.value("metrics", false), native.value("allowRegistration", false), std::move(regions)
+        native.value("metrics", false), native.value("allowRegistration", false),
+        native.value("localKcp", false), std::move(regions)
     };
 }
 

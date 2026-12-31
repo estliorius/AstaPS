@@ -1,4 +1,6 @@
 #include "io/xiaohua/storage/storage.hpp"
+#include <io/xiaohua/storage/location.hpp>
+#include <thread>
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -136,21 +138,24 @@ void validate_path(const fs::path& file) {
 // Create before sqlite3_open so even a permissive process umask cannot expose credentials.
 // Never open and close a second file descriptor to an existing database on POSIX:
 // closing it can release SQLite's process-wide advisory locks.
-void prepare_file(const fs::path& file, bool exclusive) {
+bool prepare_file(const fs::path& file, bool exclusive, bool create = true) {
     validate_path(file);
     const auto parent = file.has_parent_path() ? file.parent_path() : fs::path(".");
-    if (fs::create_directories(parent)) {
+    if (create && fs::create_directories(parent)) {
 #ifndef _WIN32
         fs::permissions(parent, fs::perms::owner_all, fs::perm_options::replace | fs::perm_options::nofollow);
 #endif
     }
+    if (!private_location(file)) throw std::runtime_error("Unsafe database location");
 #ifdef _WIN32
     // New files inherit the containing directory's ACL.
-    int fd = _wopen(file.c_str(), _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
-                    _S_IREAD | _S_IWRITE);
-    if (fd >= 0) {
-        _close(fd);
-        return;
+    if (create) {
+        int fd = _wopen(file.c_str(), _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+                        _S_IREAD | _S_IWRITE);
+        if (fd >= 0) {
+            _close(fd);
+            return true;
+        }
     }
 #else
     struct stat directory {};
@@ -158,13 +163,17 @@ void prepare_file(const fs::path& file, bool exclusive) {
         throw std::system_error(errno, std::generic_category(), "Inspect database directory");
     if ((directory.st_mode & 0022) && !(directory.st_mode & S_ISVTX))
         throw std::runtime_error("Database directory must not be writable by other users");
-    int fd = ::open(file.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd >= 0) {
-        ::close(fd);
-        return;
+    if (create) {
+        int fd = ::open(file.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd >= 0) {
+            ::close(fd);
+            return true;
+        }
     }
 #endif
-    if (errno != EEXIST || exclusive) throw std::system_error(errno, std::generic_category(), "Create database");
+    if (create && (errno != EEXIST || exclusive)) {
+        throw std::system_error(errno, std::generic_category(), "Create database");
+    }
 #ifdef _WIN32
     if (!fs::is_regular_file(fs::symlink_status(file))) throw std::runtime_error("Expected a regular database file");
 #else
@@ -174,6 +183,7 @@ void prepare_file(const fs::path& file, bool exclusive) {
         throw std::runtime_error("Database must be a private regular file owned by the server (mode 0600)");
     }
 #endif
+    return false;
 }
 
 Database open_database(const fs::path& path) {
@@ -204,7 +214,13 @@ bool valid_schema(sqlite3* db) {
     return scalar(db, "SELECT count(*) FROM uid_counter WHERE id=1 AND value>=0") == 1;
 }
 
-void migrate(sqlite3* db) {
+void migrate(sqlite3* db, bool fresh) {
+    // An existing empty file may be a truncated database. Only a file created
+    // exclusively by this open may receive a new schema.
+    if (!fresh) {
+        if (!valid_schema(db)) throw std::runtime_error("Not an initialized AstaPS database");
+        return;
+    }
     Transaction tx(db);
     if (scalar(db, "PRAGMA user_version") == 0 && scalar(db, "PRAGMA application_id") == 0 &&
         scalar(db, "SELECT count(*) FROM sqlite_schema") == 0) {
@@ -244,6 +260,23 @@ void migrate(sqlite3* db) {
 
 bool check_integrity(sqlite3* db) {
     if (!valid_schema(db)) return false;
+    if (scalar(db, "SELECT count(*) FROM sqlite_schema WHERE type='trigger'") != 0) return false;
+    if (scalar(db, "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'social_*'") != 0) {
+        if (scalar(db, "SELECT version FROM social_meta WHERE id=1") != 1) return false;
+        Statement extensions(db, R"(
+            SELECT c.uid,c.peer,c.requester,c.cursor,b.owner,b.peer,m.id,m.sender,m.body,m.sent_at
+            FROM social_contacts c LEFT JOIN social_blocks b ON b.owner=c.uid
+            LEFT JOIN social_messages m USING(lo,hi) LIMIT 0
+        )");
+    }
+    Statement records(db, "SELECT state FROM players");
+    while (records.row()) {
+        const auto data = records.text(0);
+        if (data.size() > max_player_bytes || !Json::parse(data, [](int depth, Json::parse_event_t, Json&) {
+            if (depth > 128) throw std::runtime_error("Player record too deep");
+            return true;
+        }, false).is_object()) return false;
+    }
     Statement check_rows(db, "PRAGMA quick_check(1)");
     Statement foreign_keys(db, "PRAGMA foreign_key_check");
     return check_rows.row() && check_rows.text(0) == "ok" && !foreign_keys.row();
@@ -347,14 +380,23 @@ struct Repository::Impl {
     Database handle{nullptr, sqlite3_close_v2};
     std::mutex mutex;
 
-    explicit Impl(const fs::path& path) {
-        if (path != ":memory:") prepare_file(path, false);
+    Impl(const fs::path& path, Open mode) {
+        if (path == ":memory:" && mode == Open::existing) throw std::invalid_argument("Missing database");
+        const bool fresh = path == ":memory:" || prepare_file(path, false, mode == Open::create_if_missing);
         handle = open_database(path);
-        migrate(handle.get());
+        // Peer nodes can open the exclusively created file just before its first
+        // transaction commits. Wait only on the uninitialized header; never write it.
+        if (!fresh && mode == Open::create_if_missing) {
+            for (int attempt = 0; attempt < 40 && scalar(handle.get(), "PRAGMA application_id") == 0; ++attempt) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }
+        migrate(handle.get(), fresh);
     }
 };
 
-Repository::Repository(const fs::path& path) : impl_(std::make_unique<Impl>(path)) {}
+Repository::Repository(const fs::path& path) : Repository(path, Open::create_if_missing) {}
+Repository::Repository(const fs::path& path, Open mode) : impl_(std::make_unique<Impl>(path, mode)) {}
 Repository::~Repository() = default;
 
 Account Repository::create_account(std::string_view username, std::string_view password, std::int32_t requested_uid) {
@@ -613,30 +655,53 @@ Player Repository::update_player(std::int32_t uid, const std::function<void(Json
     throw Conflict("Player state changed too often during update");
 }
 
-void Repository::backup(const fs::path& destination) const {
-    validate_path(destination);
+namespace {
+void require_no_journals(const fs::path& path) {
     for (const auto* suffix : {"-journal", "-wal", "-shm"}) {
-        auto sidecar = destination;
+        auto sidecar = path;
         sidecar += suffix;
-        if (fs::exists(fs::symlink_status(sidecar)))
-            throw std::runtime_error("Backup destination already has SQLite journal files");
+        if (fs::exists(fs::symlink_status(sidecar))) throw std::runtime_error("SQLite journal files exist");
     }
+}
 
-    // Publish a complete, verified snapshot without overwriting an existing file.
+Database open_snapshot(const fs::path& path) {
+    validate_path(path);
+    require_no_journals(path);
+    if (!fs::is_regular_file(fs::symlink_status(path))) throw std::runtime_error("Missing snapshot file");
+    const auto name = path.u8string();
+    sqlite3* raw = nullptr;
+    int result = sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()), &raw,
+                                 SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nullptr);
+    Database db(raw, sqlite3_close_v2);
+    check(raw, result);
+    check(raw, sqlite3_db_config(raw, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr));
+    execute(raw, "PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+    if (!check_integrity(raw)) throw std::runtime_error("Invalid snapshot");
+    return db;
+}
+
+void publish_copy(sqlite3* source, const fs::path& destination, bool restore) {
+    validate_path(destination);
+    require_no_journals(destination);
     const auto temporary = destination.parent_path() / (".astaps-" + new_token() + ".tmp");
     prepare_file(temporary, true);
     try {
         auto copy = open_database(temporary);
-        {
-            std::lock_guard lock(impl_->mutex);
-            auto* operation = sqlite3_backup_init(copy.get(), "main", impl_->handle.get(), "main");
-            if (!operation) throw std::runtime_error(sqlite3_errmsg(copy.get()));
-            int result = sqlite3_backup_step(operation, -1);
-            check(copy.get(), sqlite3_backup_finish(operation));
-            if (result != SQLITE_DONE) throw std::runtime_error("SQLite backup incomplete");
+        auto* operation = sqlite3_backup_init(copy.get(), "main", source, "main");
+        if (!operation) throw std::runtime_error(sqlite3_errmsg(copy.get()));
+        const int result = sqlite3_backup_step(operation, -1);
+        check(copy.get(), sqlite3_backup_finish(operation));
+        if (result != SQLITE_DONE || !check_integrity(copy.get())) throw std::runtime_error("Invalid backup");
+        if (restore) {
+            // check_integrity rejected custom triggers before modifying this copy.
+            // Restoring a revoked token must never make it usable again.
+            execute(copy.get(), "PRAGMA secure_delete=ON; DELETE FROM sessions");
+            if (scalar(copy.get(), "SELECT count(*) FROM sessions") || !check_integrity(copy.get())) {
+                throw std::runtime_error("Cannot reset restored sessions");
+            }
         }
-        if (!check_integrity(copy.get())) throw std::runtime_error("Invalid backup snapshot");
         copy.reset();
+        require_no_journals(destination);
         fs::create_hard_link(temporary, destination);
     } catch (...) {
         std::error_code ignored;
@@ -644,6 +709,18 @@ void Repository::backup(const fs::path& destination) const {
         throw;
     }
     fs::remove(temporary);
+}
+} // namespace
+
+void Repository::backup(const fs::path& destination) const {
+    std::lock_guard lock(impl_->mutex);
+    publish_copy(impl_->handle.get(), destination, false);
+}
+void Repository::verify_backup(const fs::path& source) { (void)open_snapshot(source); }
+
+void Repository::restore(const fs::path& source, const fs::path& destination) {
+    auto db = open_snapshot(source);
+    publish_copy(db.get(), destination, true);
 }
 
 bool Repository::available() const noexcept {

@@ -49,7 +49,9 @@ public:
 // and database errors throw runtime_error. Callers must enforce access to admin methods.
 class Repository {
 public:
+    enum class Open { create_if_missing, existing };
     explicit Repository(const std::filesystem::path& path);
+    Repository(const std::filesystem::path& path, Open open);
     ~Repository();
 
     Repository(const Repository&) = delete;
@@ -82,6 +84,11 @@ public:
 
     // Destination must not exist. The backup includes credentials and session digests.
     void backup(const std::filesystem::path& destination) const;
+    // Validate a snapshot without creating a database. Restore always writes
+    // a separate, private file and revokes every session from the snapshot.
+    static void verify_backup(const std::filesystem::path& source);
+    static void restore(const std::filesystem::path& source, const std::filesystem::path& destination);
+
     // available() is the inexpensive periodic check. healthy() also scans all data.
     bool available() const noexcept;
     bool healthy() const noexcept;

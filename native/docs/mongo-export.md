@@ -1,0 +1,69 @@
+# 从 MongoDB 只读导出旧服进度
+
+`astaps-mongo-export` 是独立的 Linux 工具，用来替代[离线迁移](migration.md)第 1 步的四次 `mongoexport`。它通过 MongoDB 官方 C 驱动在服务端筛选字段，写出四个规范扩展 JSON Lines 文件，随后自动执行一次完整的迁移预演。整个过程不启动 Java，不修改旧配置或 MongoDB，也不创建 SQLite 数据库。
+
+**先停服，并停止所有其他写入。** 工具逐个读取集合，没有跨集合或跨数据库的快照隔离。请保留完整、可恢复的一致性备份，优先从该备份的隔离副本导出。只迁移[映射表](migration.md#映射和取舍)中的部分数据。
+
+## 构建
+
+在原生服务的构建依赖之外，安装 `pkg-config` 和提供 `libmongoc-1.0` 的官方驱动 1.x 开发包（例如 Debian 的 `libmongoc-dev`）。导出工具默认关闭，服务端无需链接 MongoDB 驱动。以下命令在仓库根目录执行。
+
+```sh
+cmake -S . -B build-native -DASTAPS_MONGO_EXPORT=ON
+cmake --build build-native --target astaps-mongo-export astaps
+```
+
+投影使用 MongoDB 4.2 引入的 `$regexMatch` 等聚合表达式。集成测试使用 MongoDB 7.0。发布目录需要文件系统支持 Linux 的 `renameat2(RENAME_NOREPLACE)`。
+
+## 配置和访问权限
+
+使用可信的旧版 JSON 配置或仅包含所需项的私有副本。每个用到的数据源都要明确填写 `connectionUri` 和 `collection`。后者是数据库名。下面仅演示本地隔离副本的无认证配置。
+
+```json
+{
+  "server": { "runMode": "HYBRID" },
+  "databaseInfo": {
+    "game": {
+      "connectionUri": "mongodb://127.0.0.1:27017",
+      "collection": "grasscutter"
+    }
+  }
+}
+```
+
+| 旧版 server.runMode | accounts | players、avatars、items |
+| --- | --- | --- |
+| HYBRID 或省略 | databaseInfo.game | databaseInfo.game |
+| GAME_ONLY、DISPATCH_ONLY | databaseInfo.server | databaseInfo.game |
+
+分服时在 `databaseInfo` 下增加同格式的 `server` 对象。旧服若通过启动参数覆盖模式，请在副本中写明实际模式。工具只读取指定文件，配置上限为 4 MiB，不自动猜测连接地址或数据库名。
+
+- 使用最小权限的只读账号，只允许查询所需集合。工具还会用 `nameOnly` 和 `authorizedCollections` 检查指定集合是否可见。四个集合必须实际存在，视图、不可见或缺失的集合会导致失败。允许空集合，但账号至少一条。
+- 认证信息仅写入受保护的配置副本，建议文件权限为 `0600`。不要把连接串、口令放进命令行或日志。请核对 TLS 和副本集读取设置，避免读到滞后副本。
+- 只投影迁移需要的字段，跳过邮箱、密码、密钥、会话、令牌、权限和封禁信息。玩家属性仅保留等级与六种货币，队伍仅保留选择索引、队名和成员。奖励快照只检查是否为空。未投影的字段不计入预演的跳过数量。用户名、昵称、生日和签名仍属敏感资料，请保护导出目录。
+
+## 导出和核对
+
+选择自己控制的父目录，输出路径必须尚不存在。以下示例假定已准备好 `private/old.json`。
+
+```sh
+umask 077
+build-native/astaps-mongo-export --config=private/old.json --output=private/export
+build-native/astaps migrate private/export --json
+```
+
+第一条工具命令在同一父目录创建权限为 `0700` 的随机暂存目录，文件权限为 `0600`。预演通过后一次性发布目录，已有文件、目录和符号链接都不会被替换。普通错误会清理暂存目录。若进程被强制退出，请检查残留的 `.astaps-export-*` 目录并按敏感数据处理。
+
+退出码为 0 且顶层 `ok` 为真表示导出成功。`records` 给出四个集合各自写出的行数。`validation` 是内置迁移预演报告，因此其中的 `dryRun` 为真、`published` 为假。第二条命令可独立复核该报告。请逐项对照旧库记录数，并核查跳过的装备、试用角色、空队伍和其他未迁移的内容。
+
+失败时退出码为 1。`error` 提供错误码、阶段或集合名及行号。读源失败时请检查地址、认证、权限和 MongoDB 版本。`MISSING_COLLECTION` 表示未找到可见的普通集合。`validation.error` 表示投影未通过迁移校验，请查阅[拒绝导入的情况](migration.md#拒绝导入的情况)。驱动日志及原始错误文本不会写入报告。
+
+每个集合的查询执行时间上限为 5 分钟，每批至多 128 条。单行至多 1 MiB，四个文件合计至多 1 GiB、100 万条记录、25000 个账号。通过预演后再按[创建独立新库并激活账号](migration.md#3-创建独立新库并激活账号)执行正式迁移。迁入账号默认禁用，须另行核实身份并重设密码。
+
+## 手动集成测试
+
+仅在本地 Docker 已缓存 `mongo:7.0` 时执行。脚本以临时端口绑定本机回环地址，数据库存放在临时内存文件系统中。它只使用合成数据和临时配置，结束时删除自己创建的容器。
+
+```sh
+python3 native/tests/mongo_export.py build-native/astaps-mongo-export build-native/astaps
+```

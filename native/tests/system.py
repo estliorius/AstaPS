@@ -243,6 +243,13 @@ class Native(unittest.TestCase):
             self.cli("account","resetpassword","7001",stdin=self.password)
             self.cli("account","enable","7001")
         self.assertTrue(self.cli("check-db")["ok"])
+        original = (self.root/"snapshot.db").read_bytes()
+        self.assertTrue(self.cli("verify-backup", "snapshot.db")["ok"])
+        self.assertTrue(self.cli("restore", "snapshot.db", "restored.db")["ok"])
+        self.cli("restore", "snapshot.db", "astaps.sqlite3", code=1)
+        self.assertEqual(original, (self.root/"snapshot.db").read_bytes())
+        with sqlite3.connect(self.root / "restored.db") as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM sessions").fetchone(), (0,))
         with sqlite3.connect(self.root / "snapshot.db") as db:
             self.assertEqual(db.execute("SELECT version FROM players").fetchone(), (3,))
             self.assertEqual(db.execute("SELECT disabled FROM accounts").fetchone(), (0,))
@@ -286,6 +293,184 @@ class Native(unittest.TestCase):
             self.assertEqual(self.cli("player","show","1")["state"]["profile"]["nickname"], "Ada")
             self.assertEqual(self.call("/api/v1/session",token=token,method="DELETE")[0],200)
             self.assertEqual(self.call(path,ping,token=token,port=self.game)[0],401)
+
+    def test_local_kcp_requires_current_session(self):
+        self.config["native"]["localKcp"] = True
+        self.create_user()
+        self.save()
+        with self.running():
+            token = self.login()
+            ping = self.cli("kcp-ping", str(self.game), stdin=token + "\n")
+            self.assertEqual((ping["status"], bytes.fromhex(ping["hex"])[2:4]), (200, struct.pack(">H",25922)))
+            request = {"token": token, "hex": frame(27790, b"\x7a\x03Ada").hex(), "version": 0}
+            first = self.cli("kcp-packet", str(self.game), stdin=json.dumps(request))
+            self.assertEqual(first["version"], 1)
+            self.assertEqual(self.cli("kcp-packet", str(self.game), stdin=json.dumps(request), code=1)["status"], 409)
+            self.assertEqual(self.call("/api/v1/player", token=token)[2]["data"]["state"]["profile"]["nickname"],"Ada")
+            self.call("/api/v1/session", token=token, method="DELETE")
+            rejected = self.cli("kcp-ping", str(self.game), stdin=token + "\n", code=1)
+            self.assertEqual(rejected["status"], 401)
+            self.assertNotIn(token, str(rejected))
+
+    def test_social_persistence_and_blocking(self):
+        self.create_user()
+        self.cli("account", "create", "second", "7002", stdin=self.password)
+        path = "/api/v1/social"
+        with self.running():
+            a = self.login()
+            b = self.call("/api/v1/login", {**self.account,"username":"second"})[2]["data"]["token"]
+            def execute(token, target, action, **kwargs):
+                return self.call(path, {"action":action, "args":{"targetUid":target, **kwargs}}, token=token)
+            self.assertEqual(self.call(path)[0],401)
+            self.assertNotEqual(execute(a,7002,"chat.send",text="before")[0],200)
+            self.assertEqual(execute(a,7002,"friend.request")[0],200)
+            self.assertEqual(execute(b,7001,"friend.accept")[0],200)
+            code, _, result = execute(a,7002,"chat.send",text="你好")
+            self.assertEqual(code,200)
+            message = result["data"]["id"]
+            self.assertEqual(self.call(path,token=b)[2]["data"]["unread"],1)
+        with self.running():
+            history = execute(b,7001,"chat.history")[2]["data"]
+            self.assertEqual(history["messages"][0]["text"],"你好")
+            self.assertEqual(execute(b,7001,"chat.read",messageId=message)[0],200)
+            self.assertEqual(self.call(path,token=b)[2]["data"]["unread"],0)
+            self.assertEqual(execute(b,7001,"friend.block")[0],200)
+            self.assertNotEqual(execute(a,7002,"chat.send",text="after")[0],200)
+            self.assertNotEqual(execute(a,7002,"friend.request")[0],200)
+            self.assertEqual(self.call(path,token=a)[2]["data"]["friends"],[])
+
+    def test_rules_progression_and_offline_orders(self):
+        self.create_user()
+        rules = {}
+        for name in ("events", "production"):
+            file = SOURCE / f"native/examples/{name}.json"
+            rules.update(json.loads(file.read_text(encoding="utf-8")))
+        rules["production"]["recipes"]["1"]["seconds"] = 3600
+        self.config["native"]["rules"] = "rules.json"
+        source = self.root / "rules.json"
+        source.write_text(json.dumps(rules), encoding="utf-8")
+        self.save()
+        self.assertTrue(self.cli("--doctor")["ok"])
+        version = 0
+
+        def act(name, code=200, **args):
+            nonlocal version
+            status, _, response = self.call("/api/v1/actions", {"version": version, "action": name, "args": args},
+                                            token=token)
+            self.assertEqual(status, code, (name, response.get("error")))
+            if code == 200:
+                version += 1
+                self.assertEqual(response["data"]["version"], version)
+                return response["data"]["state"]
+
+        with self.running():
+            token = self.login()
+            catalog = self.call("/api/v1/catalog", token=token)[2]["data"]
+            self.assertEqual(catalog["production"]["recipes"]["1"]["cost"], {"101": 2})
+            first = act("daily.claim")
+            self.assertIn("completedAt", first["world"]["achievements"]["1"])
+            act("daily.claim", 422)
+            act("quest.accept", questId=1)
+            order = act("forge.start", id=1, count=3)
+            self.assertEqual(order["inventory"], {})
+            act("shop.buy", 422, id=11)
+            self.assertEqual(order["world"]["quests"]["1"]["progress"], 0)
+        # A removed recipe must not strand an existing order or change its price.
+        del rules["production"]
+        source.write_text(json.dumps(rules), encoding="utf-8")
+        with self.running():
+            token = self.login()
+            self.assertEqual(act("forge.cancel", jobId=1)["inventory"], {"101": 6})
+            act("forge.cancel", 422, jobId=1)
+            act("shop.buy", 422, id=11, count=3)
+            state = act("shop.buy", id=11, count=2)
+            self.assertEqual(state["world"]["quests"]["1"]["progress"], 2)
+            state = act("quest.claim", questId=1)
+            self.assertIn("completedAt", state["world"]["achievements"]["2"])
+            act("quest.claim", 422, questId=1)
+            act("quest.accept", questId=2)
+            state = act("craft", id=21, count=2)
+            self.assertIn("completedAt", state["world"]["quests"]["2"])
+            state = act("achievement.claim", achievementId=2)
+            self.assertIn("completedAt", state["world"]["achievements"]["3"])
+            self.assertEqual(state["inventory"], {"103": 2, "104": 1, "107": 1})
+        self.assertEqual(self.cli("player", "show", "7001")["version"], version)
+
+    def test_invalid_rules_do_not_initialize_the_database(self):
+        self.config["native"]["rules"] = "restricted.json"
+        self.save()
+        rules = self.root / "restricted.json"
+        for bad in (
+            {"economy": {"shop": {"5": {"items": {"42": 1}, "cost": {"43": -1}}}}},
+            {"production": {"queueLevels": [5, 1]}},
+            {"events": [{"action": "mail.claim", "questId": 9}]},
+        ):
+            rules.write_text(json.dumps(bad), encoding="utf-8")
+            self.assertFalse(self.cli("--doctor", code=1)["ok"])
+            failed = subprocess.run([BINARY], cwd=self.root, timeout=10, capture_output=True)
+            self.assertEqual(failed.returncode, 1)
+            self.assertFalse((self.root / "astaps.sqlite3").exists())
+        for secret in ("PRIVATE_MARKER", "root.test"):
+            self.config["native"]["rules"] = secret
+            self.save()
+            result = self.cli("--doctor",code=1)
+            self.assertNotIn(secret,json.dumps(result))
+        self.assertFalse((self.root/"astaps.sqlite3").exists())
+
+    def test_snapshot_validation_matches_restore(self):
+        self.create_user()
+        with self.running():
+            self.cli("backup", "before.db")
+        for index, sql in enumerate((
+            "UPDATE social_meta SET version=999",
+            "DROP TABLE social_messages",
+            "CREATE TRIGGER do_nothing BEFORE DELETE ON sessions BEGIN SELECT 1; END",
+            "INSERT INTO players(uid,version,state) VALUES(7001,1,'{broken')",
+        )):
+            damaged = self.root / f"bad{index}.db"
+            shutil.copyfile(self.root / "before.db", damaged)
+            damaged.chmod(0o600)
+            db = sqlite3.connect(damaged)
+            with db:
+                db.execute(sql)
+            db.close()
+            self.cli("verify-backup", damaged.name, code=1)
+            self.cli("restore", damaged.name, "unusable.db", code=1)
+            self.assertFalse((self.root / "unusable.db").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX ownership and permissions")
+    def test_private_database_preflight(self):
+        self.create_user()
+        db = self.root / "astaps.sqlite3"
+        db.chmod(0o644)
+        self.assertIn("DATABASE_PERMISSIONS",str(self.cli("--doctor",code=1)))
+        db.chmod(0o600)
+        (self.root/"pointer").symlink_to(db.name)
+        self.config["native"]["database"] = "pointer"
+        self.save()
+        self.assertIn("DATABASE_PATH",str(self.cli("--doctor",code=1)))
+        self.config["native"]["database"] = db.name
+        self.config["server"]["game"]["watchdog"].update(enableDatabaseMonitor=False,
+                                                         databaseCheckIntervalSeconds=0)
+        self.save()
+        self.assertTrue(self.cli("--doctor")["ok"])
+        with self.running():
+            self.assertEqual(self.call("/api/status")[2]["native"]["schedulerPending"], 1)
+
+    def test_damaged_database_is_never_initialized(self):
+        db = self.root / "astaps.sqlite3"
+        self.cli("check-db", code=1)
+        self.assertFalse(db.exists())
+        db.touch(mode=0o600)
+        for args in [("check-db",), ("backup", "broken-copy.db"), ("account","list"),
+                     ("account","create","new-user"), ("verify-backup", db.name),
+                     ("restore", db.name, "broken-copy.db")]:
+            self.cli(*args, code=1, stdin=self.password)
+            self.assertEqual(db.read_bytes(), b"")
+            self.assertFalse((self.root/"broken-copy.db").exists())
+        p = subprocess.run([BINARY],cwd=self.root,timeout=10,capture_output=True)
+        self.assertEqual(p.returncode,1)
+        self.assertEqual(db.read_bytes(), b"")
 
     def test_rollback_after_conflict(self):
         with ports(1) as (occupied,):

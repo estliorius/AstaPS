@@ -7,6 +7,29 @@ namespace {
 
 struct Unauthorized {};
 
+std::pair<int, std::string> describe_failure(std::exception_ptr ex) {
+    try {
+        std::rethrow_exception(ex);
+    } catch (const Unauthorized&) {
+        return {401, "UNAUTHORIZED"};
+    } catch (const domain::Error& rejected) {
+        std::string code = rejected.what();
+        return {code == "ADMIN_REQUIRED" ? 403 : code == "REVISION_REQUIRED" ? 428 : 422, std::move(code)};
+    } catch (const storage::Conflict&) {
+        return {409, "CONFLICT"};
+    } catch (const storage::CapacityReached&) {
+        return {503, "SERVER_FULL"};
+    } catch (const Json::exception&) {
+        return {400, "INVALID_REQUEST"};
+    } catch (const std::invalid_argument&) {
+        return {400, "INVALID_REQUEST"};
+    } catch (const std::out_of_range&) {
+        return {404, "NOT_FOUND"};
+    } catch (...) {
+        return {500, "INTERNAL_ERROR"};
+    }
+}
+
 std::string bearer(const Request& request) {
     auto value = request.get_header_value("Authorization");
     if (request.get_header_value_count("Authorization") != 1 || !value.starts_with("Bearer ") ||
@@ -120,6 +143,15 @@ bool Node::account_route(const Request& request, Response& response) {
 bool Node::player_route(const Request& request, Response& response) {
     if (request.method == "GET" && request.path == "/api/v1/player") {
         send_record(response, players_->get(authenticate(request).uid));
+    } else if (request.method == "GET" && request.path == "/api/v1/social") {
+        success(response, social_->view(authenticate(request).uid));
+    } else if (request.method == "POST" && request.path == "/api/v1/social") {
+        const auto user = authenticate(request);
+        const auto body = input(request);
+        if (body.size() != 2 || !body.contains("action") || !body.contains("args")) {
+            throw domain::Error("INVALID_PARAMETERS");
+        }
+        success(response, social_->execute(user.uid, body.at("action").get<std::string>(), body.at("args")));
     } else if (request.method == "GET" && request.path == "/api/v1/catalog") {
         authenticate(request);
         success(response, players_->catalog());
@@ -175,7 +207,7 @@ void Node::handle(Role role, const Request& request, Response& response) {
             if (options_.registration) endpoints.push_back("/api/v1/register");
         }
         if (options_.has_game()) {
-            for (auto route : {"/api/v1/player", "/api/v1/catalog", "/api/v1/actions", "/api/v1/packet",
+            for (auto route : {"/api/v1/player", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions", "/api/v1/packet",
                                "/api/v1/protocol"}) endpoints.push_back(route);
         }
         success(response, {{"server", "io.xiaohua.astaps"}, {"endpoints", std::move(endpoints)}});
@@ -190,25 +222,25 @@ void Node::route(Role role, const Request& request, Response& response) {
     ++counters_.requests;
     try {
         handle(role, request, response);
-    } catch (const Unauthorized&) {
-        response.set_header("WWW-Authenticate", "Bearer");
-        error(response, 401, "UNAUTHORIZED");
-    } catch (const domain::Error& rejected) {
-        std::string_view code = rejected.what();
-        error(response, code == "ADMIN_REQUIRED" ? 403 : code == "REVISION_REQUIRED" ? 428 : 422, code);
-    } catch (const storage::Conflict&) {
-        error(response, 409, "CONFLICT");
-    } catch (const storage::CapacityReached&) {
-        error(response, 503, "SERVER_FULL");
-    } catch (const Json::exception&) {
-        error(response, 400, "INVALID_REQUEST");
-    } catch (const std::invalid_argument&) {
-        error(response, 400, "INVALID_REQUEST");
-    } catch (const std::out_of_range&) {
-        error(response, 404, "NOT_FOUND");
-    } catch (const std::exception&) {
-        error(response, 500, "INTERNAL_ERROR");
+    } catch (...) {
+        auto [status, code] = describe_failure(std::current_exception());
+        if (status == 401) response.set_header("WWW-Authenticate", "Bearer");
+        error(response, status, code);
     }
     if (response.status >= 400) ++counters_.errors;
+}
+
+kcp::Response Node::local_request(const kcp::Request& request) {
+    try {
+        if (readiness() != "READY") return {503, {}, "UNAVAILABLE"};
+        const auto user = db_->validate(request.token);
+        if (!user) throw Unauthorized{};
+        auto reply = packets_->dispatch(user->uid, protocol::Frame::parse(request.frame), request.revision);
+        ++counters_.packets;
+        return {200, reply.revision, reply.frame.serialize()};
+    } catch (...) {
+        auto [status, code] = describe_failure(std::current_exception());
+        return {status, {}, std::move(code)};
+    }
 }
 } // namespace io::xiaohua::server

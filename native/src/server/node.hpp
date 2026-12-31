@@ -1,6 +1,8 @@
 #pragma once
 
 #include <io/xiaohua/protocol/dispatcher.hpp>
+#include <io/xiaohua/kcp/local.hpp>
+#include <io/xiaohua/social/service.hpp>
 #include <io/xiaohua/server/application.hpp>
 
 #include <atomic>
@@ -40,6 +42,7 @@ public:
 
 private:
     void monitor();
+    kcp::Response local_request(const kcp::Request& request);
     void route(Role listener, const Request& request, Response& response);
     void handle(Role listener, const Request& request, Response& response);
     bool account_route(const Request& request, Response& response);
@@ -61,6 +64,8 @@ private:
     std::unique_ptr<storage::Repository> db_;
     std::unique_ptr<domain::Players> players_;
     std::unique_ptr<protocol::Registry> registry_;
+    std::unique_ptr<social::Service> social_;
+    std::unique_ptr<kcp::LocalServer> local_;
     std::unique_ptr<protocol::Dispatcher> packets_;
     std::unique_ptr<transport::Listener> dispatch_;
     std::unique_ptr<transport::Listener> game_;

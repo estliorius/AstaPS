@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include <io/xiaohua/storage/location.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -157,6 +158,7 @@ class Inspector {
         range("queueSize", 64, 1024);
         range("sessionHours", 24, 720);
         flag(options, "metrics", "native.metrics", false);
+        flag(options, "localKcp", "native.localKcp", false);
         flag(options, "allowRegistration", "native.allowRegistration", false);
         auto plaintext = flag(options, "allowPlaintext", "native.allowPlaintext", false);
         const auto& encryption = section(http, "encryption", "server.http.encryption");
@@ -199,9 +201,14 @@ class Inspector {
         auto db = root / utf8_path(name);
         auto status = fs::symlink_status(db, ec);
         bool missing = status.type() == fs::file_type::not_found;
-        bool valid = missing ? fs::is_directory(db.parent_path(), ec) : fs::is_regular_file(db, ec);
+        bool valid = missing ? fs::is_directory(db.parent_path(), ec) : fs::is_regular_file(status);
         if (blank(name) || name.find('\0') != name.npos || !db.has_filename() || !valid) {
             error("DATABASE_PATH", "native.database", "Provide a database filename in an existing directory.");
+        } else if (!storage::private_location(db)) {
+            error("DATABASE_PERMISSIONS", "native.database",
+                  "Use a private writable directory and a server-owned regular file without links (mode 0600).");
+        } else if (!missing && fs::file_size(db, ec) == 0) {
+            error("DATABASE_EMPTY", "native.database", "An existing database is empty. Restore a verified backup.");
         }
     }
 
@@ -380,6 +387,7 @@ public:
         auto mode = override_mode.value_or(*configured);
         result["mode"] = mode_name(mode);
         const auto& http = section(server, "http", "server.http");
+        if (settings.contains("native")) result["engine"] = "io.xiaohua.astaps";
         bool immediate = flag(http, "startImmediately", "server.http.startImmediately", false);
         result["stages"] = stages(mode, immediate, settings.contains("native") || settings.empty());
         if (doctor) check_deployment(settings, mode, server, http);

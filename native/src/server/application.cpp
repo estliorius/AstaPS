@@ -1,4 +1,5 @@
 #include "node.hpp"
+#include <io/xiaohua/domain/players.hpp>
 #include <iostream>
 #include <thread>
 
@@ -11,13 +12,15 @@ using storage::Repository;
 Node::Node(Settings settings) : options_(std::move(settings)), ticks_(options_.tick) {}
 
 bool Node::healthy_listeners() const {
-    return (!dispatch_ || dispatch_->running()) && (!game_ || game_->running());
+    return (!dispatch_ || dispatch_->running()) && (!game_ || game_->running()) && (!local_ || local_->running());
 }
 
 void Node::monitor() {
     db_down_ = !db_->healthy();
     if (db_down_) throw std::runtime_error("database check failed");
-    timers_.every(options_.check_interval, [this] { db_down_ = !db_->available(); });
+    if (options_.check_interval > 0s) {
+        timers_.every(options_.check_interval, [this] { db_down_ = !db_->available(); });
+    }
     timers_.every(5min, [this] { db_->purge_expired(); });
     if (options_.restart_interval > 0h) {
         timers_.after(options_.restart_interval, [this] {
@@ -28,16 +31,19 @@ void Node::monitor() {
 }
 
 int Node::serve(const std::function<bool()>& interrupted) {
+    // Validate the exact document we will use before opening or mutating a database.
+    domain::Rules rules(load_rules(options_));
     std::vector<runtime::Step> steps;
     steps.push_back({"DATABASE", [this] { db_ = std::make_unique<Repository>(options_.database); },
                      {{Order::storage, [this] { db_.reset(); }}}});
     steps.push_back({"SERVICES", [this] { db_->purge_expired(); }});
     if (options_.has_game()) {
-        steps.push_back({"GAME_DATA", [this] {
-            players_ = std::make_unique<domain::Players>(*db_, load_rules(options_));
+        steps.push_back({"GAME_DATA", [this, &rules] {
+            social_ = std::make_unique<social::Service>(options_.database);
+            players_ = std::make_unique<domain::Players>(*db_, std::move(rules));
             registry_ = std::make_unique<protocol::Registry>();
-            packets_ = std::make_unique<protocol::Dispatcher>(*registry_, *players_);
-        }, {{Order::services, [this] { packets_.reset(); players_.reset(); registry_.reset(); }}}});
+            packets_ = std::make_unique<protocol::Dispatcher>(*registry_, *players_, social_.get());
+        }, {{Order::services, [this] { packets_.reset(); players_.reset(); registry_.reset(); social_.reset(); }}}});
     }
     steps.push_back({"SERVER_INSTANCES", [this] {
         auto listener = [this](const transport::Endpoint& endpoint, Role role) {
@@ -47,8 +53,13 @@ int Node::serve(const std::function<bool()>& interrupted) {
         };
         if (options_.has_dispatch()) dispatch_ = listener(options_.dispatch, Role::dispatch);
         if (options_.has_game()) game_ = listener(options_.game, Role::game);
+        if (game_ && options_.local_kcp) {
+            local_ = std::make_unique<kcp::LocalServer>(options_.game.port,
+                [this](const auto& request) { return local_request(request); });
+        }
     }, {{Order::ingress, [this] {
         // Both instances stay alive until all workers have left the route callbacks.
+        if (local_) local_->stop();
         if (game_) game_->stop();
         if (dispatch_) dispatch_->stop();
     }}}});
@@ -56,15 +67,22 @@ int Node::serve(const std::function<bool()>& interrupted) {
         steps.push_back({"HTTP_LISTENERS", [this] { dispatch_->start(); }});
     }
     if (options_.has_game()) {
-        steps.push_back({"GAME_LISTENER", [this] { game_->start(); }});
+        steps.push_back({"GAME_LISTENER", [this] { game_->start(); if (local_) local_->start(); }});
     }
     steps.push_back({"MONITORS", [this] { monitor(); }, {{Order::monitors, [this] { timers_.close(); }}}});
 
+    for (auto& step : steps) {
+        step.start = [this, &interrupted, start = std::move(step.start)] {
+            if (!interrupted()) start();
+            if (interrupted()) life_.request_stop();
+        };
+    }
     try {
         if (!life_.start(std::move(steps))) return 0;
         std::clog << "Server ready (" << configuration::mode_name(options_.mode) << ")";
         if (dispatch_) std::clog << " dispatch=" << options_.dispatch.port;
         if (game_) std::clog << " game=" << options_.game.port;
+        if (local_) std::clog << " local-kcp=" << options_.game.port;
         std::clog << std::endl;
         auto next_tick = Clock::now();
         bool failed = false;

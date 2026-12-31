@@ -104,7 +104,8 @@ nlohmann::json operate(const Options& options, const server::Settings& settings)
     // Typos in a path or a read-only command must not initialize an empty server.
     bool create = w.front() == "account" && w[1] == "create";
     if (!create && !std::filesystem::is_regular_file(settings.database)) throw domain::Error("DATABASE_MISSING");
-    storage::Repository db(settings.database);
+    storage::Repository db(settings.database, create ? storage::Repository::Open::create_if_missing
+                                                       : storage::Repository::Open::existing);
     if (w.front() == "account") return accounts(db, w);
     if (w.front() == "backup") {
         db.backup(options.root / std::filesystem::path(std::u8string(w[1].begin(), w[1].end())));

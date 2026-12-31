@@ -1,12 +1,12 @@
 #include "operator.hpp"
-#include <io/xiaohua/domain/economy.hpp>
-#include <io/xiaohua/domain/world.hpp>
+#include <io/xiaohua/domain/players.hpp>
 #include <io/xiaohua/migration/migration.hpp>
 #include <io/xiaohua/server/application.hpp>
 #include <io/xiaohua/storage/storage.hpp>
 #include <io/xiaohua/tables/tables.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <iostream>
 #include <string>
@@ -19,8 +19,8 @@ namespace {
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 using configuration::Mode;
-volatile std::sig_atomic_t interrupted = 0;
-extern "C" void stop_handler(int) { interrupted = 1; }
+std::atomic_flag interrupted{};
+extern "C" void stop_handler(int) { interrupted.test_and_set(std::memory_order_relaxed); }
 
 constexpr std::string_view help = R"(AstaPS native server   io.xiaohua.astaps
 Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
@@ -40,7 +40,11 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
   give|take UID ITEM [COUNT]    Change an item stack
   check-db                      Check the SQLite schema, data and foreign keys
   backup DESTINATION            Create a new, consistent SQLite backup
+  verify-backup FILE            Check an offline backup without changing it
+  restore FILE NEW_DATABASE     Restore to a fresh file and revoke saved sessions
   migrate EXPORT_DIR [DEST]     Check mongoexport JSON lines, or create a new database
+  kcp-ping [PORT]               Check local KCP with a session token from stdin
+  kcp-packet PORT               Read a JSON object with token, hex frame and optional version
   protocol verify|list          Verify schemas or list command numbers
   protocol show TYPE            Describe a message by name or command number
   protocol encode|decode TYPE   Read JSON or a hexadecimal payload from stdin
@@ -79,14 +83,11 @@ int configuration_report(const Options& opts) {
     } else {
         const bool doctor = opts.action == Action::doctor;
         report = configuration::inspect(opts.root, opts.config, opts.mode, doctor);
-        if (doctor && report.at("ok") && report.contains("stages") && !report.at("stages").empty() &&
-            report.at("stages").front() == "DATABASE") {
+        if (doctor && report.at("ok") && report.value("engine", "") == "io.xiaohua.astaps") {
             // Validate all operator-supplied rules without opening a database or network listener.
             try {
                 auto config = server::settings(opts.root, configuration::preview_native(target, opts.mode));
-                const auto rules = server::load_rules(config);
-                domain::economy::validate(rules);
-                domain::world::validate(rules);
+                (void)domain::Rules(server::load_rules(config));
             } catch (const std::exception&) {
                 report["ok"] = false;
                 report.at("findings").push_back({{"severity","ERROR"}, {"code","NATIVE_SETTINGS_INVALID"},
@@ -101,10 +102,17 @@ int configuration_report(const Options& opts) {
 
 int command(const Options& options) {
     const auto& w = options.words;
-    if (w[0] == "protocol") {
-        print(protocol_command(w), options.json);
+    if (w[0] == "protocol" || w[0] == "kcp-ping" || w[0] == "kcp-packet") {
+        const auto result = protocol_command(w);
+        print(result, options.json);
+        if (w[0] != "protocol" && !result.at("ok").get<bool>()) return 1;
     } else if (w[0] == "table") {
         print(tables::read(options.root / as_path(w[1]), w.size() > 2 ? w[2] : ""), options.json);
+    } else if (w[0] == "verify-backup" || w[0] == "restore") {
+        const auto source = options.root / as_path(w[1]);
+        if (w[0] == "restore") storage::Repository::restore(source, options.root / as_path(w[2]));
+        else storage::Repository::verify_backup(source);
+        print({{"ok",true}, {"action",w[0] == "restore" ? "DATABASE_RESTORED" : "BACKUP_VERIFIED"}}, options.json);
     } else if (w[0] == "migrate") {
         auto result = migration::import_records(options.root / as_path(w[1]),
             w.size() > 2 ? std::optional(options.root / as_path(w[2])) : std::nullopt);
@@ -142,7 +150,10 @@ int execute(const Options& options) {
     const auto file = options.root / options.config;
     (void)configuration::preview_native(file, options.mode);
     auto check = configuration::inspect(options.root, options.config, options.mode, true);
-    if (!check.at("ok")) {
+    // A peer startup may be initializing a brand-new file. The repository
+    // waits for the creator to commit, but never repairs a truncated database.
+    if (!check.at("ok") && !std::all_of(check.at("findings").begin(), check.at("findings").end(),
+        [](const json& finding) { return finding.at("severity") != "ERROR" || finding.at("code") == "DATABASE_EMPTY"; })) {
         std::cerr << configuration::format_report(check);
         return 1;
     }
@@ -153,7 +164,7 @@ int execute(const Options& options) {
 #ifdef SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);
 #endif
-    return server::run(std::move(settings), [] { return interrupted != 0; });
+    return server::run(std::move(settings), [] { return interrupted.test(std::memory_order_relaxed); });
 }
 
 int entry(const std::vector<std::string>& args) {

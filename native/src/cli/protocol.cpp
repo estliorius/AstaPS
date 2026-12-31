@@ -1,6 +1,8 @@
 #include "operator.hpp"
 #include <io/xiaohua/domain/values.hpp>
 #include <io/xiaohua/protocol/registry.hpp>
+#include <io/xiaohua/protocol/frame.hpp>
+#include <io/xiaohua/kcp/local.hpp>
 #include <io/xiaohua/support/json.hpp>
 #include <iostream>
 
@@ -35,6 +37,40 @@ std::string unhex(std::string_view data) {
 
 nlohmann::json protocol_command(const std::vector<std::string>& words) {
     protocol::Registry registry;
+    if (words.front() == "kcp-ping" || words.front() == "kcp-packet") {
+        int port = words.size() == 2 ? domain::identifier(words[1]) : 22101;
+        if (port > 65535) throw UsageError{};
+        kcp::Request request;
+        const bool ping = words.front() == "kcp-ping";
+        if (ping) {
+            std::array<char, 68> token{};
+            if (!std::cin.getline(token.data(), token.size())) throw UsageError{};
+            request.token = token.data();
+            if (request.token.ends_with('\r')) request.token.pop_back();
+            request.frame = protocol::Frame{registry.id("PingReq").value(), {},
+                registry.encode("PingReq", {{"seq", 1}})}.serialize();
+        } else {
+            constexpr auto limit = (2U << 20) + 16384;
+            const auto data = support::document(support::read_bounded(std::cin, limit), limit);
+            request.token = data.at("token").get<std::string>();
+            request.frame = unhex(data.at("hex").get<std::string>());
+            if (data.contains("version")) request.revision = domain::number(data.at("version"),0,INT64_MAX - 1);
+        }
+        auto response = kcp::exchange(port, request);
+        nlohmann::json result{{"status",response.status},{"ok",response.status == 200}};
+        if (response.status != 200) {
+            result["error"] = response.body;
+        } else {
+            auto reply = protocol::Frame::parse(response.body);
+            if (ping && (registry.id("PingRsp") != reply.opcode ||
+                         registry.decode("PingRsp", reply.body).at("seq") != 1)) {
+                throw domain::Error("INVALID_PING_RESPONSE");
+            }
+            result["hex"] = hex(response.body);
+            if (response.revision) result["version"] = *response.revision;
+        }
+        return result;
+    }
     if (words[1] == "list") return registry.list();
     if (words[1] == "verify") {
         registry.verify_all();

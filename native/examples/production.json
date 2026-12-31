@@ -1,0 +1,22 @@
+{
+  "production": {
+    "queueLevels": [1, 5, 10, 15],
+    "recipes": {
+      "1": {
+        "seconds": 10,
+        "maxCount": 5,
+        "cost": {"101": 2},
+        "items": {"102": 1}
+      },
+      "2": {
+        "seconds": 120,
+        "maxCount": 10,
+        "minLevel": 5,
+        "blueprint": 104,
+        "points": 30,
+        "cost": {"101": 1, "102": 3},
+        "items": {"103": 2}
+      }
+    }
+  }
+}

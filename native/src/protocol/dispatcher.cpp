@@ -1,5 +1,6 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 #include <io/xiaohua/domain/economy.hpp>
+#include "social.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -421,25 +422,30 @@ constexpr Route routes[] = {
 nlohmann::json Dispatcher::supported() const {
     auto result = Json::array();
     for (const auto& route : routes) result.push_back(route.request);
+    if (social_)
+        for (const auto& route : social_routes()) result.push_back(route.request);
     return result;
 }
 
 Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional<std::int64_t> revision) const {
-    const auto name = registry_.name(request.opcode);
-    const auto route = std::find_if(std::begin(routes), std::end(routes),
-                                   [&](const auto& candidate) { return candidate.request == name; });
-    if (route == std::end(routes)) throw Error("UNSUPPORTED_PACKET");
+    const auto name = registry_.name(request.opcode).value_or("");
+    const auto route = std::ranges::find(routes, name, &Route::request);
+    const auto extensions = social_ ? social_routes() : std::span<const SocialRoute>{};
+    const auto extra = std::ranges::find(extensions, name, &SocialRoute::request);
+    const bool is_social = extra != extensions.end();
+    if (!is_social && route == std::end(routes)) throw Error("UNSUPPORTED_PACKET");
     if (uid <= 0 || request.header.size() > 4096) throw std::invalid_argument("invalid packet context");
     const auto head = registry_.decode("PacketHead", request.header);
     if (head.contains("_fragment_count") || head.contains("_fragment_index") || head.contains("_raw_length"))
         throw std::invalid_argument("expected complete uncompressed packet");
-    const auto input = registry_.decode(route->request, request.body);
-    if (route->mutates && !revision) throw Error("REVISION_REQUIRED");
-    const auto opcode = registry_.id(route->response).value();
-    Context ctx{players_, uid, revision, route->request, input, {}};
-    const auto response = route->handler(ctx);
+    const auto input = registry_.decode(name, request.body);
+    if (!is_social && route->mutates && !revision) throw Error("REVISION_REQUIRED");
+    const auto response_name = is_social ? extra->response : route->response;
+    const auto opcode = registry_.id(response_name).value();
+    Context ctx{players_, uid, revision, name, input, {}};
+    const auto response = is_social ? extra->handler(*social_, uid, input) : route->handler(ctx);
     const auto header = registry_.encode("PacketHead", {{"client_sequence_id", head.value("client_sequence_id", 0U)},
                                                          {"sent_ms", std::to_string(milliseconds_now())}});
-    return {{opcode, header, registry_.encode(route->response, response)}, ctx.version};
+    return {{opcode, header, registry_.encode(response_name, response)}, ctx.version};
 }
 } // namespace io::xiaohua::protocol

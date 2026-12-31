@@ -1,8 +1,8 @@
 # 二进制请求与存档版本
 
-游戏节点提供 `POST /api/v1/packet`。登录后在 HTTP 请求头中传入 `Authorization: Bearer <token>` 和 `Content-Type: application/octet-stream`。每次提交一帧，成功后返回一帧。数据来自当前账号的存档和节点规则。该接口不处理客户端登录、加密传输、分片、压缩或异步推送。
+游戏节点提供 `POST /api/v1/packet`。登录后在 HTTP 请求头中传入 `Authorization: Bearer <token>` 和 `Content-Type: application/octet-stream`。每次提交一帧，成功后返回一帧。数据来自当前账号的存档、社交记录和节点规则。该接口不处理客户端登录、加密传输、分片、压缩或异步推送。
 
-先用 `GET /api/v1/player` 读取自己的存档。响应头中的 `ETag` 标识存档版本，例如 `"0"`。每次写入时都要把该值连同引号放入 `If-Match`。写入成功后，后续操作使用最新的 `ETag`。同一版本只能提交一次。只读请求会返回实际读取的版本，心跳无需读取存档。
+修改存档前，先用 `GET /api/v1/player` 读取自己的存档。响应头中的 `ETag` 标识存档版本，例如 `"0"`。每次写入存档时都要把该值连同引号放入 `If-Match`。写入成功后，后续操作使用最新的 `ETag`。同一版本只能提交一次。读取存档的请求会返回实际读取的版本。心跳和社交操作无需 `If-Match`，也不返回存档版本。
 
 `GET /api/v1/protocol` 的 `data.handlers` 列出可执行的请求。命令表中其他消息可以通过命令行检查和编解码。服务只执行本页所列的处理器。
 
@@ -30,7 +30,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 支持的 26 种请求
+## 心跳与玩家存档（26 种）
 
 表中的 `Req` 对应同名前缀的 `Rsp`。两个使用通知的请求单独标明回复类型。
 
@@ -63,9 +63,32 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `ChooseCurAvatarTeamReq` | 是 | 切换至已有的 `team_id` |
 | `ChangeAvatarReq` | 是 | 按 `guid` 切换队内成员，不接受同时移动或释放技能 |
 
+## 好友、屏蔽与私聊（10 种）
+
+游戏节点接入 `social::Service` 时共支持 36 种请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
+
+| 请求 | 行为 |
+| --- | --- |
+| `GetPlayerFriendListReq` | 返回自己的好友 `friend_list`，不添加机器人 |
+| `GetPlayerAskFriendListReq` | 返回自己收到的申请 `ask_friend_list` |
+| `GetPlayerBlacklistReq` | 返回自己屏蔽的账号 `friend_brief_list` |
+| `AskAddFriendReq` | 发出申请，忽略 `source_id`。对方已先申请时返回 `INCOMING_REQUEST`，由本人决定是否接受 |
+| `DealAddFriendReq` | `deal_add_friend_result` 为 1 表示接受，0 或省略表示拒绝。其他值返回 `INVALID_FRIEND_DECISION` |
+| `DeleteFriendReq` | 解除好友关系，同时删除双方在当前数据库中的对话和已读位置 |
+| `PrivateChatReq` | 只接受 `text`，最多 256 个 Unicode 码点。保存后向发送方返回一帧 `PrivateChatNotify`，含 `chat_info` |
+| `PullPrivateChatReq` | 查询一位好友的历史记录，`pull_num` 为 1 至 50，默认 20。用 `from_sequence` 获取严格早于该编号的消息 |
+| `PullRecentChatReq` | 每位可私聊的好友只取最新一条消息，再按 `begin_sequence` 筛出编号更小的条目。取最近的 `pull_num` 条，范围 1 至 60，默认 60 |
+| `ReadPrivateChatReq` | 请求没有消息编号。标记至服务端查询时该对话的最新一条，之后到达的消息仍未读。空对话无需更新 |
+
+除 `PrivateChatReq` 外，回复为同名前缀的 `Rsp`。列表中的 `FriendBrief` 仅填充 `uid`，不读取对方的存档、在线状态或已读位置。当前命令表没有添加和移除屏蔽的请求。屏蔽、解除屏蔽和撤回已发申请请使用 `POST /api/v1/social` 的 `friend.block`、`friend.unblock` 和 `friend.cancel`。
+
+只有双方账号可用、互为好友且没有屏蔽时才可私聊。接收方主动拉取消息，支持离线保存。文本中的命令前缀没有特殊含义，图标和分享内容返回 `UNSUPPORTED_CHAT_CONTENT`。两个拉取请求都返回按编号升序排列的 `chat_info`，不会自动标为已读。分页参数为 0 等同省略。翻到上一页时传入当前页首条的 `sequence`。
+
+`ChatInfo.uid` 是发送人，`to_uid` 是接收人，`is_read` 以本次调用者为准，本人发送的消息始终视为已读。`sequence` 使用数据库消息编号，`time` 使用 Unix 秒。这两个字段均为无符号 32 位整数，超出范围时省略对应字段。需要完整的 64 位编号或按指定编号确认已读时，请用 JSON 的 `chat.history` 和 `chat.read`。
+
 ## 数据约定与限制
 
-- 玩家身份只取自会话。查询中的 UID 省略或为 0 时使用本人 UID。管理员授予物品、解锁传送点、记录任务或成就进度等操作均未开放为玩家数据包。
+- 玩家身份只取自会话。查询本人资料或传送点时，UID 省略或为 0 代表本人。管理员授予物品、解锁传送点、记录任务或成就进度等操作均未开放为玩家数据包。
 - 原生存档每种材料只保留一个堆叠，每种角色只保留一条记录。因此材料 GUID 使用物品编号，角色 GUID 使用角色编号。两者分别在自己的类别内查找。Protobuf JSON 中以十进制字符串表示 64 位 GUID，允许的编号范围为 1 至 2147483647。
 - 邮件操作、批量购买、材料丢弃及成就领取每次接受 1 至 32 个不同编号，按输入顺序处理。整批共用一个版本，任一项失败都会取消整批。邮箱仅支持普通邮件，不接受 `is_collected = true`。
 - `ShopGoods` 只有一个产出字段。二进制商店只列出单种产出的商品，多种产出的组合包可以通过 `GET /api/v1/catalog` 查询，再用 `POST /api/v1/actions` 的 `shop.buy` 购买。商店仅对限购商品记录购买次数。
@@ -73,4 +96,4 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 ## 失败与重试
 
-失败时先检查 HTTP 状态码，再读取 JSON 的 `error` 字段。无效帧返回 400。缺少写入版本返回 428 和 `REVISION_REQUIRED`。版本冲突返回 409 和 `CONFLICT`。未支持的命令返回 422 和 `UNSUPPORTED_PACKET`，规则拒绝也返回 422 并附带具体错误码。网络中断后重试原请求时应保留原始 `If-Match`。若出现冲突，先重新获取存档并核对交易结果。
+失败时先检查 HTTP 状态码，再读取 JSON 的 `error` 字段。无效帧返回 400。写入存档时缺少版本返回 428 和 `REVISION_REQUIRED`。版本冲突返回 409 和 `CONFLICT`。未支持的命令返回 422 和 `UNSUPPORTED_PACKET`，规则拒绝也返回 422 并附带具体错误码。网络中断后重试存档写入时应保留原始 `If-Match`。若出现冲突，先重新获取存档并核对交易结果。私聊不使用存档版本，重发会新增消息。发送结果不明时先拉取历史记录核对。

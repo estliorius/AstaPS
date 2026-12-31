@@ -1,0 +1,22 @@
+# Runtime-only archives. The same tree also supports a standard cmake --install.
+set(CPACK_PACKAGE_NAME "astaps-native")
+set(CPACK_PACKAGE_VENDOR "AstaPS contributors")
+set(CPACK_PACKAGE_CONTACT "https://github.com/estliorius/AstaPS/issues")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "AstaPS C++20 server and local operator tools")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
+set(CPACK_PACKAGE_CHECKSUM SHA256)
+set(CPACK_STRIP_FILES ON)
+set(CPACK_RESOURCE_FILE_LICENSE "${PROJECT_SOURCE_DIR}/LICENSE")
+set(CPACK_GENERATOR "TGZ")
+if(WIN32)
+    set(CPACK_GENERATOR "ZIP")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Resolve runtime dependencies on the actual build distribution, including
+    # the optional MongoDB tool. No package scripts edit a live server directory.
+    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_SECTION net)
+    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "AstaPS contributors")
+endif()
+include(CPack)

@@ -1,6 +1,7 @@
 #include <io/xiaohua/domain/players.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/world.hpp>
+#include <io/xiaohua/domain/production.hpp>
 
 #include <chrono>
 
@@ -51,22 +52,34 @@ std::int64_t timestamp() {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-void apply_one(Json& state, std::string_view action, const Json& args, const Json& rules,
-               std::int64_t now, bool admin) {
-    if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
-    if (!profile(state, action, args, admin) && !economy::apply(state, action, args, rules, now, admin)
-        && !world::apply(state, action, args, rules, now, admin)) {
-        throw Error("UNKNOWN_ACTION");
-    }
-}
-
 } // namespace
 
-Players::Players(storage::Repository& repository, Json rules) : repository_(repository), rules_(std::move(rules)) {
-    if (!rules_.is_object()) throw Error("INVALID_RULES");
-    economy::validate(rules_);
-    world::validate(rules_);
+Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
+    economy::validate(data_);
+    world::validate(data_);
+    production::validate(data_);
 }
+
+void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
+    if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
+    if (!profile(state, action, args, admin) && !economy::apply(state, action, args, data_, now, admin)
+        && !world::apply(state, action, args, data_, now, admin)
+        && !production::apply(state, action, args, data_, now, admin)) {
+        throw Error("UNKNOWN_ACTION");
+    }
+    if (!admin) events_.after(state, action, args, data_, now);
+}
+
+Json Rules::catalog() const {
+    return {{"economy", economy::catalog(data_)}, {"world", world::catalog(data_)},
+            {"production", production::catalog(data_)}};
+}
+
+Players::Players(storage::Repository& repository, Json rules)
+    : Players(repository, Rules(std::move(rules))) {}
+
+Players::Players(storage::Repository& repository, Rules rules)
+    : repository_(repository), rules_(std::move(rules)) {}
 
 storage::Player Players::get(std::int32_t uid) const {
     if (auto record = repository_.load_player(uid)) {
@@ -88,7 +101,7 @@ storage::Player Players::execute_many(std::int32_t uid, std::string_view action,
     auto player = get(uid);
     if (player.version != revision) throw storage::Conflict("stale version");
     const auto now = timestamp();
-    for (const auto& args : args_array) apply_one(player.state, action, args, rules_, now, false);
+    for (const auto& args : args_array) rules_.apply(player.state, action, args, now, false);
     return repository_.save_player(uid, revision, player.state);
 }
 
@@ -102,7 +115,7 @@ storage::Player Players::apply(std::int32_t uid, std::string_view action, const 
     auto edit = [&](Json& state) {
         if (state.empty()) state = initial(uid);
         check_record(state);
-        apply_one(state, action, args, rules_, now, admin);
+        rules_.apply(state, action, args, now, admin);
     };
     if (!revision) return repository_.update_player(uid, edit);
     // Do not retry a client-supplied revision. A retry must never spend twice.
@@ -113,6 +126,6 @@ storage::Player Players::apply(std::int32_t uid, std::string_view action, const 
 }
 
 Json Players::catalog() const {
-    return {{"economy", economy::catalog(rules_)}, {"world", world::catalog(rules_)}};
+    return rules_.catalog();
 }
 } // namespace io::xiaohua::domain
