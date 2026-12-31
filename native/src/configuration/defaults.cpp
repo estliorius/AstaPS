@@ -1,7 +1,6 @@
 #include "detail.hpp"
 
 #include <array>
-#include <cstdlib>
 #include <stdexcept>
 
 #include <openssl/evp.h>
@@ -12,7 +11,7 @@ namespace {
 
 // Version 18 ConfigContainer values, excluding per-installation credentials.
 // Bind missing listener addresses to loopback. Operators can opt into a LAN bind.
-const json& defaults() {
+const json& legacy_defaults() {
     static const auto settings = json::parse(R"json({
   "folderStructure": {
     "resources": "./resources/",
@@ -231,6 +230,48 @@ const json& defaults() {
     return settings;
 }
 
+// Keep fresh native installations independent of legacy path, database,
+// resource and credential settings. Defaults here are all read by Settings.
+const json& native_defaults() {
+    static const auto settings = json::parse(R"json({
+  "account": {"maxPlayer": -1},
+  "native": {
+    "database": "astaps.sqlite3",
+    "allowPlaintext": false,
+    "allowRegistration": false,
+    "localKcp": false,
+    "metrics": false,
+    "playerConsole": false,
+    "workers": 4,
+    "queueSize": 64,
+    "sessionHours": 24
+  },
+  "server": {
+    "runMode": "HYBRID",
+    "dispatch": {"regions": []},
+    "http": {
+      "bindAddress": "127.0.0.1",
+      "bindPort": 8088,
+      "encryption": {"useEncryption": false}
+    },
+    "game": {
+      "bindAddress": "127.0.0.1",
+      "bindPort": 22101,
+      "accessAddress": "127.0.0.1",
+      "accessPort": 0,
+      "tickRateMs": 200,
+      "watchdog": {
+        "enableDatabaseMonitor": true,
+        "databaseCheckIntervalSeconds": 10,
+        "enableAutoRestart": false,
+        "autoRestartIntervalHours": 24
+      }
+    }
+  }
+})json");
+    return settings;
+}
+
 std::string new_key() {
     std::array<unsigned char, 32> bytes{};
     if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) {
@@ -266,32 +307,26 @@ void fill(json& target, const json& source) {
 } // namespace
 
 void fill_defaults(json& settings, bool creating) {
-    fill(settings, defaults());
+    const bool native = creating || settings.contains("native");
+    if (native && !creating && !settings.at("native").is_object())
+        throw std::runtime_error("Expected native configuration section");
+    fill(settings, native ? native_defaults() : legacy_defaults());
     settings["version"] = current_version;
     auto& dispatch = settings["server"]["dispatch"];
-    for (const auto* key : {"encryptionKey", "dispatchKey"}) {
-        if (dispatch[key].is_null()) dispatch[key] = new_key();
-    }
-    if (creating || settings.contains("native")) {
-        if (settings.contains("native") && !settings["native"].is_object()) {
-            throw std::runtime_error("Expected native configuration section");
+    if (!native) {
+        for (const auto* key : {"encryptionKey", "dispatchKey"}) {
+            if (dispatch[key].is_null()) dispatch[key] = new_key();
         }
-        for (auto& region : dispatch["regions"]) {
-            if (region.is_object() && region.contains("Port")) {
-                auto port = integer(region["Port"]);
-                if (!port) throw std::runtime_error("Invalid region port");
-                region["Port"] = *port;
-            }
-        }
-        fill(settings["native"], {{"database", "astaps.sqlite3"}, {"metrics", false},
-                                  {"localKcp", false}, {"playerConsole", creating}, {"allowPlaintext", false}, {"allowRegistration", false},
-                                  {"workers", 4}, {"queueSize", 64}, {"sessionHours", 24}});
+        return;
     }
-    if (creating) {
-        if (const auto* host = std::getenv("ASTAPS_DEFAULT_MONGO_HOST"); host && !blank(host)) {
-            for (const auto* name : {"game", "server"}) {
-                settings["databaseInfo"][name]["connectionUri"] = std::string("mongodb://") + host + ":27017";
-            }
+    // Existing and converted instances remain opt-in. Only new installations
+    // get the local player console without an explicit setting.
+    if (creating) settings["native"]["playerConsole"] = true;
+    for (auto& region : dispatch["regions"]) {
+        if (region.is_object() && region.contains("Port")) {
+            auto port = integer(region["Port"]);
+            if (!port) throw std::runtime_error("Invalid region port");
+            region["Port"] = *port;
         }
     }
 }

@@ -4,7 +4,7 @@
 
 ## 配置和启动
 
-`--init-config` 创建版本 18 的原生配置，目标已存在时失败。`--plan` 显示启动阶段，`--doctor` 离线核对配置、规则和路径。两者均不会启动监听或创建数据库。旧版配置可以离线检查，只有带 `native` 配置段的文件能用于启动原生服务。
+`--init-config` 创建版本 18 的原生配置，目标已存在时失败。新配置只包含原生服务端会读取的 `native`、`account.maxPlayer`、`server` 和版本号，默认连接本机 SQLite。它不生成旧版调度密钥，不读取旧版 MongoDB 主机环境变量。`--plan` 显示启动阶段，`--doctor` 离线核对配置、规则和路径。两者均不会启动监听或创建数据库。旧版配置可以离线检查，只有带 `native` 配置段的文件能用于启动原生服务。
 
 ```sh
 astaps --root native-run --config=native.json --import-config=/private/original/config.json

@@ -79,9 +79,12 @@ void initialize() {
     require(cfg::initialize(link).at("error") == "CONFIG_EXISTS" && fs::is_symlink(link), "dangling symlink");
 #endif
     auto settings = cfg::load(dir.file);
-    auto& dispatch = settings["server"]["dispatch"];
-    require(dispatch.at("encryptionKey").get<std::string>().size() == 44, "base64 credential");
-    require(dispatch.at("encryptionKey") != dispatch.at("dispatchKey"), "independent keys");
+    const auto& dispatch = settings.at("server").at("dispatch");
+    require(dispatch == json({{"regions", json::array()}}), "fresh native instance needs no dispatch secrets");
+    require(!settings.contains("databaseInfo") && !settings.contains("folderStructure") &&
+            !settings.at("server").contains("threadPools") && settings.at("native").at("playerConsole") == true,
+            "native configuration has no dormant legacy sections");
+    require(json::parse(dir.read()) == settings, "native config fully specified and reproducible on disk");
     require(settings["server"]["runMode"] == "GAME_ONLY" && settings["version"] == cfg::current_version, "mode");
     require(settings["native"]["database"] == "astaps.sqlite3" && settings["native"]["metrics"] == false,
             "native defaults");
@@ -91,7 +94,8 @@ void initialize() {
     const auto second_file = dir.root / "second.json";
     require(cfg::initialize(second_file).at("ok") == true, "independent configuration");
     auto copy = cfg::load(second_file);
-    require(copy["server"]["dispatch"]["encryptionKey"] != dispatch["encryptionKey"], "fresh installation keys");
+    require(copy.at("server").at("runMode") == "HYBRID" && copy.at("native") == settings.at("native"),
+            "fresh installations have stable operator settings");
     require(cfg::initialize(dir.root / "missing" / "file").at("error") == "CONFIG_CREATE_FAILED", "missing parent");
 }
 
@@ -125,6 +129,9 @@ void migration() {
     const auto& pools = server.at("threadPools").at("pools");
     require(pools.at("DATABASE_ITEM").at("coreThreads") == 9 && pools.at("DATABASE_GROUP").at("maxThreads") == -1
             && pools.at("CUSTOM").at("queueCapacity") == 0, "pool upgrade");
+    const auto& keys = saved.at("server").at("dispatch");
+    require(keys.at("encryptionKey").get<std::string>().size() == 44 &&
+            keys.at("encryptionKey") != keys.at("dispatchKey"), "legacy upgrades retain independent keys");
     require(cfg::load(dir.file) == saved, "idempotent migration");
 
     dir.write(R"({"version":18,"server":{"http":{"startImmediately":true}}})");
