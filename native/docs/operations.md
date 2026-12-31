@@ -134,7 +134,7 @@ astaps --root native-run verify-backup snapshot.db
 astaps --root native-run restore snapshot.db recovered.sqlite3
 ```
 
-备份命令可以在线执行。备份包含口令校验数据与会话摘要，应像生产数据库一样保护。恢复只写新文件，撤销快照中的会话。切换时先停服，修改 `native.database` 指向新文件，运行 `check-db` 和 `--doctor`，再启动并重新登录。原库和备份均保留。切勿直接复制仍在写入的数据库主文件或手动删除 WAL。
+备份命令可以在线执行。数据库检查、读取存档、备份校验与恢复均拒绝存在重复 JSON 字段的存档，包括转义后相同的键。遇到此类错误时请保留原库，先用已验证的旧快照恢复到新文件，避免直接重写含歧义的记录。备份包含口令校验数据与会话摘要，应像生产数据库一样保护。恢复只写新文件，撤销快照中的会话。切换时先停服，修改 `native.database` 指向新文件，运行 `check-db` 和 `--doctor`，再启动并重新登录。原库和备份均保留。切勿直接复制仍在写入的数据库主文件或手动删除 WAL。
 
 监控用 `GET /health/live` 和 `GET /health/ready`，后者就绪时返回 200。`GET /api/status` 提供启动阶段、线程池和时钟数据。`/status/server` 和 `/api/status` 的人数按有效登录会话统计，可能包括暂时未发请求的用户。`/metrics` 默认返回 403。开放后仍会拒绝带转发标头、Origin 或非本机 Host 的访问。
 
