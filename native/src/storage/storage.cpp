@@ -292,19 +292,33 @@ std::optional<Account> by_uid(sqlite3* db, std::int32_t uid) {
     return std::nullopt;
 }
 
+// Walk the unique UID index only until the first free number. A migrated
+// installation can have a long run of reservations with no player rows yet.
+std::int64_t free_uid(sqlite3* db, std::int64_t first, std::int64_t last) {
+    if (first > last) return 0;
+    Statement occupied(db, "SELECT uid FROM accounts WHERE uid BETWEEN ? AND ? ORDER BY uid");
+    occupied.bind(1, first);
+    occupied.bind(2, last);
+    while (occupied.row() && occupied.integer(0) == first) ++first;
+    return first <= last ? first : 0;
+}
+
 // Caller holds a write transaction. As in PlayerUidReservation, a requested UID
 // does not advance the counter until there is a saved player at that UID.
 std::int32_t reserve_uid(sqlite3* db, std::int32_t requested) {
     if (requested > 0 && !by_uid(db, requested)) return requested;
-    auto candidate = scalar(db, R"(
-        SELECT max(value,coalesce((SELECT max(uid) FROM players),0))+1 FROM uid_counter WHERE id=1
-    )");
-    Statement occupied(db, "SELECT uid FROM accounts WHERE uid>=? ORDER BY uid LIMIT 10000");
-    occupied.bind(1, candidate);
-    const auto first = candidate;
-    while (occupied.row() && occupied.integer(0) == candidate) ++candidate;
-    if (candidate - first >= 10000 || candidate > std::numeric_limits<std::int32_t>::max())
-        throw std::runtime_error("Could not reserve a free player UID");
+    constexpr auto limit = std::numeric_limits<std::int32_t>::max();
+    const auto counter = scalar(db, "SELECT value FROM uid_counter WHERE id=1");
+    const auto saved = scalar(db, "SELECT coalesce(max(uid),0) FROM players");
+    if (counter < 0 || saved < 0 || counter > limit || saved > limit)
+        throw std::runtime_error("Invalid player UID range");
+    const auto floor = std::max(counter, saved);
+    auto candidate = free_uid(db, floor + 1, limit);
+    // At the signed 32-bit limit reuse holes, continuing from the last allocated
+    // UID. An imported high UID must not prevent registration for everyone.
+    if (!candidate) candidate = free_uid(db, counter + 1, floor);
+    if (!candidate) candidate = free_uid(db, 1, counter);
+    if (!candidate) throw std::runtime_error("No free player UID");
     Statement advance(db, "UPDATE uid_counter SET value=? WHERE id=1");
     advance.bind(1, candidate);
     advance.run();

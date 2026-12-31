@@ -91,6 +91,24 @@ void accounts(const fs::path& file) {
     expect<std::out_of_range>([&] { db.set_disabled(9999, true); });
 }
 
+void imported_uids(const fs::path& file) {
+    Repository db(file);
+    sql(file, R"(
+        WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<10055)
+        INSERT INTO accounts(uid,username,salt,password_hash,disabled)
+        SELECT n,'reserved-'||n,randomblob(16),randomblob(32),1 FROM sequence;
+    )");
+    require(db.create_account("after-reservations", password).uid == 10056);
+    constexpr auto high = std::numeric_limits<std::int32_t>::max();
+    require(db.create_account("end", password, high).uid == high);
+    db.save_player(high, 0, Json::object());
+    require(db.create_account("occupied", password, high).uid == 10057);
+    sql(file, "UPDATE uid_counter SET value=2147483647 WHERE id=1");
+    require(db.create_account("wrapped", password).uid == 10058);
+    require(db.find_by_uid(10055)->disabled && db.find_by_uid(high)->username == "end");
+    require(db.healthy());
+}
+
 void capacity(const fs::path& file) {
     Repository first(file);
     Repository second(file);
@@ -318,6 +336,7 @@ int main() {
     try {
         Temporary temp;
         accounts(temp.root / "accounts.db");
+        imported_uids(temp.root / "imported.db");
         sessions(temp.root / "sessions.db");
         capacity(temp.root / "capacity.db");
         players(temp.root / "players.db");
