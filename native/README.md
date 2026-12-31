@@ -2,13 +2,13 @@
 
 **`io.xiaohua.astaps`** 是可独立启动的原生服务器。它使用 SQLite 保存账号与进度，支持同机分服、本地命令行管理、HTTP JSON 接口和有版本保护的 Protobuf 请求。首次运行不需要 Java、MongoDB、游戏安装包或外部资源。示例使用自定义的数字编号。
 
-当前版本面向服务端开发、联调和数据迁移。协议表能描述和编解码 7.3.0 的 2,199 个命令，实际实现范围见[协议处理器清单](docs/packets.md)。**不能用原版 OS/CN 客户端直接登录。** 本机 KCP 接口有独立的会话封包。战斗、场景实体与脚本、完整任务链、联机副本和 Java 插件尚未移植。旧服切换前请对照[存档映射和缺项](docs/migration.md)。
+当前版本面向服务端开发、联调和数据迁移。协议表能描述和编解码 7.3.0 的 2,199 个命令，实际实现范围见[协议处理器清单](docs/packets.md)与[旧服请求移植对照](docs/coverage.md)。**不能用原版 OS/CN 客户端直接登录。** 本机 KCP 接口有独立的会话封包。战斗、场景实体与脚本、完整任务链、联机副本和 Java 插件尚未移植。旧服切换前请对照[存档映射和缺项](docs/migration.md)。
 
 ## 启动一个本地实例
 
 下面的源码命令均从含 `CMakeLists.txt` 的项目根目录执行。已安装 Debian 包时可以直接运行 `astaps`，跳过编译和设置 PATH 的步骤。
 
-### 从源码构建
+### 在 Debian 上从源码构建
 
 已在 Debian 13、GCC 14、CMake 3.31 上验证。Debian 13 可使用以下依赖。最后一行包含可选的 MongoDB 导出和 Debian 打包工具。
 
@@ -28,6 +28,26 @@ astaps protocol verify
 ```
 
 只需要服务器时省略 `-DASTAPS_MONGO_EXPORT=ON` 和 `libmongoc-dev`。使用 `-DBUILD_TESTING=OFF` 可省去 Python 测试依赖。CMake 在构建时读取仓库自带的描述符，运行时无需安装 protoc 或 Gradle。打包命令为 `(cd build/native && cpack -G TGZ && cpack -G DEB && sha256sum -c ./*.sha256)`。
+
+### 在 Windows x64 上构建
+
+如果使用已经打包的 ZIP，将它解压到可写目录。在解压后的项目目录打开 PowerShell，运行 `$env:Path = "$PWD\bin;$env:Path"`，然后执行下一节的演示命令。压缩包包含服务器、文档和第三方许可证。MongoDB 导出工具目前只在 Linux 构建。
+
+从源码构建需要 Visual Studio Build Tools 的“使用 C++ 的桌面开发”工作负载、Git、CMake、Ninja 和 Python 3.10 或更新版本。请从项目根目录运行。首次安装依赖需要联网，建议选用较短的工作路径。以下命令把 vcpkg 放到项目的上级目录。
+
+```powershell
+git clone --branch 2026.10.16 --depth 1 https://github.com/microsoft/vcpkg.git ..\astaps-vcpkg
+$env:VCPKG_ROOT = (Resolve-Path ..\astaps-vcpkg).Path
+& "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+.\native\tools\windows-build.cmd configure
+.\native\tools\windows-build.cmd build
+ctest --preset windows
+Push-Location build\windows
+cpack -C Release -G ZIP
+Pop-Location
+$env:Path = "$PWD\build\windows;$env:Path"
+astaps --version
+```
 
 ### 体验中文玩家中心
 

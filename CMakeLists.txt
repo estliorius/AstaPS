@@ -262,6 +262,8 @@ if(ASTAPS_MONGO_EXPORT)
 endif()
 
 if(BUILD_TESTING AND EXISTS "${PROJECT_SOURCE_DIR}/src/main/java/emu/grasscutter/net/packet/PacketOpcodes.java")
+    add_test(NAME handler_coverage COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/native/tools/coverage.py" $<TARGET_FILE:astaps>)
     add_test(NAME schema_index COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/native/tests/schema_index.py")
 endif()
 install(FILES native/README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/io.xiaohua.astaps)

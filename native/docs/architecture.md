@@ -48,7 +48,7 @@ cmake --build build/sanitized --parallel 2
 UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir build/sanitized --output-on-failure
 ```
 
-完整仓库额外运行 `schema_index`，逐项对照旧版源码的命令号。独立源码包不包含 Java 文件，因此跳过这一项。两种构建都运行全量协议表验证、模块测试和启动真实进程的系统测试。`native/tests/system.py` 使用随机回环端口和临时目录，覆盖混合、分服、TLS、账号、交易、冲突、备份与故障恢复。
+完整仓库额外运行 `schema_index` 和 `handler_coverage`，逐项对照旧版源码的命令号与[请求移植表](coverage.md)。独立源码包不包含 Java 文件，因此跳过这两项。两种构建都运行全量协议表验证、模块测试和启动真实进程的系统测试。`native/tests/system.py` 使用随机回环端口和临时目录，覆盖混合、分服、TLS、账号、交易、冲突、备份与故障恢复。
 
 Linux 上需要验证迁移时，另用 `-DASTAPS_MONGO_EXPORT=ON` 编译，确保本机可用 Docker 和 `mongo:7.0` 镜像，再运行下面的命令。它使用独立测试容器、临时数据卷和自动生成的测试数据。
 
