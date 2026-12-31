@@ -1,4 +1,4 @@
-"""Exercise the clock, travel, season track, furniture workshop and equipment bench."""
+"""Exercise travel, investigations, season rewards, furniture and equipment."""
 import json
 import os
 from pathlib import Path
@@ -65,6 +65,21 @@ def exercise(test, browser, weapon, artifact):
     season = state()["seasons"]["1"]
     test.assertEqual(season["score"], 10)
     test.assertEqual(season["tiers"]["1"]["planId"], 2)
+
+    click("任务")
+    click("更新调查册")
+    click("领取调查 #101")
+    click("前往仓库")
+    for _ in range(2):
+        page.locator(".row").filter(has_text="商品 11").get_by_role("button", name="购买").click()
+        expect(page.locator('[aria-busy="true"]')).to_have_count(0)
+    click("任务")
+    check_layout("investigation")
+    click("领取章节奖励")
+    click("领取调查 #102")
+    board = state()["investigation"]["chapters"]["1"]
+    test.assertIn("claimedAt", board)
+    test.assertTrue(all("claimedAt" in goal for goal in board["goals"].values()))
 
     click("冒险")
     click("游戏时钟")
@@ -170,7 +185,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified movement, clock controls, seasonal rewards, courtyard editing, equipment and filters.")
+    print("Verified movement, clock controls, investigation, seasonal rewards, courtyard editing and equipment.")
 
 
 if __name__ == "__main__":

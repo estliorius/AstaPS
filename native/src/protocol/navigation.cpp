@@ -42,6 +42,22 @@ Json lock_game_time(Context& ctx) {
     return {{"uid", ctx.uid}, {"game_time", state.at("navigation").at("minute")}};
 }
 
+Json navigation_ready(Context& ctx) {
+    fields(ctx.in, {"scene_id"}, {"version"});
+    const auto scene_id = id(ctx.in, "scene_id");
+    const auto& catalog = ctx.players.catalog();
+    const auto& scenes = catalog.at("scenes");
+    const auto key = std::to_string(scene_id);
+    if (!scenes.contains(key)) throw Error("UNKNOWN_SCENE");
+    const auto& scene = scenes.at(key);
+    if (ctx.in.contains("version") && ctx.in.at("version") != scene.value("navVersion", 1))
+        throw Error("NAV_VERSION_MISMATCH");
+    // Check that the saved position can return to spawn on this version of the
+    // authoritative map. The request never creates geometry or moves the actor.
+    domain::navigation::path(ctx.read(), catalog, scene_id, scene.at("spawn"));
+    return Json::object();
+}
+
 Json query_path(Context& ctx) {
     fields(ctx.in, {"scene_id", "destination_pos"}, {"query_id", "query_type", "source_pos"});
     if (ctx.in.contains("query_type") && ctx.in.at("query_type") != "OptionType_OPTION_NORMAL")

@@ -1,0 +1,283 @@
+#include <io/xiaohua/client/session.hpp>
+#include <io/xiaohua/kcp/local.hpp>
+#include <io/xiaohua/protocol/frame.hpp>
+#include <io/xiaohua/protocol/registry.hpp>
+#include <io/xiaohua/support/json.hpp>
+
+#include <httplib.h>
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace io::xiaohua::client {
+namespace {
+using Json = nlohmann::json;
+using protocol::Frame;
+using protocol::Registry;
+constexpr auto application = "io.xiaohua.astaps";
+constexpr auto version = "7.3.0";
+constexpr auto loopback = "127.0.0.1";
+constexpr auto binary = "application/octet-stream";
+constexpr auto json_type = "application/json";
+constexpr std::size_t frame_limit = protocol::max_body_bytes + 4096 + 12;
+constexpr std::size_t snapshot_limit = 4 * protocol::max_body_bytes;
+
+struct Failure { const char* code; };
+void require(bool condition, const char* code = "INVALID_RESPONSE") {
+    if (!condition) throw Failure{code};
+}
+
+bool positive(const Json& value, std::uint64_t limit) {
+    return value.is_number_unsigned() && value > 0 && value.get<std::uint64_t>() <= limit;
+}
+
+bool decimal(std::string_view value) {
+    return !value.empty() && value.size() <= 20 && value.front() != '0' &&
+           value.find_first_not_of("0123456789") == std::string_view::npos;
+}
+
+class Endpoint {
+    httplib::Client client_;
+public:
+    explicit Endpoint(int port) : client_(loopback, port) {
+        client_.set_follow_location(false);
+        client_.set_decompress(false);
+        client_.set_connection_timeout(2, 0);
+        client_.set_read_timeout(3, 0);
+        client_.set_write_timeout(3, 0);
+    }
+
+    std::string request(const char* method, const char* path, const std::string& token,
+                        std::string body, const char* type, std::size_t limit) {
+        httplib::Request req;
+        req.method = method;
+        req.path = std::string("/api/v1/") + path;
+        req.headers.emplace("Accept", type);
+        if (!token.empty()) req.headers.emplace("Authorization", "Bearer " + token);
+        if (!body.empty()) {
+            req.headers.emplace("Content-Type", type);
+            req.body = std::move(body);
+        }
+        std::string bytes;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        req.content_receiver = [&](const char* data, std::size_t size, std::uint64_t, std::uint64_t total) {
+            if (size > limit - bytes.size() || total > limit || std::chrono::steady_clock::now() > deadline)
+                return false;
+            bytes.append(data, size);
+            return true;
+        };
+        const auto result = client_.send(req);
+        require(bool(result), "TRANSPORT_FAILED");
+        require(result->status == 200, result->status == 401 ? "UNAUTHORIZED" : "HTTP_REJECTED");
+        const auto media = result->get_header_value("Content-Type");
+        require(result->get_header_value_count("Content-Type") == 1 &&
+                media.substr(0, media.find(';')) == type && !result->has_header("Content-Encoding"));
+        return bytes;
+    }
+
+    Json api(const char* method, const char* path, const std::string& token = {}, const Json& body = nullptr) {
+        constexpr auto limit = protocol::max_body_bytes;
+        auto raw = request(method, path, token, body.is_null() ? std::string{} : body.dump(), json_type, limit);
+        auto result = support::document(raw, limit);
+        require(result.at("retcode").is_number_integer() && result.at("retcode") == 0 &&
+                result.at("data").is_object());
+        return std::move(result.at("data"));
+    }
+
+    bool close(const char* path, const char* field, const std::string& token) noexcept {
+        try {
+            return api("DELETE", path, token).at(field) == true;
+        } catch (...) {
+            return false;
+        }
+    }
+};
+
+void discover(Endpoint& node, const std::string& edition, std::string_view region, int port, bool need_kcp) {
+    const auto data = node.api("GET", "discovery");
+    require(data.at("application") == application && data.at("version") == version &&
+            data.at("transport") == "http" && data.at("authorization") == "local-bearer", "INCOMPATIBLE_NODE");
+    require(!need_kcp || data.at("kcpLoopback") == true, "KCP_UNAVAILABLE");
+    const auto& editions = data.at("editions");
+    require(editions.contains(edition) && editions.at(edition).is_array(), "REGION_UNAVAILABLE");
+    bool matched = false;
+    for (const auto& entry : editions.at(edition)) {
+        if (entry.at("name") != region) continue;
+        require(!matched && entry.at("address") == loopback && entry.at("port").is_number_integer() &&
+                entry.at("port") == port, "REGION_MISMATCH");
+        matched = true;
+    }
+    require(matched, "REGION_UNAVAILABLE");
+}
+
+struct Step { const char* request; const char* response; };
+constexpr Step steps[] = {
+    {"PlayerLoginReq", "PlayerLoginRsp"},
+    {"EnterSceneReadyReq", "EnterSceneReadyRsp"},
+    {"SceneInitFinishReq", "SceneInitFinishRsp"},
+    {"EnterSceneDoneReq", "EnterSceneDoneRsp"},
+    {"PostEnterSceneReq", "PostEnterSceneRsp"}
+};
+constexpr std::array<std::string_view, 7> notifications{"PlayerDataNotify", "PlayerTimeNotify", "PlayerStoreNotify",
+    "AvatarDataNotify", "QuestListNotify", "AchievementAllDataNotify", "PlayerEnterSceneNotify"};
+
+struct Handshake {
+    Registry schema;
+    std::uint32_t uid;
+    std::uint32_t scene_token;
+
+    std::string encode(std::size_t i) const {
+        const auto name = steps[i].request;
+        const Json body = i == 0 ? Json{{"client_version", version}, {"target_uid", uid}}
+                                 : Json{{"enter_scene_token", scene_token}};
+        return Frame{schema.id(name).value(), schema.encode("PacketHead", {{"client_sequence_id", i + 1}}),
+                     schema.encode(name, body)}.serialize();
+    }
+
+    void verify(std::size_t i, std::string_view bytes) const {
+        const auto frame = Frame::parse(bytes);
+        const auto name = steps[i].response;
+        require(frame.opcode == schema.id(name), "UNEXPECTED_PACKET");
+        const auto head = schema.decode("PacketHead", frame.header);
+        require(head.at("client_sequence_id") == i + 1, "SEQUENCE_MISMATCH");
+        const auto body = schema.decode(name, frame.body);
+        require(!body.contains("retcode") || body.at("retcode") == 0, "PACKET_REJECTED");
+        if (i == 0)
+            require(body.at("game_biz") == application && body.at("target_uid") == uid);
+        else
+            require(body.at("enter_scene_token") == scene_token, "STALE_SCENE");
+    }
+
+    void run(Endpoint& game, const std::string& token, int port, bool local_kcp) const {
+        if (local_kcp) {
+            std::vector<kcp::Request> requests;
+            for (std::size_t i = 0; i < std::size(steps); ++i)
+                requests.push_back({token, std::nullopt, encode(i)});
+            const auto replies = kcp::exchange_many(port, requests);
+            require(replies.size() == requests.size(), "KCP_INCOMPLETE");
+            for (std::size_t i = 0; i < replies.size(); ++i) {
+                require(replies[i].status == 200, "KCP_REJECTED");
+                verify(i, replies[i].body);
+            }
+        } else {
+            for (std::size_t i = 0; i < std::size(steps); ++i)
+                verify(i, game.request("POST", "packet", token, encode(i), binary, frame_limit));
+        }
+    }
+
+    void snapshot(std::string_view bytes) const {
+        std::string stamp;
+        for (const auto name : notifications) {
+            // 先按大端序读取长度，再交给 Frame 检查魔数、单帧上限与尾部。
+            require(bytes.size() >= 12, "INCOMPLETE_SNAPSHOT");
+            auto word = [&](std::size_t pos) -> std::uint64_t {
+                return (static_cast<unsigned char>(bytes[pos]) << 8) | static_cast<unsigned char>(bytes[pos + 1]);
+            };
+            const auto size = 12 + word(4) + (word(6) << 16) + word(8);
+            require(size <= bytes.size(), "INCOMPLETE_SNAPSHOT");
+            const auto frame = Frame::parse(bytes.substr(0, size));
+            bytes.remove_prefix(size);
+            require(frame.opcode == schema.id(name), "UNEXPECTED_NOTIFICATION");
+            const auto head = schema.decode("PacketHead", frame.header);
+            if (stamp.empty()) stamp = head.at("sent_ms").get<std::string>();
+            require(decimal(stamp) && head.at("sent_ms") == stamp);
+            const auto body = schema.decode(name, frame.body);
+            if (name == notifications[0] || name == notifications[1])
+                require(body.at("server_time") == stamp);
+            if (name == notifications.back())
+                require(body.at("target_uid") == uid && body.at("create_player_uid") == uid &&
+                        body.at("enter_scene_token") == scene_token && positive(body.at("scene_id"), INT32_MAX),
+                        "ARRIVAL_MISMATCH");
+        }
+        require(bytes.empty(), "TRAILING_SNAPSHOT");
+    }
+};
+} // namespace
+
+Json probe(std::string_view edition, std::string_view region, std::string_view host,
+           int dispatch_port, int game_port, std::string_view username,
+           std::string_view password, bool local_kcp) {
+    const char* stage = "input";
+    const char* error = nullptr;
+    Json result{{"ok", false}, {"application", application}, {"transport", local_kcp ? "kcp" : "http"}};
+    std::optional<Endpoint> dispatch, game;
+    std::string token;
+    bool attempted = false;
+    try {
+        require(host == loopback, "LOOPBACK_REQUIRED");
+        require(dispatch_port >= 1 && dispatch_port <= 65535 && game_port >= 1 && game_port <= 65535,
+                "INVALID_PORT");
+        require((edition == "CN" || edition == "OS") && !region.empty() && region.size() <= 128,
+                "INVALID_PROFILE");
+        require(!username.empty() && username.size() <= 64 && !password.empty() && password.size() <= 1024,
+                "INVALID_CREDENTIALS");
+        result["edition"] = edition;
+        dispatch.emplace(dispatch_port);
+        game.emplace(game_port);
+        stage = "discovery";
+        discover(*dispatch, std::string(edition), region, game_port, false);
+        discover(*game, std::string(edition), region, game_port, local_kcp);
+
+        stage = "login";
+        const auto user = dispatch->api("POST", "login", {}, {{"username", username}, {"password", password}});
+        const auto& key = user.at("token").get_ref<const std::string&>();
+        require(key.size() == 64 && key.find_first_not_of("0123456789abcdef") == std::string::npos);
+        token = key;
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        require(user.at("username") == username && positive(user.at("uid"), INT32_MAX) &&
+                decimal(user.at("accountId").get_ref<const std::string&>()) &&
+                positive(user.at("expiresAt"), INT64_MAX) && user.at("expiresAt") > now);
+
+        stage = "connect";
+        const Json options{{"edition", edition}, {"region", region}, {"version", version}};
+        attempted = true;
+        const auto link = game->api("POST", "connect", token, options);
+        const auto matches = [&](const Json& info) {
+            return info.at("edition") == edition && info.at("region") == region &&
+                   info.at("version") == version && info.at("paused") == false &&
+                   positive(info.at("enterSceneToken"), UINT32_MAX) &&
+                   info.at("enterSceneToken") == link.at("enterSceneToken");
+        };
+        require(matches(link) && link.at("phase") == "connected" && link.at("next") == steps[0].request);
+
+        stage = "handshake";
+        Handshake handshake{{}, user.at("uid").get<std::uint32_t>(), link.at("enterSceneToken").get<std::uint32_t>()};
+        handshake.run(*game, token, game_port, local_kcp);
+        result["packets"] = std::size(steps);
+        stage = "ready";
+        const auto ready = game->api("GET", "connect", token);
+        require(matches(ready) && ready.at("phase") == "ready" && !ready.contains("next"));
+        result["phase"] = "ready";
+        stage = "snapshot";
+        handshake.snapshot(game->request("GET", "connect/snapshot", token, {}, binary, snapshot_limit));
+        result["snapshotFrames"] = notifications.size();
+    } catch (const Failure& failure) {
+        error = failure.code;
+    } catch (...) {
+        // 外部库异常可能包含响应原文或输入，禁止将异常文本写进报告。
+        error = "PROBE_FAILED";
+    }
+
+    // 分离节点需先关闭游戏连接。即使此步骤失败，也继续向调度节点撤销会话。
+    const bool closed = !attempted || game->close("connect", "closed", token);
+    const bool revoked = token.empty() || dispatch->close("session", "revoked", token);
+    if (attempted) result["connectionClosed"] = closed;
+    if (!token.empty()) result["sessionRevoked"] = revoked;
+    if (!error && (!closed || !revoked)) {
+        stage = "cleanup";
+        error = "CLEANUP_FAILED";
+    }
+    if (error) {
+        result["stage"] = stage;
+        result["error"] = error;
+    } else {
+        result["ok"] = true;
+    }
+    return result;
+}
+} // namespace io::xiaohua::client

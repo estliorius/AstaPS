@@ -22,6 +22,8 @@ Json settings() {
         rules.update(Json::parse(input));
     }
     rules["navigation"]["secondsPerMinute"] = 3600;
+    rules["scenes"]["1"]["navVersion"] = 7;
+    rules["scenes"]["1"]["obstacles"] = Json::parse(R"([{"min":[3,-4,-1],"max":[3,4,4]}])");
     return rules;
 }
 } // namespace
@@ -79,7 +81,12 @@ int main() {
     const Json goal{{"x", 8}, {"z", 3}};
     Json query{{"scene_id", 1}, {"destination_pos", Json::array({goal})}, {"query_id", 18}};
     denied("QueryPathReq", query, "NO_ACTIVE_SCENE");
+    const Json ready{{"scene_id", 1}, {"version", 7}};
+    denied("PathfindingEnterSceneReq", ready, "NO_ACTIVE_SCENE");
     players.execute(uid, "scene.enter", {{"sceneId", 1}});
+    denied("PathfindingEnterSceneReq", {{"scene_id", 1}, {"is_editor", true}}, "INVALID_FIELDS");
+    denied("ToTheMoonEnterSceneReq", {{"scene_id", 1}, {"version", 6}}, "NAV_VERSION_MISMATCH");
+    require(send("PathfindingEnterSceneReq", ready, false).empty());
     query["source_pos"] = {{"x", 1}};
     denied("QueryPathReq", query, "POSITION_MISMATCH");
     query["source_pos"] = Json::object();
@@ -99,9 +106,12 @@ int main() {
         players.execute(uid, "scene.move", {{"position", {pos.value("x", 0), pos.value("y", 0), pos.value("z", 0)}}});
     }
     require(players.get(uid).state.at("scene").at("position") == Json::array({8, 0, 3}));
+    require(send("ToTheMoonEnterSceneReq", ready, false).empty());
     query.erase("source_pos");
     query["destination_pos"] = {{"x", 1.5}};
     denied("ToTheMoonQueryPathReq", query, "INVALID_POSITION");
+    query["destination_pos"] = {{"x", 3}};
+    denied("ToTheMoonQueryPathReq", query, "SCENE_OBSTRUCTED");
     query["destination_pos"] = {{"x", 40}};
     denied("ToTheMoonQueryPathReq", query, "OUTSIDE_SCENE");
 

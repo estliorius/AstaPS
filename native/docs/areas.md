@@ -24,7 +24,7 @@
 | 请求 | 参数示例 | 约束 |
 | --- | --- | --- |
 | `EnterWorldAreaReq` | `{"area_type":1,"area_id":1}` | 进入脚本场景。`area_type` 默认 1，禁止直接进入要求通过门到达的场景 |
-| `SceneEntityMoveReq` | `{"entity_id":42,"motion_info":{"pos":{"x":4}}}` | 仅允许移动本人。`motion_info` 仅接收 `pos`，坐标为有限整数，省略轴为零。服务端检查最大步长和场景半径 |
+| `SceneEntityMoveReq` | `{"entity_id":42,"motion_info":{"pos":{"x":4}}}` | 仅允许移动本人。`motion_info` 仅接收 `pos`，坐标为有限整数，省略轴为零。服务端检查最大步长、场景半径和整段路径上的[静态障碍](navigation.md) |
 | `GadgetInteractReq` | `{"gadget_entity_id":11}` | 操作本场景的开关、门或宝箱。可选 `gadget_id` 必须与实体一致，`interact_count` 只能为 1。仅处理默认完成操作，不支持付费参数或开始阶段 |
 | `NpcTalkReq` | `{"npc_entity_id":21}` | 仅操作当前场景的 NPC。可选 `entity_id` 必须是本人 UID，`talk_id` 必须匹配 NPC 编号。响应中的 `cur_talk_id` 为该 NPC 编号 |
 | `UnlockTransPointReq` | `{"scene_id":1,"point_id":1}` | 调用 [`waypoint.discover`](world.md)，同时要求配置同号脚本场景与传送点，并在服务端确认玩家距传送点不超过 2 个单位 |

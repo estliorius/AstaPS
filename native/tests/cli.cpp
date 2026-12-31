@@ -5,6 +5,8 @@ using namespace io::xiaohua::cli;
 int main() {
     using Mode = io::xiaohua::configuration::Mode;
     auto check = [](bool ok) { if (!ok) throw std::runtime_error("command parsing failed"); };
+    check(parse({"probe", "OS", "local", "127.0.0.1", "8088", "22101", "test"}).words.size() == 7);
+    check(parse({"probe", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp"}).words.size() == 8);
     check(parse({"kcp-stream","22101"}).words.size() == 2);
     check(parse({}).action == Action::serve);
     check(parse({"serve","--metrics"}).metrics);
@@ -21,6 +23,8 @@ int main() {
     auto cmd = parse({"--root","some path","account","create","student","7000","--json"});
     check(cmd.words.size() == 4 && cmd.words[1] == "create" && cmd.json);
     for (const auto& bad : std::vector<std::vector<std::string>>{
+            {"probe"}, {"probe", "CN", "local", "127.0.0.1", "8088", "22101"},
+            {"probe", "OS", "local", "127.0.0.1", "8088", "22101", "test", "unknown"},
             {"--init-config","--plan"},{"--doctr"},{"--config"},{"--mode=console"},{"-game","-dispatch"},
             {"--include-mail"}, {"--include-mail","serve"}, {"--include-mail","account","list"},
             {"--include-mail","migrate","--include-mail","export"},{"migrate","export","--include-mail=true"},

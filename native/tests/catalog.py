@@ -31,7 +31,7 @@ for row in routes:
     check(commands[row["request"]] == row["opcode"], "incorrect request opcode")
     check(commands[row["response"]] == row["responseOpcode"], "incorrect response opcode")
     check(row["ifMatch"] in {"none", "required", "conditional"}, "missing revision policy")
-    check(row["scope"] in {"player", "heartbeat", "social", "connection"}, "missing scope")
+    check(row["scope"] in {"player", "heartbeat", "social", "connection", "room"}, "missing scope")
 
 manual = (native / "docs/packets.md").read_text(encoding="utf8")
 listed = re.findall(r"^\| `(\w+(?:Req|Notify))` \|", manual[manual.index("## 心跳与玩家存档"):], re.MULTILINE)

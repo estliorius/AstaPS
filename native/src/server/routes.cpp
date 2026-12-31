@@ -2,6 +2,7 @@
 #include "console.hpp"
 #include <io/xiaohua/support/json.hpp>
 #include <charconv>
+#include <set>
 
 namespace io::xiaohua::server {
 namespace {
@@ -63,6 +64,28 @@ void send_record(Response& response, storage::Player record, bool preview = fals
     Json data = {{"uid", record.uid}, {"version", record.version}};
     if (preview) data["preview"] = true;
     data["state"] = std::move(record.state);
+    success(response, std::move(data));
+}
+
+// A social block can change the visible chat without a room write. The
+// account and visible authors distinguish projections of the same revision.
+void send_room(const Request& request, Response& response, std::int32_t uid, Json data) {
+    const auto& room = data.at("room");
+    if (!room.is_null()) {
+        std::string tag = "\"r" + std::to_string(room.at("version").get<std::int64_t>()) +
+                          "-u" + std::to_string(uid);
+        std::set<std::int32_t> authors;
+        for (const auto& message : room.at("messages"))
+            authors.insert(domain::positive(message.at("uid")));
+        for (const auto author : authors) tag += "-m" + std::to_string(author);
+        tag += '"';
+        response.set_header("ETag", tag);
+        if (request.method == "GET" && request.get_header_value_count("If-None-Match") == 1 &&
+            request.get_header_value("If-None-Match") == tag) {
+            response.status = 304;
+            return;
+        }
+    }
     success(response, std::move(data));
 }
 
@@ -211,10 +234,10 @@ bool Node::player_route(const Request& request, Response& response) {
             const auto [position, ec] = std::from_chars(value.data(), end, cursor);
             if (position != end || ec != std::errc{} || cursor < 0) throw domain::Error("INVALID_CURSOR");
         }
-        success(response, rooms_->view(user.uid, cursor));
+        send_room(request, response, user.uid, rooms_->view(user.uid, cursor));
     } else if (request.path == "/api/v1/dungeons" && request.method == "POST") {
         const auto user = authenticate(request);
-        success(response, rooms_->execute(user.uid, input(request, 4096)));
+        send_room(request, response, user.uid, rooms_->execute(user.uid, input(request, 4096)));
         ++counters_.mutations;
     } else if (request.method == "GET" && request.path == "/api/v1/social") {
         success(response, social_->view(authenticate(request).uid));

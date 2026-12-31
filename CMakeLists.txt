@@ -163,14 +163,17 @@ astaps_module(production native/src/domain/production.cpp native/src/domain/comp
 target_link_libraries(astaps_production PUBLIC io::xiaohua::economy)
 astaps_module(events native/src/domain/events.cpp)
 target_link_libraries(astaps_events PUBLIC io::xiaohua::world)
-foreach(name IN ITEMS equipment progression expeditions navigation seasons housing gear tower training combat scenes stories)
+foreach(name IN ITEMS equipment progression expeditions navigation seasons housing gear tower investigation training combat scenes stories)
     astaps_module(${name} native/src/domain/${name}.cpp)
     target_link_libraries(astaps_${name} PUBLIC io::xiaohua::economy)
     astaps_test(${name})
 endforeach()
 target_link_libraries(astaps_tower PUBLIC io::xiaohua::combat)
 target_link_libraries(astaps_gear PUBLIC io::xiaohua::equipment)
-astaps_module(players native/src/domain/players.cpp native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
+astaps_module(onboarding native/src/domain/onboarding.cpp)
+target_link_libraries(astaps_onboarding PUBLIC io::xiaohua::world io::xiaohua::profile)
+astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
+    native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
     PRIVATE io::xiaohua::world io::xiaohua::economy io::xiaohua::production
             io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile io::xiaohua::markers
@@ -180,6 +183,8 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::housing
             io::xiaohua::gear
             io::xiaohua::tower
+            io::xiaohua::onboarding
+            io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
 astaps_test(world)
@@ -224,14 +229,20 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/housing.cpp
     native/src/protocol/gear.cpp
     native/src/protocol/tower.cpp
+    native/src/protocol/coop.cpp
+    native/src/protocol/onboarding.cpp
+    native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
     native/src/protocol/markers.cpp native/src/protocol/expeditions.cpp)
 target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social OpenSSL::Crypto)
 target_link_libraries(astaps_server PRIVATE io::xiaohua::assets io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
+astaps_module(client native/src/client/session.cpp)
+target_link_libraries(astaps_client PUBLIC io::xiaohua::protocol
+    PRIVATE io::xiaohua::kcp io::xiaohua::support io::xiaohua::transport)
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
-target_link_libraries(astaps_operator PRIVATE io::xiaohua::assets io::xiaohua::cli io::xiaohua::settings io::xiaohua::players
+target_link_libraries(astaps_operator PRIVATE io::xiaohua::client io::xiaohua::assets io::xiaohua::cli io::xiaohua::settings io::xiaohua::players
     io::xiaohua::protocol io::xiaohua::dispatcher io::xiaohua::kcp OpenSSL::Crypto)
 
 add_executable(astaps native/src/cli/main.cpp)
@@ -253,7 +264,11 @@ astaps_test(migration)
 astaps_test(dispatcher Threads::Threads)
 astaps_suite(connection io::xiaohua::dispatcher)
 astaps_suite(rooms io::xiaohua::players io::xiaohua::social SQLite::SQLite3 Threads::Threads)
+astaps_suite(onboarding io::xiaohua::players)
+astaps_suite(onboarding_packets io::xiaohua::dispatcher)
 astaps_suite(areas io::xiaohua::dispatcher)
+astaps_suite(investigation_packets io::xiaohua::dispatcher)
+astaps_suite(coop io::xiaohua::dispatcher)
 astaps_suite(tower_packets io::xiaohua::dispatcher)
 astaps_suite(gear_packets io::xiaohua::dispatcher)
 astaps_suite(housing_packets io::xiaohua::dispatcher)
@@ -268,7 +283,9 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/native/tests/connect.py" $<TARGET_FILE:astaps>)
     add_test(NAME dungeons COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/dungeons.py" $<TARGET_FILE:astaps>)
-    set_tests_properties(system connect dungeons PROPERTIES TIMEOUT 180)
+    add_test(NAME probe COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/native/tests/probe.py" $<TARGET_FILE:astaps>)
+    set_tests_properties(system connect dungeons probe PROPERTIES TIMEOUT 180)
     add_test(NAME catalog COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/catalog.py" $<TARGET_FILE:astaps>)
 endif()

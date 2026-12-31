@@ -121,8 +121,8 @@ docker compose -f compose.native.yaml down
 | 接收和发送消息 | [二进制协议](docs/packets.md) · [本机 KCP](docs/kcp.md) · [好友与私聊](docs/social.md) |
 | 配置材料、商店、合成、邮件与定时订单 | [经济规则](docs/economy.md) · [锻造](docs/production.md) |
 | 配置队伍、离线派遣、传送点、任务、成就和升级 | [世界进度](docs/world.md) · [事件联动](docs/events.md) · [升级、突破与技能](docs/progression.md) · [装备](docs/equipment.md) |
-| 使用本服账号登录并进入场景 | [分区与进场](docs/connections.md) · [区域交互](docs/areas.md) · [时钟和路线](docs/navigation.md) |
-| 编写场景和任务 | [脚本与区域](docs/scenes.md) · [分支剧情](docs/stories.md) · [赛季活动](docs/seasons.md) |
+| 使用本服账号登录并进入场景 | [新玩家初始角色](docs/onboarding.md) · [分区与进场](docs/connections.md) · [本机连通性测试](docs/probe.md) · [区域交互](docs/areas.md) · [时钟和路线](docs/navigation.md) |
+| 编写场景和任务 | [脚本与区域](docs/scenes.md) · [分支剧情](docs/stories.md) · [赛季活动](docs/seasons.md) · [调查目标](docs/investigation.md) |
 | 配置战斗与多人房间 | [战斗](docs/combat.md) · [联机副本](docs/dungeons.md) · [周期挑战](docs/tower.md) |
 | 管理家园与进阶装备 | [家园与家具](docs/housing.md) · [装备突破与筛选](docs/gear.md) |
 | 读取数据表和 ZIP | [表格工具](docs/tables.md) |

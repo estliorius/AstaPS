@@ -51,12 +51,19 @@
     EQUIPMENT_FAVORITE: "请先取消收藏。", EQUIPMENT_LOCKED: "请先解锁装备。",
     TOWER_CLOSED: "本期试炼已结束。", TOWER_FLOOR_LOCKED: "请先通关上一层。",
     TOWER_CLAIM_REQUIRED: "请先领取本层奖励。", INVALID_TOWER_PHASE: "试炼状态有变化，请刷新查看。",
-    NO_ACTIVE_TOWER: "当前没有进行中的试炼。", SCENE_OPTION_REQUIRED: "请选择操作方式。"
+    NO_ACTIVE_TOWER: "当前没有进行中的试炼。", SCENE_OPTION_REQUIRED: "请选择操作方式。",
+    COMMISSION_EXPIRED: "每日委托已到期，请更新调查册。",
+    ALREADY_STARTED: "已有角色或队伍，请刷新后查看。", ONBOARDING_DISABLED: "本服暂未开放初始角色。",
+    UNKNOWN_STARTER: "初始角色已调整，请刷新后重新选择。", UNKNOWN_TUTORIAL: "入门指南已调整，请刷新后查看。",
+    TUTORIAL_HISTORY_FULL: "已读记录已满。", INVALID_INPUT_TYPE: "请选择常用操作方式。",
+    EMPTY_ROSTER: "请先获得一名角色。"
   };
   let token = "", etag = "", page = "overview", busy = false, toast;
   let player, catalog, contacts, chat, queueTimer, clockTimer, trainedAvatar = "";
   let journey = {};
   let rooms, roomDraft = {};
+  let roomTimer, polling, roomTag = "", roomCursor = 0, pollDelay = 0;
+  let autoRooms = true, composing = false;
   const make = (tag, cls = "", ...children) => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -88,6 +95,20 @@
     el.autocomplete = "off";
     return el;
   };
+  // HTML maxlength counts UTF-16 units. The server counts Unicode code points.
+  function profileField(name, value, limit, required = false) {
+    const field = input(name, value, limit * 2);
+    field.required = required;
+    const validate = () => {
+      const invalid = /[\x00-\x1f\x7f]/.test(field.value);
+      field.setCustomValidity(invalid ? "请移除控制字符。" :
+        required && !field.value.trim() ? "请填写" + name + "。" :
+        [...field.value].length > limit ? name + "最多 " + limit + " 个字符。" : "");
+    };
+    field.addEventListener("input", validate);
+    validate();
+    return field;
+  }
   function select(name, options) {
     const el = make("select");
     el.setAttribute("aria-label", name);
@@ -123,17 +144,19 @@
     return panel;
   }
 
-  async function request(path, method = "GET", body, revision) {
+  async function request(path, method = "GET", body, revision, options = {}) {
     const headers = {};
     if (token) headers.Authorization = "Bearer " + token;
     if (body) headers["Content-Type"] = "application/json";
     if (revision) headers["If-Match"] = revision;
-    const controller = new AbortController();
+    if (options.ifNoneMatch) headers["If-None-Match"] = options.ifNoneMatch;
+    const controller = options.controller || new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(path, {method, headers, mode: "same-origin", credentials: "omit",
         cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
         body: body ? JSON.stringify(body) : undefined, signal: controller.signal});
+      if (response.status === 304 && options.ifNoneMatch) return null;
       const parsed = await response.json();
       if (!response.ok) throw Object.assign(new Error(), {code: parsed.error, status: response.status});
       return {data: parsed.data ?? parsed, etag: response.headers.get("ETag")};
@@ -152,6 +175,12 @@
   }
 
   function forget(feedback = "") {
+    stopRoomPoll();
+    autoRooms = true;
+    composing = false;
+    roomTag = "";
+    roomCursor = pollDelay = 0;
+    if (token) $("username").value = "";
     token = etag = "";
     player = catalog = contacts = chat = null;
     page = "overview";
@@ -164,7 +193,9 @@
     rooms = null;
     roomDraft = {};
     $("who").textContent = $("revision").textContent = "";
+    clearTimeout(toast);
     $("notice").hidden = true;
+    $("notice").textContent = "";
     $("signin").hidden = false;
     $("password").value = "";
     $("feedback").textContent = feedback;
@@ -172,6 +203,7 @@
 
   async function perform(action) {
     if (busy) return;
+    stopRoomPoll();
     busy = true;
     const area = $("workspace").hidden ? $("login") : $("workspace");
     area.setAttribute("aria-busy", "true");
@@ -188,6 +220,7 @@
     } finally {
       busy = false;
       area.removeAttribute("aria-busy");
+      scheduleRoomPoll();
     }
   }
 
@@ -240,6 +273,70 @@
     $("content").replaceChildren(...result);
   }
 
+  function starterSetup(state, starters) {
+    const picker = make("fieldset", "starters", make("legend", "", "选择初始角色"));
+    const nickname = profileField("初始昵称", "", 16);
+    nickname.placeholder = "留空保留 " + state.profile.nickname;
+    const start = button("确认选择", async () => {
+      if (!nickname.reportValidity()) return;
+      const choice = picker.querySelector("input:checked");
+      if (!choice) return;
+      const args = {avatarId: +choice.value};
+      if (nickname.value.trim()) args.nickname = nickname.value.trim();
+      if (!confirm("确定选择「" + starters[choice.value].name + "」吗？每个存档只能选择一次。")) return;
+      await change("onboarding.start", args, "角色已加入队伍");
+      const guide = $("guide");
+      if (guide) guide.open = true;
+      (guide?.querySelector("summary") || $("heading")).focus();
+    }, "primary");
+    start.disabled = true;
+    const choices = div("starter-options");
+    for (const [id, def] of entries(starters)) {
+      const radio = make("input");
+      radio.type = "radio";
+      radio.name = "starter";
+      radio.value = id;
+      radio.addEventListener("change", () => { start.disabled = false; });
+      const rewards = items(def.items);
+      const caption = make("span", "", make("strong", "", def.name + " · #" + id));
+      if (rewards) caption.append(small("初始物品　" + rewards));
+      choices.append(make("label", "", radio, caption));
+    }
+    picker.append(choices);
+    const setup = panel("组建第一支队伍", div("stack",
+      text("确认后，角色将自动加入队伍。每个存档只能选择一次，也可以稍后再选。"),
+      picker, div("starter-submit", label("初始昵称（可选，最多 16 个字符）", nickname), start)));
+    setup.id = "starter-setup";
+    return setup;
+  }
+
+  function playerGuide(state, tutorials) {
+    const saved = state.onboarding || {};
+    const receipts = saved.tutorials || {};
+    const read = tutorials.filter(([id]) => id in receipts).length;
+    const title = tutorials.length ? "入门指南　已读 " + read + " / " + tutorials.length : "操作偏好";
+    const guide = make("details", "panel guide", make("summary", "", title));
+    guide.id = "guide";
+    guide.open = $("guide")?.open || false;
+    const mode = select("常用操作方式", [["", "未设置"], ["keyboard", "键盘"],
+      ["controller", "手柄"], ["touchscreen", "触屏"]]);
+    mode.value = saved.inputType || "";
+    const save = button("保存偏好", () => change("onboarding.input", {inputType: mode.value}, "操作偏好已保存"));
+    save.disabled = true;
+    mode.addEventListener("change", () => { save.disabled = !mode.value || mode.value === saved.inputType; });
+    for (const [id, lesson] of tutorials) {
+      const done = id in receipts;
+      const mark = done ? tag("已读") : button("标为已读", async () => {
+        await change("onboarding.tutorial", {tutorialId: +id}, "已记录阅读进度");
+        $("guide").querySelector("summary").focus({preventScroll: true});
+      });
+      if (!done) mark.setAttribute("aria-label", "标为已读 · " + lesson.title);
+      guide.append(row(info(lesson.title, lesson.text), mark));
+    }
+    guide.append(row(info("常用操作方式", "记录你的偏好，不改变本页的操作方式。"), mode, save));
+    return guide;
+  }
+
   function overview(state) {
     const p = state.profile;
     const profile = make("section", "panel hero", icon("team"), small("UID " + player.uid + "    /    Lv. " + p.level),
@@ -247,10 +344,13 @@
     const stats = div("stats", badge("物品种类", entries(state.inventory).length, "inventory"),
       badge("已获角色", entries(state.world?.avatars).length, "team"),
       badge("未读邮件", state.mail.filter(m => !m.read && m.expiresAt > now()).length, "mail"));
-    const nick = input("昵称", p.nickname, 32);
-    const bio = input("签名", p.signature, 280);
+    const nick = profileField("昵称", p.nickname, 16, true);
+    const bio = profileField("签名", p.signature, 140);
     const edit = panel("修改资料", div("stack", label("昵称", nick), label("签名", bio),
-      button("保存资料", () => change("profile.update", {nickname: nick.value, signature: bio.value}, "个人资料已更新"), "primary")));
+      button("保存资料", () => {
+        if (!nick.reportValidity() || !bio.reportValidity()) return;
+        return change("profile.update", {nickname: nick.value, signature: bio.value}, "个人资料已更新");
+      }, "primary")));
     const todo = panel("今日安排");
     const daily = catalog.economy.daily;
     if (daily) {
@@ -263,7 +363,19 @@
     const jobs = entries(state.expeditions);
     todo.append(row(info("离线派遣", jobs.filter(([, j]) => j.finishAt <= now()).length + " 个可领取"),
       button("管理队伍", () => open("team"))));
-    return [profile, stats, div("grid", todo, edit)];
+    const content = [profile];
+    const starters = catalog.onboarding?.starters;
+    const tutorials = entries(catalog.onboarding?.tutorials);
+    const world = state.world || {};
+    const hasAvatars = entries(world.avatars).length > 0;
+    const saved = state.onboarding || {};
+    const fresh = !hasAvatars && !entries(world.teams).length && !("activeTeamId" in world) &&
+      !("activeAvatarId" in world) && !("startedAt" in saved) && !("avatarId" in saved);
+    if (fresh && entries(starters).length) content.push(starterSetup(state, starters));
+    content.push(stats);
+    if (hasAvatars && (tutorials.length || entries(starters).length)) content.push(playerGuide(state, tutorials));
+    content.push(div("grid", todo, edit));
+    return content;
   }
 
   function inventory(state) {
@@ -374,7 +486,74 @@
         return row(desc, control);
       }, "暂无" + title + "。");
     }
-    return [div("grid", group("quests", "quest", "任务列表"), group("achievements", "achievement", "成就"))];
+    const result = [div("grid", group("quests", "quest", "任务列表"), group("achievements", "achievement", "成就"))];
+    const board = investigation(state);
+    const monsters = entries(catalog.investigation?.monsters);
+    if (board) result.push(board);
+    if (monsters.length) result.push(list(panel("敌人图鉴"), monsters, ([id, enemy]) => {
+      const record = state.investigation?.codex?.[id];
+      const count = record?.name === enemy.name && record?.encounterId === enemy.encounterId ? record.defeats : 0;
+      const scene = catalog.scenes[enemy.sceneId];
+      const level = catalog.combat.encounters[enemy.encounterId];
+      const desc = info("#" + id + " · " + enemy.name, level.name + " · 第 " + enemy.wave + " 波 · 击败 " + count + " 次");
+      desc.append(small(scene.name + " · " + scene.entities[enemy.entityId].name + "　" + enemy.position.join(" / ")));
+      return row(desc, button("地图定位 #" + id, () => navigateAdventure({
+        mode: "map", scene: String(enemy.sceneId), point: "e" + enemy.entityId
+      }), "quiet"), button("挑战图鉴 #" + id, () => navigateAdventure({mode: "battle", encounter: String(enemy.encounterId)})));
+    }));
+    return result;
+  }
+
+  function investigation(state) {
+    const definitions = catalog.investigation?.chapters || {};
+    const records = state.investigation?.chapters || {};
+    const ids = [...new Set([...Object.keys(definitions), ...Object.keys(records)])];
+    if (!ids.length) return null;
+    const config = id => records[id]?.definition || definitions[id];
+    const picker = adventurePicker("chapter", "调查章节", ids.map(id => [id, config(id).title]));
+    const id = picker.value, def = config(id), chapter = records[id];
+    const daily = def.reset === "daily";
+    const expired = daily && chapter && chapter.period !== Math.floor((now() + 14400) / 86400);
+    const controls = div("tools", picker, tag(daily ? "每日 04:00 更新 · 东八区" : "长期调查"));
+    if (entries(definitions).length) controls.append(button("更新调查册",
+      () => change("investigation.refresh", {}, "调查册已更新"), "quiet"));
+    const board = panel("调查手册", controls);
+    if (expired) {
+      board.append(hint(definitions[id] ? "本期委托已过期，请更新调查册查看今日目标。" : "本期委托已结束。"));
+      return board;
+    }
+    const completed = chapter?.progress || 0, target = chapter?.target || entries(def.goals).length;
+    const summary = info("已完成 " + completed + " / " + target, "章节奖励　" + items(def.rewards));
+    const meter = make("progress");
+    meter.max = target;
+    meter.value = completed;
+    meter.setAttribute("aria-label", "调查进度");
+    summary.append(meter);
+    board.append(row(summary, chapter?.claimedAt ? tag("章节奖励已领取") : chapter?.completedAt ?
+      button("领取章节奖励", () => change("investigation.claim", {investigationId: +id}, "章节奖励已领取"), "primary") :
+      small("完成全部调查目标后可领取")));
+    for (const [key, goal] of entries(def.goals)) {
+      const progress = chapter?.goals[key];
+      const desc = info("#" + key + " · " + goal.title, (progress?.progress || 0) + " / " + goal.target + "　" + items(goal.rewards));
+      const unmet = (goal.requires || []).filter(k => !chapter?.goals[k]?.completedAt);
+      let control;
+      if (progress?.claimedAt) control = tag("已领取");
+      else if (progress?.completedAt) control = button("领取调查 #" + key,
+        () => change("investigation.target", {goalId: +key}, "调查奖励已领取"));
+      else if (unmet.length) control = small("先完成 #" + unmet.join("、#"));
+      else {
+        const branch = goal.branch;
+        const source = branch ? branch.choices[state.stories?.[branch.storyId]?.choices?.[branch.stageId]] : goal;
+        if (!source || source.signal === "story.claim") {
+          control = button("查看故事", () => {
+            journey.story = String(source?.id || branch.storyId);
+            return open("adventure");
+          });
+        } else control = storyGuide(source, state, "完成目标后自动记录进度");
+      }
+      board.append(row(desc, control));
+    }
+    return board;
   }
 
   function adventureFocus(id) {
@@ -413,7 +592,7 @@
     adventureFocus(focus);
   }
 
-  function storyGuide(stage, state) {
+  function storyGuide(stage, state, fallback = "完成目标后，故事将自动推进。") {
     const id = String(stage.id);
     const scenes = catalog.scenes || {};
     if (stage.signal === "tower.clear") {
@@ -445,7 +624,7 @@
     return names[dest] ? button("前往" + names[dest], () => {
       if (dest === "dungeons") journey.dungeon = id;
       return open(dest);
-    }) : small("完成目标后，故事将自动推进。");
+    }) : small(fallback);
   }
 
   function storyBook(state) {
@@ -881,8 +1060,108 @@
     return pane;
   }
 
+  function stopRoomPoll() {
+    clearTimeout(roomTimer);
+    polling?.abort();
+    polling = null;
+  }
+
+  function canPoll() {
+    return token && autoRooms && page === "dungeons" && !document.hidden && !busy && !composing;
+  }
+
+  function scheduleRoomPoll(immediate = false) {
+    clearTimeout(roomTimer);
+    if (!canPoll() || polling) return;
+    const interval = rooms.room?.phase === "active" ? 1250 : 2500;
+    roomTimer = setTimeout(pollRooms, pollDelay || (immediate ? 0 : interval));
+  }
+
+  function redrawRooms() {
+    const focused = document.activeElement;
+    const input = focused instanceof HTMLInputElement;
+    const caret = input ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+    const logOpen = document.querySelector(".battle-log")?.open;
+    render();
+    const log = document.querySelector(".battle-log");
+    if (logOpen && log) log.open = true;
+    if (focused.isConnected) return;
+    const replacement = focused.id ? $(focused.id) :
+      [...$("content").querySelectorAll("button,summary")].find(node => node.textContent === focused.textContent);
+    if (!replacement) return;
+    replacement.focus({preventScroll: true});
+    if (caret && replacement instanceof HTMLInputElement) replacement.setSelectionRange(...caret);
+  }
+
+  function pollStatus() {
+    const note = $("room-poll-status");
+    if (note) note.textContent = !autoRooms ? "自动同步已暂停" :
+      pollDelay ? "同步暂时中断，稍后自动重试" : "自动同步中";
+  }
+
+  const roomPath = cursor => "/api/v1/dungeons" + (cursor ? "?after=" + cursor : "");
+
+  // A foreground action cancels the pending read before taking its version.
+  // Never issue a write from this loop or replace a newer foreground snapshot.
+  async function pollRooms() {
+    if (!canPoll() || polling) return;
+    const controller = new AbortController();
+    polling = controller;
+    try {
+      const reply = await request(roomPath(roomCursor), "GET", null, null, {controller, ifNoneMatch: roomTag});
+      if (controller !== polling || !canPoll()) return;
+      if (!reply) {
+        pollDelay = 0;
+        return;
+      }
+      const {data, etag} = reply;
+      if (JSON.stringify(data) === JSON.stringify(rooms)) {
+        roomTag = etag || "";
+        pollDelay = 0;
+        return;
+      }
+      const prior = rooms.room, next = data.room;
+      // A room may clear and return to its lobby between consecutive reads.
+      if (next?.phase === "cleared" || prior?.id !== next?.id ||
+          prior?.attempt !== next?.attempt || (prior?.phase === "active" && next?.phase !== "active")) {
+        const snapshot = await request("/api/v1/player", "GET", null, null, {controller});
+        if (controller !== polling || !canPoll()) return;
+        record(snapshot);
+      }
+      recordRooms(data, etag, roomCursor);
+      redrawRooms();
+    } catch (error) {
+      if (controller !== polling) return;
+      if (error.status === 401) return forget(failures.UNAUTHORIZED);
+      pollDelay = Math.min(30000, (pollDelay || 2000) * 2);
+    } finally {
+      if (controller === polling) {
+        polling = null;
+        pollStatus();
+        scheduleRoomPoll();
+      }
+    }
+  }
+
+  function liveControl() {
+    const note = small("");
+    note.id = "room-poll-status";
+    note.textContent = autoRooms ? "自动同步中" : "自动同步已暂停";
+    const toggle = button(autoRooms ? "暂停自动同步" : "恢复自动同步", async () => {
+      autoRooms = !autoRooms;
+      toggle.textContent = autoRooms ? "暂停自动同步" : "恢复自动同步";
+      pollStatus();
+      if (autoRooms) {
+        await loadRooms(roomCursor);
+        redrawRooms();
+      }
+    }, "plain");
+    toggle.id = "room-auto";
+    return div("room-auto tools", note, toggle);
+  }
+
   // Room versions track participants and turns independently of player ETags.
-  function recordRooms(data) {
+  function recordRooms(data, tag = "", cursor = 0) {
     const room = data.room;
     if (room?.id !== rooms?.room?.id) {
       roomDraft = {};
@@ -892,18 +1171,21 @@
       roomDraft.target = 0;
     }
     rooms = data;
+    roomTag = tag || "";
+    roomCursor = room ? 0 : cursor;
+    pollDelay = 0;
   }
 
   async function loadRooms(cursor = 0) {
-    const data = (await request("/api/v1/dungeons" + (cursor ? "?after=" + cursor : ""))).data;
+    const reply = await request(roomPath(cursor));
     // A teammate can settle this player's rewards between visits.
     record(await request("/api/v1/player"));
-    recordRooms(data);
+    recordRooms(reply.data, reply.etag, cursor);
   }
 
   async function syncRooms(feedback = "已同步房间", cursor = 0) {
     await loadRooms(cursor);
-    render();
+    redrawRooms();
     message(feedback);
     if (cursor) adventureFocus("room-list");
   }
@@ -911,9 +1193,9 @@
   async function roomAction(action, args, feedback, room = rooms.room) {
     const body = {action, args};
     if (room) Object.assign(body, {roomId: room.id, version: room.version});
-    let data;
+    let reply;
     try {
-      data = (await request("/api/v1/dungeons", "POST", body)).data;
+      reply = await request("/api/v1/dungeons", "POST", body);
     } catch (error) {
       if (error.status === 409 || ["ROOM_EXPIRED", "NOT_IN_ROOM", "ALREADY_IN_ROOM"].includes(error.code)) {
         return syncRooms("房间已变化，已重新同步。请核对后再操作。");
@@ -922,10 +1204,11 @@
     }
     if (action === "chat") roomDraft.message = "";
     if (action === "invite") roomDraft.invite = "";
+    const {data, etag} = reply;
     if (data.room?.phase === "cleared" || action === "leave" || action === "restart") {
       record(await request("/api/v1/player"));
     }
-    recordRooms(data);
+    recordRooms(data, etag);
     render();
     message(feedback);
     if (action === "chat") adventureFocus("room-message");
@@ -980,7 +1263,7 @@
 
   function roomBrowser(state, avatars) {
     const heading = make("section", "panel room-picker", label("出战角色", avatars),
-      button("同步大厅", () => syncRooms("大厅已更新"), "quiet"));
+      liveControl(), button("同步大厅", () => syncRooms("大厅已更新"), "quiet"));
     const invitations = [...rooms.lobbies].sort((a, b) => Number(b.invited) - Number(a.invited));
     const openRooms = list(panel("可加入的房间"), invitations, lobby => {
       const dungeon = catalog.dungeons?.[lobby.dungeonId];
@@ -990,7 +1273,7 @@
       const join = button("加入 #" + lobby.id, () => roomAction("join", {avatarId: +avatars.value}, "已加入房间", lobby));
       join.disabled = !avatars.value || lobby.count >= dungeon?.maxPlayers;
       return row(description, join);
-    }, rooms.next ? "本页暂无可加入的房间。" : "暂无开放房间。收到邀请后，请同步大厅。");
+    }, rooms.next ? "本页暂无可加入的房间。" : "暂无开放房间。收到邀请后，房间会出现在这里。");
     openRooms.id = "room-list";
     openRooms.tabIndex = -1;
     if (rooms.next) openRooms.append(button("下一页房间", () => syncRooms("已切换房间列表", rooms.next), "quiet"));
@@ -1044,6 +1327,7 @@
       controls.append(actions, small("至少 " + (def?.minPlayers || 1) + " 人，全部准备后由房主开始。"));
       if (host && room.members.length < (def?.maxPlayers || 4)) {
         const uid = input("邀请玩家 UID", roomDraft.invite || "", 10);
+        uid.id = "room-invite";
         uid.inputMode = "numeric";
         uid.addEventListener("input", () => { roomDraft.invite = uid.value; });
         controls.append(div("tools", uid, button("发出邀请", () => {
@@ -1129,7 +1413,7 @@
     const labels = {lobby: "集结中", active: "挑战中", cleared: "副本通关", defeat: "挑战失败", abandoned: "已中止"};
     const heading = info(def?.name || "副本 #" + room.dungeonId,
       "房间 #" + room.id + (room.public ? " · 公开" : " · 仅限邀请") + " · " + labels[room.phase]);
-    heading.append(small("队友操作后，请同步房间查看进度。"));
+    heading.append(liveControl());
     const leave = button("离开房间", () => {
       if (room.phase === "active" && !confirm("现在离开会中止全队的挑战，所有人都无法获得奖励。确定离开吗？")) return;
       return roomAction("leave", {}, "已离开房间");
@@ -2010,6 +2294,19 @@
   }));
   window.addEventListener("pageshow", event => {
     if (event.persisted) forget("页面已恢复，请重新登录。");
+  });
+  window.addEventListener("pagehide", stopRoomPoll);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopRoomPoll();
+    else scheduleRoomPoll(true);
+  });
+  $("content").addEventListener("compositionstart", () => {
+    composing = true;
+    stopRoomPoll();
+  });
+  $("content").addEventListener("compositionend", () => {
+    composing = false;
+    scheduleRoomPoll();
   });
   connect();
 })();

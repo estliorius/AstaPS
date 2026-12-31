@@ -1,9 +1,14 @@
 #include <io/xiaohua/domain/navigation.hpp>
+#include "collision.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
 
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <map>
+#include <queue>
 #include <set>
+#include <tuple>
 
 namespace io::xiaohua::domain::navigation {
 namespace {
@@ -13,7 +18,11 @@ constexpr std::int64_t last_second = 253402300799;
 constexpr std::int64_t minutes_per_day = 1440;
 constexpr std::int64_t maximum_rate = 3600;
 constexpr std::size_t max_corners = 256;
-constexpr std::int64_t max_coordinate = 1'000'000;
+using collision::Point;
+using collision::point;
+using collision::square;
+using collision::distance_squared;
+using collision::max_coordinate;
 
 std::int64_t minute(const Json& value) {
     return number(value, 0, minutes_per_day - 1);
@@ -77,21 +86,96 @@ struct Clock {
     }
 };
 
-using Point = std::array<std::int64_t, 3>;
-
-Point point(const Json& position) {
-    if (!position.is_array() || position.size() != 3) throw Error("INVALID_POSITION");
-    Point result{};
-    for (std::size_t i = 0; i < 3; ++i) result[i] = number(position.at(i), -max_coordinate, max_coordinate);
-    return result;
+std::int64_t manhattan(const Point& a, const Point& b) {
+    std::int64_t length = 0;
+    for (std::size_t i = 0; i < 3; ++i) length += std::abs(a[i] - b[i]);
+    return length;
 }
 
-std::int64_t square(std::int64_t value) {
-    return value * value;
+struct Visit {
+    std::int64_t cost;
+    Point parent;
+};
+
+Json corners(const std::map<Point, Visit>& visits, const Point& start, Point end, std::int64_t step) {
+    // Remove intermediate grid coordinates within a straight run. Its individual
+    // edges have already passed the same closed-segment check as scene.move.
+    std::vector<Point> turns;
+    std::size_t previous = 3;
+    while (end != start) {
+        const auto& parent = visits.at(end).parent;
+        const auto axis = end[0] != parent[0] ? 0u : end[1] != parent[1] ? 1u : 2u;
+        if (axis != previous) turns.push_back(end);
+        previous = axis;
+        end = parent;
+    }
+    auto route = Json::array();
+    for (auto it = turns.rbegin(); it != turns.rend(); ++it) {
+        while (end != *it) {
+            if (route.size() >= max_corners) throw Error("PATH_TOO_LONG");
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                end[axis] += std::clamp((*it)[axis] - end[axis], -step, step);
+            route.push_back(end);
+        }
+    }
+    return route;
 }
 
-std::int64_t distance_squared(const Point& a, const Point& b) {
-    return square(a[0] - b[0]) + square(a[1] - b[1]) + square(a[2] - b[2]);
+Json detour(const collision::Obstacles& obstacles, const Point& origin, std::int64_t radius,
+            std::int64_t step, const Point& start, const Point& goal) {
+    if (obstacles.blocked(start, start) || obstacles.blocked(goal, goal)) throw Error("SCENE_OBSTRUCTED");
+    if (start == goal) return Json::array();
+    if (distance_squared(start, goal) <= square(step) && !obstacles.blocked(start, goal))
+        return Json::array({goal});
+
+    // Compress the integer lattice around each obstacle face. Even across a
+    // million-unit empty span there is just one edge between adjacent samples.
+    std::array<std::vector<std::int64_t>, 3> axes;
+    for (std::size_t i = 0; i < axes.size(); ++i) {
+        auto& coordinates = axes[i];
+        coordinates = {start[i], goal[i], origin[i]};
+        for (const auto& box : obstacles.boxes()) {
+            if (box.low[i] > -max_coordinate) coordinates.push_back(box.low[i] - 1);
+            if (box.high[i] < max_coordinate) coordinates.push_back(box.high[i] + 1);
+        }
+        std::sort(coordinates.begin(), coordinates.end());
+        coordinates.erase(std::unique(coordinates.begin(), coordinates.end()), coordinates.end());
+    }
+
+    // A* with a consistent Manhattan heuristic. Break ties by remaining cost
+    // then coordinates so search results are independent of obstacle order.
+    using Candidate = std::tuple<std::int64_t, std::int64_t, Point>;
+    std::priority_queue<Candidate, std::vector<Candidate>, std::greater<>> open;
+    std::map<Point, Visit> visits;
+    visits.emplace(start, Visit{0, start});
+    open.emplace(manhattan(start, goal), manhattan(start, goal), start);
+    std::size_t expanded = 0;
+    while (!open.empty()) {
+        const auto [total, remaining, current] = open.top();
+        open.pop();
+        const auto cost = total - remaining;
+        if (cost != visits.at(current).cost) continue;
+        if (current == goal) return corners(visits, start, goal, step);
+        if (++expanded > 4096) throw Error("PATH_SEARCH_LIMIT");
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const auto& line = axes[axis];
+            const auto here = std::lower_bound(line.begin(), line.end(), current[axis]);
+            for (int direction : {-1, 1}) {
+                if ((direction < 0 && here == line.begin()) || (direction > 0 && here + 1 == line.end())) continue;
+                auto next = current;
+                next[axis] = *(here + direction);
+                if (distance_squared(next, origin) > square(radius)) continue;
+                const auto next_cost = cost + std::abs(next[axis] - current[axis]);
+                const auto seen = visits.find(next);
+                if (seen != visits.end() && seen->second.cost <= next_cost) continue;
+                if (obstacles.blocked(current, next)) continue;
+                visits.insert_or_assign(next, Visit{next_cost, current});
+                const auto distance = manhattan(next, goal);
+                open.emplace(next_cost + distance, distance, next);
+            }
+        }
+    }
+    throw Error("NO_PATH");
 }
 } // namespace
 
@@ -161,6 +245,9 @@ Json path(const Json& state, const Json& catalog, std::int32_t scene_id, const J
     const auto target = point(destination);
     if (distance_squared(origin, current) > square(radius) || distance_squared(origin, target) > square(radius))
         throw Error("OUTSIDE_SCENE");
+
+    const collision::Obstacles obstacles(scene);
+    if (!obstacles.boxes().empty()) return detour(obstacles, origin, radius, step, current, target);
 
     Json route = Json::array();
     // Change inward axes before outward axes. Each intermediate squared radius

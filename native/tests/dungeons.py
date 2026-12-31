@@ -83,6 +83,23 @@ class Dungeons(unittest.TestCase):
             self.assertTrue(result["public"])
             self.assertEqual({m["uid"] for m in result["members"]}, {7001, 7002})
             self.assertEqual(result, self.request(guest, port=second)["room"])
+            code, headers, _ = app.call(PATH, token=host)
+            self.assertEqual(code, 200)
+            cached = {"If-None-Match": headers["ETag"]}
+            code, same, body = app.call(PATH, token=host, headers=cached, port=second)
+            self.assertEqual((code, body, same["ETag"]), (304, b"", cached["If-None-Match"]))
+            self.assertEqual(app.call(PATH, token=guest, headers=cached)[0], 200)
+            self.assertEqual(app.call(PATH, headers=cached)[0], 401)
+            self.request(guest, {"roomId": result["id"], "version": result["version"],
+                                 "action": "chat", "args": {"text": "Visible"}})
+            code, headers, messages = app.call(PATH, token=host, headers=cached)
+            self.assertEqual(code, 200)
+            self.assertEqual(messages["data"]["room"]["messages"][-1]["text"], "Visible")
+            blocked = {"action": "friend.block", "args": {"targetUid": 7002}}
+            self.assertEqual(app.call("/api/v1/social", blocked, token=host)[0], 200)
+            code, _, hidden = app.call(PATH, token=host, headers={"If-None-Match": headers["ETag"]}, port=second)
+            self.assertEqual(code, 200)
+            self.assertEqual(hidden["data"]["room"]["messages"], [])
             self.request(guest, payload, status=422, error="ALREADY_IN_ROOM")
 
     def test_restart_and_concurrent_claim(self):

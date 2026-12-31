@@ -80,6 +80,12 @@ void validation() {
     invalid("", nullptr, "INVALID_SECTION");
     invalid("/01", empty, "INVALID_ID");
     invalid("/1/name", " ", "EMPTY_TEXT");
+    invalid("/2/navVersion", UINT64_MAX, "INVALID_NUMBER");
+    invalid("/2/obstacles/0/min", {-1, 2, -2}, "INVALID_OBSTACLES");
+    invalid("/2/obstacles/0/max", {0, 6, 2}, "SCENE_OBSTRUCTED");
+    invalid("/2/obstacles/0/min/0", 0.5, "INVALID_NUMBER");
+    invalid("/2/obstacles", Json(33, empty), "INVALID_OBSTACLES");
+    invalid("/1/obstacles", Json::parse(R"([{"min":[1,0,0],"max":[1,0,0]}])"), "SCENE_OBSTRUCTED");
     invalid("/1/spawn", {0, 0}, "INVALID_POSITION");
     invalid("/1/spawn/0", 0.25, "INVALID_NUMBER");
     invalid("/1/radius", UINT64_MAX, "INVALID_NUMBER");
@@ -268,6 +274,29 @@ void branching() {
     require(p.signals.empty() && p.state.at("scene").at("regions").at("71").at("visits") == 2);
 }
 
+void collisions() {
+    Player p;
+    auto& scene = p.rules["scenes"]["1"];
+    scene["obstacles"] = Json::parse(R"([{"min":[2,-1,-1],"max":[2,1,1]}])");
+    scenes::validate(p.rules);
+    p.run("scene.enter", enter);
+    p.denied("SCENE_OBSTRUCTED", "scene.move", chest_point);
+    p.denied("SCENE_OBSTRUCTED", "scene.move", {{"position", {2, 1, 1}}});
+    p.denied("SCENE_OBSTRUCTED", "scene.move", {{"position", {3, 0, 1}}});
+    p.run("scene.move", {{"position", {3, 0, 2}}});
+    p.run("scene.move", {{"position", {3, 0, 0}}});
+    p.denied("SCENE_OBSTRUCTED", "scene.interact", wheel);
+    p.denied("SCENE_OBSTRUCTED", "scene.move", {{"position", {0, 0, 0}}});
+    p.run("scene.move", {{"position", {3, 0, 2}}});
+    p.run("scene.move", {{"position", {0, 0, 0}}});
+    p.run("scene.interact", wheel);
+    p.now += 3;
+    p.denied("SCENE_OBSTRUCTED", "scene.move", chest_point);
+    require(!p.state.at("scene").at("flags").contains("102"));
+    p.run("scene.tick", empty);
+    p.emitted(0, "scene.flag", 102);
+}
+
 void limits() {
     Player p;
     p.now = 253402300798;
@@ -289,5 +318,6 @@ int main() {
     journey();
     triggers();
     branching();
+    collisions();
     limits();
 }

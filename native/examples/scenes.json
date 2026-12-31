@@ -78,6 +78,10 @@
       "spawn": [0, 4, 0],
       "radius": 8,
       "maxStep": 4,
+      "navVersion": 2,
+      "obstacles": [
+        {"min": [-3, 2, -2], "max": [-2, 6, 2]}
+      ],
       "onEnter": [{"op": "flag", "flagId": 104}],
       "timers": {
         "502": {"delaySeconds": 5, "steps": [{"op": "reset", "entityId": 22}]}

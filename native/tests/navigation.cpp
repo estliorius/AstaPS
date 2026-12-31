@@ -149,9 +149,59 @@ void routes() {
     require(plan({257, 2, 3}).size() == 256);
     reject("PATH_TOO_LONG", [&] { plan({258, 2, 3}); });
 }
+void obstacles() {
+    auto maps = example("scenes.json");
+    auto& scene = maps.at("scenes").at("2");
+    const Json start = {0, 4, 0}, goal = {-4, 4, 0};
+    Json state{{"scene", {{"sceneId", 2}, {"position", start}}}};
+    auto plan = [&](const Json& destination) { return navigation::path(state, maps, 2, destination); };
+    require(plan(start).empty());
+    require(plan({1, 4, 0}) == Json::array({Json::array({1, 4, 0})}));
+    reject("SCENE_OBSTRUCTED", [&] { plan({-2, 4, 0}); });
+    const auto route = plan(goal);
+    require(route.size() >= 3 && route.back() == goal && plan(goal) == route);
+    auto previous = start;
+    for (const auto& next : route) {
+        require(distance_squared(next, previous) <= 16 && distance_squared(next, start) <= 64);
+        if (next[0] != previous[0] && next[0] <= -2 && previous[0] >= -3)
+            require(next[1] < 2 || next[1] > 6 || next[2] < -2 || next[2] > 2);
+        previous = next;
+    }
+    require(state.at("scene").at("position") == start);
+    auto& boxes = scene["obstacles"];
+    boxes = Json::parse(R"([{"min":[-2,-4,-8],"max":[-2,12,8]}])");
+    reject("NO_PATH", [&] { plan(goal); });
+    boxes = Json::parse(R"([{"min":[-2,-4,-8],"max":[-2,12,0]},
+                            {"min":[-2,-4,2],"max":[-2,12,8]}])");
+    const auto through_gap = plan(goal);
+    require(through_gap.back() == goal);
+    previous = start;
+    for (const auto& next : through_gap) {
+        require(distance_squared(next, previous) <= 16);
+        if (next[0] <= -2 && previous[0] >= -2) require(next[2] == 1 && previous[2] == 1);
+        previous = next;
+    }
+    std::swap(boxes[0], boxes[1]);
+    require(plan(goal) == through_gap);
+
+    // A sealed wall plus many reachable coordinates forces the expansion cap
+    // without requiring a huge allocation proportional to the scene volume.
+    scene["radius"] = 1000;
+    boxes = Json::parse(R"([{"min":[-2,-1000,-1000],"max":[-2,1000,1000]}])");
+    for (int i = 2; i <= 50; i += 3) {
+        const Json point = {i, i + 4, i};
+        boxes.push_back({{"min", point}, {"max", point}});
+    }
+    reject("PATH_SEARCH_LIMIT", [&] { plan(goal); });
+    boxes = Json::parse(R"([{"min":[-1000000,-1,0],"max":[-999999,0,1]}])");
+    scene["radius"] = 1000000;
+    scene["maxStep"] = 1;
+    reject("PATH_TOO_LONG", [&] { plan({500000, 4, 0}); });
+}
 } // namespace
 
 int main() {
     clocks();
     routes();
+    obstacles();
 }

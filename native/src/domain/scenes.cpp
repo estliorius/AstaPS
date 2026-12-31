@@ -1,4 +1,5 @@
 #include <io/xiaohua/domain/scenes.hpp>
+#include "collision.hpp"
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/rule_data.hpp>
 
@@ -11,7 +12,7 @@ namespace {
 using rule_data::fields;
 using rule_data::section;
 constexpr std::int64_t last_second = 253402300799;
-constexpr std::int64_t max_coordinate = 1'000'000;
+using collision::max_coordinate;
 constexpr std::size_t max_scenes = 128;
 constexpr std::size_t max_entities = 1024;
 constexpr std::size_t max_flags = 1024;
@@ -24,8 +25,7 @@ std::string key(const Json& id) {
 }
 
 void position(const Json& point) {
-    if (!point.is_array() || point.size() != 3) throw Error("INVALID_POSITION");
-    for (const auto& axis : point) number(axis, -max_coordinate, max_coordinate);
+    collision::point(point);
 }
 
 // Coordinates are integral. The maximum squared distance is 12 * 10^12.
@@ -165,9 +165,12 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     identifier(id);
     const auto& scene = scenes.at(id);
     fields(scene, {"name", "spawn", "radius", "maxStep", "entities"},
-           {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear"});
+           {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear",
+            "obstacles", "navVersion"});
     text(scene.at("name"), 64);
-    position(scene.at("spawn"));
+    const collision::Obstacles obstacles(scene);
+    obstacles.require_free(scene.at("spawn"));
+    if (scene.contains("navVersion")) positive(scene.at("navVersion"));
     number(scene.at("maxStep"), 1, number(scene.at("radius"), 1, max_coordinate));
     refs.prerequisites(scene);
     if (scene.contains("gateOnly") && !scene.at("gateOnly").is_boolean()) throw Error("INVALID_GATE");
@@ -178,6 +181,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     for (const auto& [entity_id, entity] : entities.items()) {
         if (!refs.entities.insert(identifier(entity_id)).second) throw Error("DUPLICATE_SCENE_ENTITY");
         validate_entity(scenes, id, entity, rules, refs);
+        obstacles.require_free(entity.at("position"));
     }
     for (const auto& entity : entities) {
         if (entity.contains("onInteract")) refs.script(scene, entity.at("onInteract"));
@@ -200,6 +204,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
         for (const auto& zone : zones) {
             fields(zone, {"position", "range", "onEnter"}, {"onLeave", "regionId", "target", "onComplete"});
             check_area(scene, zone);
+            obstacles.require_free(zone.at("position"));
             refs.script(scene, zone.at("onEnter"));
             if (zone.contains("onLeave")) refs.script(scene, zone.at("onLeave"));
             if (zone.contains("regionId")) {
@@ -436,16 +441,22 @@ struct Engine {
         const auto& scene = current();
         check_point(scene, target);
         if (!near(record.at("position"), target, scene.at("maxStep"))) throw Error("SCENE_STEP_TOO_LARGE");
+        if (scene.contains("obstacles") && collision::Obstacles(scene).blocked(
+                collision::point(record.at("position")), collision::point(target))) throw Error("SCENE_OBSTRUCTED");
         zones(scene, &record.at("position"), &target);
         record["position"] = target;
     }
 
     void interact(const Json& id, const Json* choice = nullptr) {
-        const auto& table = current().at("entities");
+        const auto& scene = current();
+        const auto& table = scene.at("entities");
         const auto entity_id = key(id);
         if (!table.contains(entity_id)) throw Error("UNKNOWN_SCENE_ENTITY");
         const auto& entity = table.at(entity_id);
         if (!near(record.at("position"), entity.at("position"), entity.at("range"))) throw Error("ENTITY_TOO_FAR");
+        if (scene.contains("obstacles") && collision::Obstacles(scene).blocked(
+                collision::point(record.at("position")), collision::point(entity.at("position"))))
+            throw Error("SCENE_OBSTRUCTED");
         check_flags(entity);
         auto& history = entry(record.at("entities"), entity_id, max_entities);
         if (history.contains("usedAt") && entity.contains("once")) throw Error("ENTITY_ALREADY_USED");

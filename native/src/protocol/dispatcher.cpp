@@ -4,6 +4,9 @@
 #include <io/xiaohua/protocol/connection.hpp>
 #include "handlers.hpp"
 #include "areas.hpp"
+#include "onboarding.hpp"
+#include "investigation.hpp"
+#include "coop.hpp"
 #include "tower.hpp"
 #include "gear.hpp"
 #include "housing.hpp"
@@ -378,6 +381,11 @@ constexpr Route routes[] = {
     {"BuyGoodsReq", "BuyGoodsRsp", purchase, true},
     {"BatchBuyGoodsReq", "BatchBuyGoodsRsp", purchase, true},
     {"MarkMapReq", "MarkMapRsp", markers, true, read_markers},
+    {"PathfindingEnterSceneReq", "PathfindingEnterSceneRsp", navigation_ready, false},
+    {"ToTheMoonEnterSceneReq", "ToTheMoonEnterSceneRsp", navigation_ready, false},
+    {"DungeonEntryInfoReq", "DungeonEntryInfoRsp", dungeon_entry, false},
+    {"GetDailyDungeonEntryInfoReq", "GetDailyDungeonEntryInfoRsp", dungeon_entry, false},
+    {"GetDungeonEntryExploreConditionReq", "GetDungeonEntryExploreConditionRsp", dungeon_entry, false},
     {"ChangeGameTimeReq", "ChangeGameTimeRsp", change_game_time, true},
     {"ClientSetGameTimeReq", "ClientSetGameTimeRsp", set_game_time, true},
     {"ClientLockGameTimeNotify", "PlayerGameTimeNotify", lock_game_time, true},
@@ -429,6 +437,13 @@ constexpr Route routes[] = {
     {"TowerBuffSelectReq", "TowerBuffSelectRsp", tower_packet, true},
     {"TowerSurrenderReq", "TowerSurrenderRsp", tower_packet, true},
     {"TowerGetFloorStarRewardReq", "TowerGetFloorStarRewardRsp", tower_packet, true},
+    {"TakeInvestigationRewardReq", "TakeInvestigationRewardRsp", investigation_packet, true},
+    {"TakeInvestigationTargetRewardReq", "TakeInvestigationTargetRewardRsp", investigation_packet, true},
+    {"GetInvestigationMonsterReq", "GetInvestigationMonsterRsp", investigation_packet, false},
+    {"QueryCodexMonsterBeKilledNumReq", "QueryCodexMonsterBeKilledNumRsp", investigation_packet, false},
+    {"SetPlayerBornDataReq", "SetPlayerBornDataRsp", onboarding_packet, true},
+    {"_UiSettingInputTypeNotify", "_UiSettingInputTypeNotify", onboarding_packet, true},
+    {"PushTipsReadFinishReq", "PushTipsReadFinishRsp", onboarding_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},
@@ -477,7 +492,8 @@ constexpr Route routes[] = {
 };
 } // namespace
 
-nlohmann::json Dispatcher::catalog(const Registry& registry, bool include_social, bool include_connections) {
+nlohmann::json Dispatcher::catalog(const Registry& registry, bool include_social, bool include_connections,
+                                   bool include_rooms) {
     auto result = Json::array();
     std::set<std::uint16_t> requests;
     auto append = [&](string_view request, string_view response, string_view category, string_view match) {
@@ -491,6 +507,9 @@ nlohmann::json Dispatcher::catalog(const Registry& registry, bool include_social
         const auto* match = route.read_only ? "conditional" : route.mutates ? "required" : "none";
         append(route.request, route.response, route.handler == ping ? "heartbeat" : "player", match);
     }
+    if (include_rooms)
+        for (const auto& route : room_routes())
+            append(route.request, route.response, "room", route.needs_revision ? "required" : "none");
     if (include_connections)
         for (const auto& route : connection_routes()) append(route.request, route.response, "connection", "none");
     if (include_social) {
@@ -502,6 +521,8 @@ nlohmann::json Dispatcher::catalog(const Registry& registry, bool include_social
 nlohmann::json Dispatcher::supported() const {
     auto result = Json::array();
     for (const auto& route : routes) result.push_back(route.request);
+    if (rooms_)
+        for (const auto& route : room_routes()) result.push_back(route.request);
     if (connections_)
         for (const auto& route : connection_routes()) result.push_back(route.request);
     if (social_)
@@ -518,7 +539,10 @@ Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional
     const bool is_social = extra != extensions.end();
     const auto opening = connections_ ? connection_routes() : std::span<const ConnectionRoute>{};
     const auto step = std::ranges::find(opening, name, &ConnectionRoute::request);
-    if (!is_social && route == std::end(routes) && step == opening.end()) throw Error("UNSUPPORTED_PACKET");
+    const auto parties = rooms_ ? room_routes() : std::span<const RoomRoute>{};
+    const auto room = std::ranges::find(parties, name, &RoomRoute::request);
+    if (!is_social && route == std::end(routes) && step == opening.end() && room == parties.end())
+        throw Error("UNSUPPORTED_PACKET");
     if (uid <= 0 || request.header.size() > 4096) throw std::invalid_argument("invalid packet context");
     const auto head = registry_.decode("PacketHead", request.header);
     if (head.contains("_fragment_count") || head.contains("_fragment_index") || head.contains("_raw_length"))
@@ -526,6 +550,8 @@ Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional
     const auto input = registry_.decode(name, request.body);
     auto header = registry_.encode("PacketHead", {{"client_sequence_id", head.value("client_sequence_id", 0U)},
                                                  {"sent_ms", std::to_string(milliseconds_now())}});
+    if (room != parties.end())
+        return dispatch_room(registry_, players_, *rooms_, *room, uid, input, revision, std::move(header));
     if (step != opening.end()) {
         if (!access || access->uid != uid) throw Error("SESSION_REQUIRED");
         return {connections_->answer(registry_, *access, *step, input, std::move(header)), {}};

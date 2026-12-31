@@ -422,6 +422,15 @@ void finish(Json& state, Json& combat, std::string_view result, const Json& rule
             if (!record.contains("bestTurns") || turn < positive(record.at("bestTurns"))) record["bestTurns"] = turn;
             const auto& rewards = fight.at("rewards");
             combat.at("last")["rewards"] = rewards;
+            // Preserve the identities in the frozen waves. A rule change
+            // during a fight cannot grant credit for a replacement enemy.
+            Json defeated = Json::array();
+            for (const auto& wave : fight.at("waves")) {
+                auto names = Json::array();
+                for (const auto& enemy : wave) names.push_back(enemy.at("name"));
+                defeated.push_back(std::move(names));
+            }
+            combat.at("last")["defeatedNames"] = std::move(defeated);
             try {
                 economy::grant(state, rewards, rules);
             } catch (const Error& error) {

@@ -30,6 +30,7 @@ public:
         add("craft", section(economy, "recipes"));
         add("item.use", section(economy, "usable"));
         if (economy.contains("daily")) ids_["daily.claim"].insert(1);
+        add("story.claim", section(rules, "stories"));
         add("quest.claim", section(world, "quests"));
         add("achievement.claim", section(world, "achievements"));
         add("combat.win", section(section(rules, "combat"), "encounters"));
@@ -63,7 +64,7 @@ public:
         return it != ids_.end() && it->second.contains(id);
     }
     bool once(std::string_view signal, std::int32_t id) const {
-        return signal == "scene.flag" || signal == "quest.claim" || signal == "achievement.claim" ||
+        return signal == "scene.flag" || signal == "story.claim" || signal == "quest.claim" || signal == "achievement.claim" ||
                (signal == "scene.interact" && single_entities_.contains(id));
     }
 

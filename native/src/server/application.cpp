@@ -47,7 +47,7 @@ int Node::serve(const std::function<bool()>& interrupted) {
             registry_ = std::make_unique<protocol::Registry>();
             rooms_ = std::make_unique<domain::Rooms>(*players_);
             connections_ = std::make_unique<protocol::Connections>(options_.discovery);
-            packets_ = std::make_unique<protocol::Dispatcher>(*registry_, *players_, social_.get(), connections_.get());
+            packets_ = std::make_unique<protocol::Dispatcher>(*registry_, *players_, social_.get(), connections_.get(), rooms_.get());
         }, {{Order::services, [this] {
             packets_.reset();
             connections_.reset();

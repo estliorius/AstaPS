@@ -51,6 +51,7 @@ def exercise(test, browser, guest_password):
 
     host = login(test.account["username"], test.password, 1366)
     guest = login("guest", guest_password, 320)
+    click(host, "暂停自动同步")
     click(host, "创建房间")
     click(guest, "同步大厅")
     expect(guest.get_by_role("button", name=re.compile("^加入 #"))).to_have_count(0)
@@ -61,24 +62,37 @@ def exercise(test, browser, guest_password):
     expect(guest.get_by_role("button", name=re.compile("^加入 #"))).to_have_count(0)
     host.get_by_label("邀请玩家 UID").fill("7002")
     click(host, "发出邀请")
-    click(guest, "同步大厅")
-    expect(guest.locator("#content")).to_contain_text("收到邀请")
-    join(guest)
+    expect(guest.locator("#content")).to_contain_text("收到邀请", timeout=12000)
+    with guest.expect_response(lambda response: response.request.method == "POST" and
+                               response.url.endswith("/api/v1/dungeons")) as joined:
+        join(guest)
+    joined_tag = joined.value.headers["etag"]
 
-    # The guest joined after the host last fetched the room. No automatic replay.
+    # Guest polls conditionally. The paused host must see a conflict rather
+    # than replaying their draft after the roster changed.
+    expect(host.locator(".room-auto")).to_contain_text("自动同步已暂停")
     draft = "先打 <b>锡翼</b>"
     host.get_by_label("输入队伍消息").fill(draft)
-    click(host, "发送消息")
-    expect(host.locator("#notice")).to_contain_text("房间已变化")
+    with guest.expect_response(lambda response: response.status == 304 and
+                               response.url.endswith("/api/v1/dungeons") and
+                               response.request.headers.get("if-none-match") == joined_tag):
+        click(host, "发送消息")
+        expect(host.locator("#notice")).to_contain_text("房间已变化")
     expect(host.get_by_label("输入队伍消息")).to_have_value(draft)
     expect(host.locator(".chat-entry")).to_have_count(0)
+    message = guest.get_by_label("输入队伍消息")
+    message.fill("未发送的草稿")
+    message.evaluate("input => input.setSelectionRange(1, 3)")
     click(host, "发送消息")
-    click(guest, "同步房间")
-    expect(guest.locator(".chat-entry p")).to_have_text(draft)
+    expect(guest.locator(".chat-entry p")).to_have_text(draft, timeout=12000)
+    expect(message).to_be_focused()
+    expect(message).to_have_value("未发送的草稿")
+    test.assertEqual(message.evaluate("input => [input.selectionStart, input.selectionEnd]"), [1, 3])
     expect(guest.locator(".chat-entry b")).to_have_count(0)
     check_page(guest, "dungeon-lobby-mobile")
     click(guest, "准备就绪")
     click(host, "同步房间")
+    click(host, "恢复自动同步")
     expect(host.get_by_role("button", name="开始副本")).to_be_disabled()
     click(host, "准备就绪")
     click(host, "开始副本")
@@ -90,18 +104,17 @@ def exercise(test, browser, guest_password):
     expect(host.locator("#skill-basic")).to_have_count(0)
 
     # Both players picked avatar 7. Each user has a separate set of cooldowns.
-    click(guest, "同步房间")
+    expect(guest.locator("#room-fight")).to_contain_text("轮到你行动", timeout=12000)
     check_page(guest, "dungeon-fight-mobile")
     click(guest, "火花 强化攻击 · 灼烧")
     expect(guest.locator("#room-fight")).to_contain_text("第 2 / 2 波")
     for page, skill in [(host, "普攻 单体攻击"), (guest, "普攻 单体攻击"),
                         (host, "火花 强化攻击 · 灼烧"), (guest, "普攻 单体攻击")]:
-        click(page, "同步回合")
-        expect(page.locator("#room-fight")).to_contain_text("轮到你行动")
+        expect(page.locator("#room-fight")).to_contain_text("轮到你行动", timeout=12000)
         click(page, skill)
-    click(host, "同步回合")
     for page, uid in [(host, "7001"), (guest, "7002")]:
-        expect(page.locator("#room-status")).to_contain_text("副本通关")
+        expect(page.locator("#room-status")).to_contain_text("副本通关", timeout=12000)
+        click(page, "暂停自动同步")
         record = test.cli("player", "show", uid)
         test.assertEqual(record["state"]["dungeons"]["1"]["clears"], 1)
         expect(page.locator("#revision")).to_have_text("存档 v" + str(record["version"]))
@@ -158,7 +171,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified private and public lobbies, invitations, stale versions, chat, turns, shared loot and host transfer.")
+    print("Verified private and public lobbies, conditional polling, stale versions, drafts, turns, shared loot and host transfer.")
 
 
 if __name__ == "__main__":

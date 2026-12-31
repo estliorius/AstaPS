@@ -27,8 +27,15 @@ void validate(const Json& rules) {
     for (const auto& [key, def] : dungeons.items()) {
         identifier(key);
         fields(def, {"name", "encounterId", "minPlayers", "maxPlayers", "turnSeconds"},
-                    {"minLevel", "cooldownSeconds", "rewards", "firstRewards", "requiresStory"});
+                    {"minLevel", "cooldownSeconds", "rewards", "firstRewards", "requiresStory", "sceneId", "pointId"});
         text(def.at("name"), 64);
+        if (def.contains("sceneId") || def.contains("pointId")) {
+            if (!def.contains("sceneId") || !def.contains("pointId")) throw Error("INVALID_DUNGEON_ENTRY");
+            const auto& scenes = section(section(rules, "world"), "scenes");
+            const auto scene = std::to_string(positive(def.at("sceneId")));
+            const auto point = std::to_string(positive(def.at("pointId")));
+            if (!section(section(scenes, scene), "points").contains(point)) throw Error("UNKNOWN_DUNGEON_ENTRY");
+        }
         if (!encounters.contains(std::to_string(positive(def.at("encounterId"))))) throw Error("UNKNOWN_ENCOUNTER");
         const auto min = number(def.at("minPlayers"), 1, 4);
         number(def.at("maxPlayers"), min, 4);

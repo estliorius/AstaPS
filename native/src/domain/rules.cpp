@@ -1,0 +1,199 @@
+#include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/onboarding.hpp>
+#include <io/xiaohua/domain/combat.hpp>
+#include <io/xiaohua/domain/dungeons.hpp>
+#include <io/xiaohua/domain/economy.hpp>
+#include <io/xiaohua/domain/equipment.hpp>
+#include <io/xiaohua/domain/expeditions.hpp>
+#include <io/xiaohua/domain/gear.hpp>
+#include <io/xiaohua/domain/housing.hpp>
+#include <io/xiaohua/domain/investigation.hpp>
+#include <io/xiaohua/domain/markers.hpp>
+#include <io/xiaohua/domain/navigation.hpp>
+#include <io/xiaohua/domain/production.hpp>
+#include <io/xiaohua/domain/profile.hpp>
+#include <io/xiaohua/domain/progression.hpp>
+#include <io/xiaohua/domain/scenes.hpp>
+#include <io/xiaohua/domain/seasons.hpp>
+#include <io/xiaohua/domain/stories.hpp>
+#include <io/xiaohua/domain/tower.hpp>
+#include <io/xiaohua/domain/training.hpp>
+#include <io/xiaohua/domain/world.hpp>
+
+#include <algorithm>
+#include <string_view>
+
+namespace io::xiaohua::domain {
+namespace {
+// The same table controls allowed rule sections, startup validation and
+// public configuration. Validation order matters for cross-module references.
+// Private event conditions are indexed by events::Events instead.
+struct Section {
+    std::string_view name;
+    void (*validate)(const Json&);
+    Json (*catalog)(const Json&);
+};
+
+constexpr Section sections[] = {
+    {"economy", economy::validate, economy::catalog},
+    {"world", world::validate, world::catalog},
+    {"production", production::validate, production::catalog},
+    {"expeditions", expeditions::validate, expeditions::catalog},
+    {"equipment", equipment::validate, equipment::catalog},
+    {"progression", progression::validate, progression::catalog},
+    {"training", training::validate, training::catalog},
+    {"combat", combat::validate, combat::catalog},
+    {"scenes", scenes::validate, scenes::catalog},
+    {"dungeons", dungeons::validate, dungeons::catalog},
+    {"stories", stories::validate, stories::catalog},
+    {"tower", tower::validate, tower::catalog},
+    {"onboarding", onboarding::validate, onboarding::catalog},
+    {"investigation", investigation::validate, investigation::catalog},
+    {"gear", gear::validate, gear::catalog},
+    {"housing", housing::validate, housing::catalog},
+    {"seasons", seasons::validate, seasons::catalog},
+    {"navigation", navigation::validate, navigation::catalog},
+};
+
+struct Action {
+    Json& state;
+    std::string_view name;
+    const Json& args;
+    const Json& rules;
+    std::int64_t now;
+    bool admin;
+    Signals& signals;
+};
+
+using RuleHandler = bool (*)(Json&, std::string_view, const Json&, const Json&, std::int64_t, bool);
+template<RuleHandler fn> bool apply(const Action& cmd) {
+    return fn(cmd.state, cmd.name, cmd.args, cmd.rules, cmd.now, cmd.admin);
+}
+
+using SignalHandler = bool (*)(Json&, std::string_view, const Json&, const Json&, std::int64_t, bool, Signals&);
+template<SignalHandler fn> bool emit(const Action& cmd) {
+    return fn(cmd.state, cmd.name, cmd.args, cmd.rules, cmd.now, cmd.admin, cmd.signals);
+}
+
+bool profile_action(const Action& cmd) {
+    return profile::apply(cmd.state, cmd.name, cmd.args, cmd.admin);
+}
+
+bool avatar_action(const Action& cmd) {
+    return profile_action(cmd) || apply<world::apply>(cmd) ||
+           training::apply(cmd.state, cmd.name, cmd.args, cmd.rules, cmd.admin) || apply<progression::apply>(cmd);
+}
+
+struct Route {
+    std::string_view prefix;
+    bool (*run)(const Action&);
+};
+
+// Dispatch by the first component only. Each module still checks the full
+// verb, exact arguments, authorization and limits before changing anything.
+constexpr Route routes[] = {
+    {"achievement", apply<world::apply>},
+    {"avatar", avatar_action},
+    {"clock", apply<navigation::apply>},
+    {"combat", emit<combat::apply>},
+    {"compound", apply<production::apply>},
+    {"craft", apply<economy::apply>},
+    {"daily", apply<economy::apply>},
+    {"dungeon", [](const Action& a) { return dungeons::apply(a.state, a.name, a.args, a.rules); }},
+    {"equipment", apply<equipment::apply>},
+    {"expedition", [](const Action& a) { return expeditions::apply(a.state, a.name, a.args, a.rules, a.now); }},
+    {"forge", apply<production::apply>},
+    {"gear", apply<gear::apply>},
+    {"home", apply<housing::apply>},
+    {"inventory", apply<economy::apply>},
+    {"investigation", apply<investigation::apply>},
+    {"item", apply<economy::apply>},
+    {"mail", apply<economy::apply>},
+    {"map", [](const Action& a) { return markers::apply(a.state, a.name, a.args); }},
+    {"onboarding", apply<onboarding::apply>},
+    {"player", apply<progression::apply>},
+    {"profile", profile_action},
+    {"quest", apply<world::apply>},
+    {"scene", emit<scenes::apply>},
+    {"season", apply<seasons::apply>},
+    {"shop", apply<economy::apply>},
+    {"story", apply<stories::apply>},
+    {"team", apply<world::apply>},
+    {"tower", emit<tower::apply>},
+    {"waypoint", apply<world::apply>},
+};
+
+static_assert([] {
+    for (std::size_t i = 1; i < std::size(routes); ++i)
+        if (routes[i - 1].prefix >= routes[i].prefix) return false;
+    for (std::size_t i = 0; i < std::size(sections); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            if (sections[i].name == sections[j].name) return false;
+    return true;
+}(), "action prefixes must be sorted and unique, rule sections must be unique");
+
+// Convert successful legacy actions into the same trusted inputs used by
+// the scene interpreter. No generic "progress" endpoint can forge a signal.
+void progress(Json& state, std::string_view action, const Json& args, const Json& rules,
+              std::int64_t now, Signals& signals) {
+    if (action == "shop.buy" || action == "craft" || action == "item.use")
+        signals.push_back({std::string(action), positive(args.at("id")), positive(args.value("count", Json(1)))});
+    else if (action == "daily.claim") signals.push_back({"daily.claim", 1});
+    else if (action == "story.claim") signals.push_back({"story.claim", positive(args.at("storyId"))});
+    else if (action == "quest.claim") signals.push_back({"quest.claim", positive(args.at("questId"))});
+    else if (action == "achievement.claim")
+        signals.push_back({"achievement.claim", positive(args.at("achievementId"))});
+    else if (action == "waypoint.teleport") signals.push_back({"waypoint.teleport", positive(args.at("pointId"))});
+
+    const auto original = signals.size();
+    for (std::size_t i = 0; i < original; ++i) {
+        if (signals[i].type == "combat.win" || signals[i].type == "dungeon.clear") {
+            // The interpreter may append a flag event and reallocate the array.
+            const auto trigger = signals[i];
+            scenes::react(state, trigger, rules, now, signals);
+        }
+    }
+    if (!signals.empty()) {
+        stories::after(state, signals, rules, now);
+        seasons::after(state, signals, rules, now);
+        investigation::after(state, signals, rules, now);
+    }
+}
+} // namespace
+
+Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
+    if (!data_.is_object()) throw Error("INVALID_RULES");
+    for (const auto& [key, value] : data_.items()) {
+        if (key != "events" && std::ranges::find(sections, key, &Section::name) == std::end(sections))
+            throw Error("UNKNOWN_RULE_SECTION");
+    }
+    for (const auto& section : sections) section.validate(data_);
+}
+
+void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
+    if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
+    const auto prefix = action.substr(0, action.find('.'));
+    const auto route = std::ranges::lower_bound(routes, prefix, {}, &Route::prefix);
+    Signals signals;
+    if (route == std::end(routes) || route->prefix != prefix ||
+        !route->run({state, action, args, data_, now, admin, signals}))
+        throw Error("UNKNOWN_ACTION");
+    if (!admin) {
+        events_.after(state, action, args, data_, now);
+        progress(state, action, args, data_, now, signals);
+    }
+}
+
+void Rules::clear_dungeon(Json& state, std::int32_t id, const Json& definition, std::int64_t room_id,
+                          std::int64_t attempt, std::int32_t turns, std::int64_t now) const {
+    dungeons::settle(state, id, definition, room_id, attempt, turns, data_, now);
+    Signals signals{{"dungeon.clear", id}};
+    progress(state, {}, Json::object(), data_, now, signals);
+}
+
+Json Rules::catalog() const {
+    auto result = Json::object();
+    for (const auto& section : sections) result[section.name] = section.catalog(data_);
+    return result;
+}
+} // namespace io::xiaohua::domain

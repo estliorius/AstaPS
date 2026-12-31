@@ -1,4 +1,5 @@
 #include "operator.hpp"
+#include <io/xiaohua/client/session.hpp>
 #include <io/xiaohua/assets/embedded.hpp>
 #include <io/xiaohua/domain/players.hpp>
 #include <io/xiaohua/support/json.hpp>
@@ -102,6 +103,14 @@ Json accounts(storage::Repository& db, const std::vector<std::string>& words) {
     return result;
 }
 } // namespace
+
+nlohmann::json probe_command(const std::vector<std::string>& words) {
+    const auto dispatch = domain::identifier(words.at(4));
+    const auto game = domain::identifier(words.at(5));
+    Password password;
+    return client::probe(words.at(1), words.at(2), words.at(3), dispatch, game, words.at(6),
+                         password.read(), words.size() == 8 && words.at(7) == "kcp");
+}
 
 nlohmann::json create_demo(const Options& options) {
     namespace fs = std::filesystem;

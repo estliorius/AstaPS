@@ -136,6 +136,8 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 | 请求 | 写存档 | 行为 |
 | --- | --- | --- |
+| `PathfindingEnterSceneReq` | 否 | 检查当前场景、导航版本和返回出生点的路线 |
+| `ToTheMoonEnterSceneReq` | 否 | 验证三维导航场景，拒绝客户端写入障碍物 |
 | `ChangeGameTimeReq` | 是 | 按服务器配置调整个人世界时钟 |
 | `ClientSetGameTimeReq` | 是 | 设定当日分钟数，拒绝超过上限的调整 |
 | `ClientLockGameTimeNotify` | 是 | 暂停或恢复场景时钟，返回 `PlayerGameTimeNotify` |
@@ -210,6 +212,58 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `TowerBuffSelectReq` | 是 | 选择本关提供的增益 |
 | `TowerSurrenderReq` | 是 | 退出当次挑战 |
 | `TowerGetFloorStarRewardReq` | 是 | 按楼层达成情况领取本期奖励 |
+
+## 副本入口
+
+使用玩家的只读存档版本。可在副本配置中成对指定 `sceneId` 和 `pointId`，指向一个已配置的世界传送点。无显式位置时，场景编号默认为 1，入口编号为副本编号。等级和剧情条件、领奖状态和冷却都由服务器判断。
+
+| 请求 | 行为 |
+| --- | --- |
+| `DungeonEntryInfoReq` | 按 `scene_id`、`point_id` 或 `scene_point_id_list` 场景与点位对查询通关信息、推荐副本及下次开放时间 |
+| `GetDailyDungeonEntryInfoReq` | 读取当前副本列表和个人开放状态，可按 `scene_id` 过滤 |
+| `GetDungeonEntryExploreConditionReq` | 用 `dungeon_entry_config_id` 查询等级或前置剧情门槛。传入的位置必须与规则相符 |
+
+## 多人匹配与房间
+
+`scope=room` 的消息使用[房间](dungeons.md)版本。写操作请使用当前房间的 `version`，在 HTTP 的 `If-Match` 中放入带引号的十进制数，或在本机 KCP 的 `version` 字段中传入该整数。不要从个人存档、条件查询标签或上一场战斗推算版本。成功后如仍在房间，回复中的版本就是本次操作后的房间版本。进入新房间后，旧房间的版本立即失效。每位队员的 UID 来自当前会话。
+
+| 请求 | 需要房间版本 | 行为 |
+| --- | --- | --- |
+| `GetWorldMpInfoReq` | 否 | 读取本人当前是否已与其他成员组成队伍 |
+| `PlayerStartMatchReq` | 否 | 用当前出战角色公开匹配。传 `match_type=1` 和 `dungeon_id`，此处 `match_id` 约定为副本编号 |
+| `PlayerCancelMatchReq` | 是 | 在大厅阶段主动离队，要求 `match_type=1` |
+| `PlayerConfirmMatchReq` | 是 | 房主设置准备状态，传 `match_type=1` 和 `is_agreed` |
+| `PlayerGuestConfirmMatchReq` | 是 | 其他成员设置自己的准备状态 |
+| `ChangeMpTeamAvatarReq` | 是 | 传自己的角色 GUID 及只包含同一 GUID 的列表，角色切换后需重新准备 |
+| `PlayerEnterDungeonReq` | 是 | 房主确认副本编号后开战，其他人必须已准备 |
+| `DungeonRestartReq` | 是 | 房主在战斗结束后重置为大厅状态 |
+| `PlayerQuitDungeonReq` | 是 | 离队，可校验 `point_id`。进行中的试炼会被放弃 |
+| `BackMyWorldReq` | 是 | 主动离队，最后一位成员离开时关闭房间 |
+| `SceneKickPlayerReq` | 是 | 房主在非战斗阶段移出 `target_uid` |
+| `PlayerChatReq` | 是 | 仅接受 `chat_info.text` 文本。可选 `chat_info.uid` 必须是本人，`channel_id` 必须是房间编号 |
+
+完整队伍、邀请、消息和行动者使用 `GET /api/v1/dungeons` 同步。轮到本人时通过同一接口 POST 提交 `turn`，超时则提交 `skip`。服务器不会根据客户端自报的伤害或击败结果直接发奖。
+
+## 调查目标与章节
+
+[规则与示例](investigation.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `TakeInvestigationRewardReq` | 是 | 领取服务端确认完成的调查章节奖励 |
+| `TakeInvestigationTargetRewardReq` | 是 | 领取调查目标奖励，按章节周期防止重复领取 |
+| `GetInvestigationMonsterReq` | 否 | 读取配置在场景地标的调查对象与个人进度 |
+| `QueryCodexMonsterBeKilledNumReq` | 否 | 按战斗胜利快照统计对应目标的击败次数 |
+
+## 新玩家入门
+
+[规则与示例](onboarding.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `SetPlayerBornDataReq` | 是 | 仅无角色的存档可选取一次配置中的初始角色，可同时设置昵称 |
+| `_UiSettingInputTypeNotify` | 是 | 保存输入方式并原样应答，支持键盘、手柄和触屏 |
+| `PushTipsReadFinishReq` | 是 | 按 push_tips_id 标记服务器配置的教程已读 |
 
 ## 已认证连接与进场
 

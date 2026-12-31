@@ -1,0 +1,173 @@
+#include "../src/protocol/coop.hpp"
+
+#include <iostream>
+#include <set>
+#include <source_location>
+
+namespace {
+using namespace io::xiaohua;
+using domain::Json;
+using std::string_view;
+using Revision = std::optional<std::int64_t>;
+const Json empty = Json::object();
+
+void require(bool truth, std::source_location source = std::source_location::current()) {
+    if (!truth) throw std::runtime_error("Co-op packet assertion at line " + std::to_string(source.line()));
+}
+
+const Json rules = Json::parse(R"({
+  "world":{"scenes":{"3":{"points":{"9":{"position":[1,2,3]}}}}},
+  "combat":{"encounters":{"1":{"name":"drill","turnLimit":4,"waves":[[{"name":"sample","hp":32,"attack":2}]]}}},
+  "dungeons":{
+    "1":{"name":"ladder","sceneId":3,"pointId":9,"encounterId":1,"minPlayers":2,"maxPlayers":4,"turnSeconds":10},
+    "2":{"name":"hill","sceneId":3,"pointId":9,"encounterId":1,"minLevel":2,"minPlayers":1,"maxPlayers":2,"turnSeconds":10},
+    "3":{"name":"bridge","encounterId":1,"requiresStory":7,"minPlayers":1,"maxPlayers":2,"turnSeconds":10}
+  },
+  "stories":{"7":{"title":"Prerequisite","start":1,"stages":{
+    "1":{"type":"objective","text":"Attack","signal":"combat.win","id":1,"target":1,"next":2},
+    "2":{"type":"ending","text":"Done"}}}}
+})");
+
+struct Fixture {
+    protocol::Registry registry;
+    storage::Repository db{":memory:"};
+    domain::Players players{db, rules};
+    domain::Rooms rooms{players};
+    protocol::Dispatcher dispatcher{registry, players, nullptr, nullptr, &rooms};
+    std::set<string_view> exercised;
+
+    Fixture() {
+        for (auto uid : {41, 42}) {
+            db.create_account("joined-" + std::to_string(uid), "test password", uid);
+            players.administer(uid, "avatar.grant", {{"avatarId", 7}});
+        }
+        players.administer(42, "avatar.grant", {{"avatarId", 8}});
+    }
+
+    protocol::Reply execute(int uid, string_view name, const Json& input, Revision version) const {
+        auto opcode = registry.id(name).value();
+        auto head = registry.encode("PacketHead", {{"client_sequence_id", 7}});
+        return dispatcher.dispatch(uid, {opcode, head, registry.encode(name, input)}, version);
+    }
+
+    void denied(int uid, string_view name, const Json& input, Revision rev, string_view reason,
+                std::source_location line = std::source_location::current()) const {
+        const auto before = rooms.current(uid);
+        const auto record = players.get(uid);
+        try {
+            execute(uid, name, input, rev);
+        } catch (const storage::Conflict&) {
+            require(reason == "CONFLICT", line);
+            require(before == rooms.current(uid), line);
+            return;
+        } catch (const domain::Error& error) {
+            if (error.what() != reason)
+                throw std::runtime_error("Unexpected error at line " + std::to_string(line.line()) + ": " + error.what());
+            require(before == rooms.current(uid) && record.version == players.get(uid).version, line);
+            return;
+        }
+        throw std::runtime_error("Expected rejection at line " + std::to_string(line.line()));
+    }
+
+    Revision version(int uid) const {
+        const auto seat = rooms.current(uid);
+        if (seat.is_null()) return {};
+        return seat.at("version").get<std::int64_t>();
+    }
+
+    Json send(int uid, string_view name, const Json& input = empty, bool guarded = true, bool player = false) {
+        auto expected = guarded ? version(uid) : Revision{};
+        if (guarded) denied(uid, name, input, {}, "REVISION_REQUIRED");
+        auto reply = execute(uid, name, input, expected);
+        const auto response = std::string(name.substr(0, name.size() - 3)) + "Rsp";
+        require(registry.name(reply.frame.opcode).value() == response);
+        require(registry.decode("PacketHead", reply.frame.header).at("client_sequence_id") == 7);
+        require(reply.revision == (player ? Revision(players.get(uid).version) : version(uid)));
+        exercised.insert(name);
+        return registry.decode(response, reply.frame.body);
+    }
+};
+
+void run() {
+    Fixture f;
+    const auto daily = f.send(41, "GetDailyDungeonEntryInfoReq", {{"scene_id", 3}}, false, true);
+    require(daily.at("daily_dungeon_info_list").size() == 2);
+    require(daily.at("daily_dungeon_info_list")[0].at("is_open") == true);
+    require(!daily.at("daily_dungeon_info_list")[1].value("is_open", false));
+    const auto point = f.send(41, "DungeonEntryInfoReq", {{"point_id", 9}, {"scene_id", 3}, {"is_from_map", true}},
+                              false, true);
+    require(point.at("dungeon_entry_list").size() == 2 && point.at("is_from_map") == true);
+    require(point.at("dungeon_entry_point_list")[0].at("recommend_dungeon_id") == 1);
+    const auto pairs = Json::array({{{"key", 3}, {"value", 9}}});
+    require(f.send(41, "DungeonEntryInfoReq", {{"scene_point_id_list", pairs}}, false, true)
+                .at("dungeon_entry_list").size() == 2);
+    auto gate = [&](int dungeon) {
+        return f.send(41, "GetDungeonEntryExploreConditionReq", {{"dungeon_entry_config_id", dungeon}}, false, true)
+            .at("dungeon_entry_cond");
+    };
+    require(gate(1).empty() && gate(2).at("param1") == 2 && gate(3).at("param1") == 7);
+    f.denied(41, "DungeonEntryInfoReq", {{"point_id", 8}}, {}, "UNKNOWN_DUNGEON_ENTRY");
+    f.denied(41, "GetDungeonEntryExploreConditionReq", {{"dungeon_entry_config_id", 1}, {"scene_id", 2}},
+             {}, "DUNGEON_MISMATCH");
+    require(!f.send(41, "GetWorldMpInfoReq", empty, false).value("is_in_mp_mode", false));
+
+    const Json match{{"match_type", 1}, {"dungeon_id", 1}};
+    const Json agreed{{"match_type", 1}, {"is_agreed", true}};
+    const Json cancel{{"match_type", 1}};
+    const Json enter{{"dungeon_id", 1}, {"point_id", 9}};
+    auto start = [&](int uid) { return f.send(uid, "PlayerStartMatchReq", match, false); };
+    f.denied(41, "PlayerStartMatchReq", {{"match_type", 2}, {"dungeon_id", 1}}, {}, "INVALID_MATCH_TYPE");
+    f.denied(41, "PlayerStartMatchReq", {{"match_type", 1}, {"dungeon_id", 2}}, {}, "LEVEL_REQUIRED");
+    require(start(41).at("match_id") == 1);
+    const auto old = f.version(41);
+    f.send(41, "PlayerCancelMatchReq", cancel);
+    start(41);
+    f.denied(41, "BackMyWorldReq", empty, old, "CONFLICT");
+    start(42);
+    require(f.send(42, "GetWorldMpInfoReq", empty, false).at("is_in_mp_mode") == true);
+    f.denied(42, "PlayerConfirmMatchReq", agreed, f.version(42), "MATCH_ROLE_MISMATCH");
+    f.denied(41, "PlayerGuestConfirmMatchReq", agreed, f.version(41), "MATCH_ROLE_MISMATCH");
+    const Json team{{"cur_avatar_guid", "8"}, {"avatar_guid_list", Json::array({"8"})}};
+    f.denied(41, "ChangeMpTeamAvatarReq", team, f.version(41), "AVATAR_NOT_OWNED");
+    require(f.send(42, "ChangeMpTeamAvatarReq", team).at("cur_avatar_guid") == "8");
+    f.denied(42, "PlayerChatReq", {{"chat_info", {{"uid", 41}, {"text", "forged"}}}}, f.version(42), "UID_MISMATCH");
+    f.send(42, "PlayerChatReq", {{"chat_info", {{"uid", 42}, {"text", "ready"}}}});
+    require(f.rooms.current(41).at("messages").front().at("text") == "ready");
+    f.send(41, "PlayerConfirmMatchReq", agreed);
+    f.denied(41, "PlayerEnterDungeonReq", enter, f.version(41), "NOT_ALL_READY");
+    f.send(42, "PlayerGuestConfirmMatchReq", agreed);
+    f.denied(42, "PlayerEnterDungeonReq", enter, f.version(42), "HOST_REQUIRED");
+    require(f.send(41, "PlayerEnterDungeonReq", enter).at("point_id") == 9);
+    f.denied(41, "DungeonRestartReq", empty, f.version(41), "INVALID_ROOM_PHASE");
+    f.denied(42, "PlayerCancelMatchReq", cancel, f.version(42), "INVALID_ROOM_PHASE");
+    for (const auto uid : {41, 42}) {
+        const auto room = f.rooms.current(uid);
+        f.rooms.execute(uid, {{"action", "turn"}, {"roomId", room.at("id")}, {"version", room.at("version")},
+                              {"args", {{"skill", "basic"}}}});
+    }
+    require(f.rooms.current(41).at("phase") == "cleared");
+    require(f.send(41, "DungeonEntryInfoReq", {{"point_id", 9}}, false, true)
+                .at("dungeon_entry_list").front().at("is_passed") == true);
+    require(f.send(41, "DungeonRestartReq").at("dungeon_id") == 1);
+    f.denied(42, "SceneKickPlayerReq", {{"target_uid", 41}}, f.version(42), "HOST_REQUIRED");
+    f.send(41, "SceneKickPlayerReq", {{"target_uid", 42}});
+    start(42);
+    f.send(42, "PlayerQuitDungeonReq", {{"point_id", 9}});
+    f.send(41, "BackMyWorldReq");
+    require(f.rooms.current(41).is_null() && f.rooms.current(42).is_null() && f.db.healthy());
+
+    for (const auto& route : protocol::room_routes()) require(f.exercised.erase(route.request) == 1);
+    for (auto name : protocol::handlers::entry_requests) require(f.exercised.erase(name) == 1);
+    require(f.exercised.empty());
+}
+} // namespace
+
+int main() {
+    try {
+        run();
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

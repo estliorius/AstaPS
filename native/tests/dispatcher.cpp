@@ -1,6 +1,9 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 
 #include "../src/protocol/areas.hpp"
+#include "../src/protocol/onboarding.hpp"
+#include "../src/protocol/investigation.hpp"
+#include "../src/protocol/coop.hpp"
 #include "../src/protocol/tower.hpp"
 #include "../src/protocol/gear.hpp"
 #include "../src/protocol/housing.hpp"
@@ -572,12 +575,15 @@ int main() {
     processing(fixture);
     loadout(fixture);
     // The complete roundtrips for these routes live in the areas test.
+    for (auto request : protocol::handlers::entry_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::area_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::navigation_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::season_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::housing_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::gear_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::tower_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::investigation_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::onboarding_requests) require(fixture.tested.emplace(request).second);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

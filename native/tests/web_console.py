@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 import system
 
 
-def exercise(test, browser):
+def exercise(test, browser, *, empty_rules=False):
     url = f"http://{system.HOST}:{test.web}"
     page = browser.new_page(viewport={"width": 1366, "height": 825}, locale="zh-CN", service_workers="block")
     failures = []
@@ -44,8 +44,8 @@ def exercise(test, browser):
     def no_overflow():
         test.assertTrue(page.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1"))
 
-    def sign_in(password):
-        page.locator("#username").fill(test.account["username"])
+    def sign_in(password, username=None):
+        page.locator("#username").fill(username or test.account["username"])
         page.locator("#password").fill(password)
         click("登录")
         expect(page.locator("#password")).to_have_value("")
@@ -54,12 +54,27 @@ def exercise(test, browser):
     expect(page.locator("#status")).to_have_text("服务器在线")
     ids = page.locator("[id]").evaluate_all("nodes => nodes.map(el => el.id)")
     test.assertEqual(len(ids),len(set(ids)))
+    if empty_rules:
+        page.set_viewport_size({"width": 320, "height": 840})
+        sign_in(test.password)
+        expect(page.locator("#workspace")).to_be_visible()
+        expect(page.locator("#starter-setup, #guide")).to_have_count(0)
+        for name in ["概览", "冒险", "副本", "仓库", "任务", "队伍", "赛季", "家园", "邮件", "好友"]:
+            click(name)
+            expect(page.locator("#heading")).to_have_text(name)
+            expect(page.locator("#notice.error")).not_to_be_visible()
+            no_overflow()
+        click("退出登录")
+        test.assertFalse(failures, failures)
+        page.close()
+        return
     screenshot("sign-in")
     sign_in("invalid test password")
     expect(page.locator("#feedback")).to_contain_text("不正确")
     sign_in(test.password)
     expect(page.locator("#workspace")).to_be_visible()
     expect(page.locator("#heading")).to_have_text("概览")
+    expect(page.locator("#starter-setup")).to_have_count(0)
     screenshot("overview")
     page.set_viewport_size({"width":390, "height":840})
     screenshot("mobile")
@@ -167,8 +182,54 @@ def exercise(test, browser):
     test.assertEqual(page.evaluate("() => [localStorage.length, sessionStorage.length, document.cookie]"), [0,0,""])
     click("退出登录")
     expect(page.locator("#signin")).to_be_visible()
+    expect(page.locator("#username")).to_have_value("")
+    expect(page.locator("#notice")).to_be_empty()
     expect(page.locator("#content")).to_be_empty()
     test.assertEqual(test.call("/api/status")[2]["game"]["players"], 1)
+
+    # The demo's original roster stays intact. Test onboarding on a different
+    # player, including cancellation, Unicode validation and session cleanup.
+    sign_in(test.password, "starter")
+    expect(page.locator("#starter-setup")).to_be_visible()
+    expect(page.get_by_role("button", name="确认选择")).to_be_disabled()
+    for width in [1366, 960, 768, 390, 320]:
+        page.set_viewport_size({"width": width, "height": 840})
+        no_overflow()
+    page.get_by_role("radio", name="修缮师").check()
+    nickname = page.get_by_label("初始昵称", exact=True)
+    nickname.fill("星" * 17)
+    click("确认选择")
+    test.assertFalse(nickname.evaluate("input => input.validity.valid"))
+    name = "海" * 15 + "🌊"
+    nickname.fill(name)
+    screenshot("starter-mobile")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    click("确认选择")
+    test.assertEqual(test.cli("player", "show", "7003")["version"], 0)
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("确认选择")
+    expect(page.locator("#starter-setup")).to_have_count(0)
+    expect(page.locator(".hero h2")).to_have_text(name)
+    expect(page.locator("#guide")).to_contain_text("已读 0 / 2")
+    no_overflow()
+    click("标为已读 · 第一支队伍")
+    page.get_by_label("常用操作方式").select_option("touchscreen")
+    click("保存偏好")
+    click("退出登录")
+    sign_in(test.password, "starter")
+    expect(page.locator("#starter-setup")).to_have_count(0)
+    page.locator("#guide summary").click()
+    expect(page.locator("#guide")).to_contain_text("已读 1 / 2")
+    expect(page.get_by_label("常用操作方式")).to_have_value("touchscreen")
+    no_overflow()
+    screenshot("guide-mobile")
+    record = test.cli("player", "show", "7003")["state"]
+    test.assertEqual(record["onboarding"]["avatarId"], 8)
+    test.assertEqual(record["world"]["activeAvatarId"], 8)
+    test.assertEqual(record["inventory"], {"102": 2})
+    test.assertEqual(record["profile"]["nickname"], name)
+    click("退出登录")
+    test.assertEqual(page.evaluate("[localStorage.length, sessionStorage.length, document.cookie]"), [0, 0, ""])
     test.assertFalse(failures, failures)
     page.close()
 
@@ -177,21 +238,29 @@ def main():
     test = system.Native()
     try:
         test.setUp()
-        test.seed_demo()
-        password = secrets.token_hex(16)
-        test.cli("account","create","second","7002",stdin=password)
-        with test.running(), sync_playwright() as pw:
-            response = test.call("/api/v1/login", {"username":"second", "password":password})
-            test.other = response[2]["data"]["token"]
+        with sync_playwright() as pw:
             executable = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
             browser = pw.chromium.launch(executable_path=executable, headless=True)
             try:
-                exercise(test, browser)
+                test.seed_demo()
+                password = secrets.token_hex(16)
+                test.cli("account", "create", "second", "7002", stdin=password)
+                test.cli("account", "create", "starter", "7003", stdin=test.password)
+                with test.running():
+                    response = test.call("/api/v1/login", {"username":"second", "password":password})
+                    test.other = response[2]["data"]["token"]
+                    exercise(test, browser)
+                # Reuse the disposable instance with an empty catalog and a fresh account.
+                (test.root / "rules.json").write_text("{}", encoding="utf-8")
+                test.account["username"] = "empty"
+                test.cli("account", "create", "empty", "7004", stdin=test.password)
+                with test.running():
+                    exercise(test, browser, empty_rules=True)
             finally:
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified login, stale edits, inventory, packs, offline processing, training, gear previews, quests, expeditions, mail, chat, logout and five viewport widths.")
+    print("Verified login, starter selection, tutorials, preferences, stale edits, inventory, packs, offline processing, training, gear previews, quests, expeditions, mail, chat, logout and five viewport widths.")
 
 
 if __name__ == "__main__":
