@@ -33,6 +33,7 @@ void Node::monitor() {
 int Node::serve(const std::function<bool()>& interrupted) {
     // Validate the exact document we will use before opening or mutating a database.
     domain::Rules rules(load_rules(options_));
+    if (!transport::valid_tls(options_.dispatch)) throw domain::Error("TLS_CONFIGURATION_INVALID");
     std::vector<runtime::Step> steps;
     steps.push_back({"DATABASE", [this] { db_ = std::make_unique<Repository>(options_.database); },
                      {{Order::storage, [this] { db_.reset(); }}}});

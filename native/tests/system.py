@@ -516,6 +516,22 @@ class Native(unittest.TestCase):
                 subprocess.run([sys.executable,"-B",SOURCE/"tools/astactl","status",
                                 "--url",f"http://{HOST}:{self.web}"],check=True,capture_output=True,timeout=15)
 
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL CLI required")
+    def test_encrypted_key_never_prompts_or_creates_storage(self):
+        subprocess.run(["openssl", "req", "-new", "-x509", "-newkey", "rsa:2048", "-days", "1",
+                        "-subj", "/CN=localhost", "-keyout", "protected.key", "-out", "public.pem",
+                        "-passout", "stdin"], input=(self.password + "\n").encode(), cwd=self.root, check=True,
+                       timeout=20, capture_output=True)
+        self.config["server"]["http"]["encryption"]["useEncryption"] = True
+        self.config["native"].update(tlsCertificate="public.pem", tlsPrivateKey="protected.key")
+        self.save()
+        self.assertFalse(self.cli("--doctor", code=1)["ok"])
+        server = subprocess.run([BINARY], cwd=self.root, timeout=8, capture_output=True, input=b"")
+        self.assertEqual(server.returncode, 1)
+        self.assertIn(b"TLS_CONFIGURATION_INVALID", server.stderr)
+        self.assertNotIn(b"pass phrase", server.stderr)
+        self.assertFalse((self.root / "astaps.sqlite3").exists())
+
     @unittest.skipUnless(shutil.which("openssl"),"OpenSSL CLI required to create temporary test certificate")
     def test_https_and_key_mismatch(self):
         def certificate(prefix):
@@ -527,6 +543,7 @@ class Native(unittest.TestCase):
         self.config["server"]["http"]["encryption"]["useEncryption"] = True
         self.config["native"].update(tlsCertificate="test.pem",tlsPrivateKey="test.key")
         self.save()
+        self.assertTrue(self.cli("--doctor")["ok"])
         self.create_user()
         self.context = ssl.create_default_context(cafile=str(self.root/"test.pem"))
         with self.running():
@@ -535,6 +552,9 @@ class Native(unittest.TestCase):
         certificate("unrelated")
         self.config["native"]["tlsPrivateKey"] = "unrelated.key"
         self.save()
+        report = self.cli("--doctor", code=1)
+        self.assertIn("TLS_CONFIGURATION_INVALID", [row["code"] for row in report["findings"]])
+        self.assertNotIn("unrelated.key", json.dumps(report))
         p = subprocess.run([BINARY],cwd=self.root,timeout=10,capture_output=True)
         self.assertEqual(p.returncode,1)
         self.assertNotIn(b"Server ready",p.stderr)

@@ -17,6 +17,10 @@ struct Endpoint {
     std::filesystem::path private_key;
 };
 
+// Load the same TLS policy as a live listener without binding a port,
+// opening storage, asking for a passphrase, or starting worker threads.
+bool valid_tls(const Endpoint& endpoint);
+
 // Owns the listener, its bounded worker queue and all in-flight handlers.
 // start returns only when the port has been bound and the accept loop is live.
 class Listener {

@@ -1,6 +1,7 @@
 #include <io/xiaohua/transport/listener.hpp>
 
 #include <atomic>
+#include <openssl/err.h>
 #include <charconv>
 #include <chrono>
 #include <stdexcept>
@@ -19,21 +20,29 @@ private:
     runtime::WorkPool& workers_;
 };
 
+bool configure_tls(SSL_CTX& context, const Endpoint& endpoint) {
+    if (endpoint.certificate.empty() || endpoint.private_key.empty()) return false;
+    // A service must never block on a terminal prompt for an encrypted PEM file.
+    SSL_CTX_set_default_passwd_cb(&context, [](char*, int, int, void*) -> int { return 0; });
+    if (!SSL_CTX_set_min_proto_version(&context, TLS1_2_VERSION) ||
+        !SSL_CTX_use_certificate_chain_file(&context, endpoint.certificate.string().c_str()) ||
+        !SSL_CTX_use_PrivateKey_file(&context, endpoint.private_key.string().c_str(), SSL_FILETYPE_PEM) ||
+        !SSL_CTX_check_private_key(&context)) return false;
+    auto* leaf = SSL_CTX_get0_certificate(&context);
+    return leaf && X509_cmp_current_time(X509_get0_notBefore(leaf)) < 0 &&
+           X509_cmp_current_time(X509_get0_notAfter(leaf)) > 0;
+}
+
 std::unique_ptr<httplib::Server> make_server(const Endpoint& endpoint) {
     if (endpoint.port < 0 || endpoint.port > 65535 || endpoint.address.empty() ||
         endpoint.address.find('\0') != std::string::npos) {
         throw std::invalid_argument("invalid listener endpoint");
     }
     if (endpoint.certificate.empty() && endpoint.private_key.empty()) return std::make_unique<httplib::Server>();
-    if (endpoint.certificate.empty() || endpoint.private_key.empty()) {
-        throw std::invalid_argument("both a certificate and a private key are required");
-    }
-    auto tls = std::make_unique<httplib::SSLServer>(endpoint.certificate.string().c_str(),
-                                                    endpoint.private_key.string().c_str());
-    if (!tls->is_valid() || !SSL_CTX_set_min_proto_version(tls->ssl_context(), TLS1_2_VERSION) ||
-        !SSL_CTX_check_private_key(tls->ssl_context())) {
-        throw std::runtime_error("cannot initialize TLS");
-    }
+    auto tls = std::make_unique<httplib::SSLServer>([&endpoint](SSL_CTX& context) {
+        return configure_tls(context, endpoint);
+    });
+    if (!tls->is_valid()) throw std::runtime_error("cannot initialize TLS");
     return tls;
 }
 
@@ -61,6 +70,14 @@ bool local_host(std::string_view name) {
     return false;
 }
 } // namespace
+
+bool valid_tls(const Endpoint& endpoint) {
+    if (endpoint.certificate.empty() && endpoint.private_key.empty()) return true;
+    std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> check(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
+    const bool valid = check && configure_tls(*check, endpoint);
+    ERR_clear_error();
+    return valid;
+}
 
 struct Listener::Impl {
     const Endpoint endpoint;

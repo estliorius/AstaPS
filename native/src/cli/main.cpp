@@ -89,6 +89,12 @@ int configuration_report(const Options& opts) {
             try {
                 auto config = server::settings(opts.root, configuration::preview_native(target, opts.mode));
                 (void)domain::Rules(server::load_rules(config));
+                if (!transport::valid_tls(config.dispatch)) {
+                    report["ok"] = false;
+                    report.at("findings").push_back({{"severity","ERROR"}, {"code","TLS_CONFIGURATION_INVALID"},
+                        {"field","native.tlsCertificate"},
+                        {"message","Check the PEM certificate dates, chain and matching unencrypted private key."}});
+                }
             } catch (const std::exception&) {
                 report["ok"] = false;
                 report.at("findings").push_back({{"severity","ERROR"}, {"code","NATIVE_SETTINGS_INVALID"},
