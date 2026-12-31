@@ -89,7 +89,8 @@ void check_dungeon_gates(const Json& rules, const Graph& prerequisites) {
     for (const auto& [story, script] : rules.at("stories").items()) {
         for (const auto& stage : script.at("stages")) {
             if (!stage.contains("signal") ||
-                (stage.at("signal") != "dungeon.clear" && stage.at("signal") != "dungeon.coop")) continue;
+                (stage.at("signal") != "dungeon.clear" && stage.at("signal") != "dungeon.coop" &&
+                 stage.at("signal") != "raid.perfect")) continue;
             const auto& dungeon = dungeons.at(std::to_string(positive(stage.at("id"))));
             if (dungeon.contains("requiresStory"))
                 gates[positive(dungeon.at("requiresStory"))].insert(identifier(story));

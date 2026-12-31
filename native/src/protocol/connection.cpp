@@ -126,9 +126,27 @@ std::span<const ConnectionRoute> connection_routes() { return routes; }
 struct Connections::Impl {
     const Json discovery;
     const std::size_t capacity;
+    const CurrentSession current;
+    // Serialize opening and closing the same UID, without holding the shared
+    // links mutex while waiting on another node's database transaction.
+    std::array<std::mutex, 64> opening;
     std::mutex lock;
     std::map<std::int32_t, Link> links;
-    Impl(Json config, std::size_t limit) : discovery(std::move(config)), capacity(limit) {}
+    Impl(Json config, std::size_t limit, CurrentSession verify)
+        : discovery(std::move(config)), capacity(limit), current(std::move(verify)) {}
+
+    std::mutex& gate(Access session) {
+        return opening[static_cast<std::uint32_t>(session.uid) % opening.size()];
+    }
+
+    // A successful transport check can predate a newer login. Recheck only
+    // for entry operations, and retain this gate until publication. Readers,
+    // heartbeats and scene transitions take only lock, never the gate.
+    std::unique_lock<std::mutex> admit(Access session) {
+        std::unique_lock admission(gate(session));
+        if (current && !current(session)) throw Error("SESSION_REQUIRED");
+        return admission;
+    }
 
     void prune(Clock::time_point now) {
         std::erase_if(links, [&](const auto& entry) { return now - entry.second.seen >= idle; });
@@ -183,7 +201,9 @@ struct Connections::Impl {
 };
 
 Connections::Connections(Json discovery, std::size_t capacity)
-    : impl_(std::make_unique<Impl>(std::move(discovery), capacity)) {}
+    : Connections(std::move(discovery), CurrentSession{}, capacity) {}
+Connections::Connections(Json discovery, CurrentSession current, std::size_t capacity)
+    : impl_(std::make_unique<Impl>(std::move(discovery), capacity, std::move(current))) {}
 Connections::~Connections() = default;
 
 Connections::Json Connections::begin(Access session, const Json& options, Clock::time_point now) {
@@ -195,6 +215,7 @@ Connections::Json Connections::web(Access session, const Json& options, Clock::t
 }
 
 Connections::Json Connections::open(Access session, const Json& options, Clock::time_point now, bool web) {
+    auto admission = impl_->admit(session);
     std::lock_guard guard(impl_->lock);
     auto link = impl_->prepare(session, options, now);
     if (web) link.prepare_web(session, now);
@@ -278,6 +299,9 @@ Connections::Json Connections::status(Access session, Clock::time_point now) {
 
 void Connections::close(Access session) {
     const auto owner = fingerprint(session);
+    // Logout may have revoked the session already. Order it after an open
+    // in progress, then remove only the matching owner, without revalidating.
+    std::lock_guard admission(impl_->gate(session));
     std::lock_guard guard(impl_->lock);
     auto it = impl_->links.find(session.uid);
     if (it != impl_->links.end() && it->second.owner == owner) impl_->links.erase(it);
@@ -293,6 +317,7 @@ Frame Connections::answer(const Registry& schema, Access session, const Connecti
     if (route.request == "GetPlayerTokenReq") {
         const auto options = entry::select(impl_->discovery, session, input);
         const auto value = entry::Ticket::generate();
+        auto admission = impl_->admit(session);
         std::lock_guard guard(impl_->lock);
         auto next = impl_->prepare(session, options, now);
         if (next.phase != 0) throw Error("CONNECTION_SEQUENCE");

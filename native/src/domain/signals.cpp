@@ -10,6 +10,7 @@ SignalSources::SignalSources(const Json& rules) {
     add("craft", section(economy, "recipes"));
     add("item.use", section(economy, "usable"));
     if (economy.contains("daily")) ids_["daily.claim"].insert(1);
+    add("exchange.buy", section(section(rules, "exchange"), "goods"));
     add("story.claim", section(rules, "stories"));
     add("quest.claim", section(world, "quests"));
     add("achievement.claim", section(world, "achievements"));
@@ -28,6 +29,9 @@ SignalSources::SignalSources(const Json& rules) {
     }
     add("combat.win", section(section(rules, "combat"), "encounters"));
     add("dungeon.clear", section(rules, "dungeons"));
+    auto& synchronized = ids_["raid.perfect"];
+    for (const auto& [id, spec] : section(rules, "dungeons").items())
+        if (spec.contains("raid")) synchronized.insert(identifier(id));
     auto& cooperative = ids_["dungeon.coop"];
     for (const auto& [id, spec] : section(rules, "dungeons").items())
         if (spec.contains("coop")) cooperative.insert(identifier(id));

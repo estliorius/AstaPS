@@ -14,5 +14,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
 Json party_member(const Json& player, std::int32_t uid, std::int32_t avatar_id);
 Json party_start(const Json& encounter, std::int32_t encounter_id, const Json& members, std::int64_t now);
 // A terminal fight remains available for inspection. Returns "", "win" or "defeat".
-std::string_view party_turn(Json& fight, std::int32_t uid, const Json& args, std::int64_t now);
+enum class Tempo { normal, exposed, pressure };
+std::string_view party_turn(Json& fight, std::int32_t uid, const Json& args, std::int64_t now,
+                            Tempo tempo = Tempo::normal);
 } // namespace io::xiaohua::domain::combat

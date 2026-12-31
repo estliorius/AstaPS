@@ -83,7 +83,14 @@ void validation() {
     invalid("/1/tiers/1/points", 30, "INVALID_SEASON_THRESHOLD");
     invalid("/1/tiers/2/plans/3", {{"42", 1}}, "INVALID_SEASON_PLANS");
     invalid("/1/tiers/1/plans/1/101", -1, "OUT_OF_RANGE");
-    invalid("/1/milestones/2/points", 21, "INVALID_SEASON_THRESHOLD");
+    std::int64_t dailyMax = 0;
+    for (const auto& task : rules.at("seasons").at("1").at("tasks"))
+        if (task.at("reset") == "daily") dailyMax += task.at("points").get<std::int64_t>();
+    auto boundary = rules;
+    boundary["seasons"]["1"]["milestones"]["2"]["points"] = dailyMax;
+    seasons::validate(boundary);
+    invalid("/1/milestones/2/points", dailyMax + 1, "INVALID_SEASON_THRESHOLD");
+    invalid("/1/milestones/2/points", 10, "INVALID_SEASON_THRESHOLD");
     invalid("/1/paid", true, "INVALID_FIELDS");
 }
 

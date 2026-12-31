@@ -551,6 +551,28 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `SnezhnayaTrainSetDestReq` | 是 | 服务端校验起终站、经停顺序和轨道，逐站执行移动与区域脚本 |
 | `_EnterMapLayerReq` | 是 | 切换当前场景已开放的交通图层 |
 
+## 集市与补给
+
+[规则与示例](exchange.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `GetShopmallDataReq` | 否 | 列出本服集市。可按指定类型查询 |
+| `GetActivityShopSheetInfoReq` | 否 | 查询当前开放的集市货单 |
+| `BuyResinReq` | 是 | 按规则扣除游戏内材料补充集市体力，每天最多一次 |
+| `ReunionBriefInfoReq` | 否 | 查询本人已触发的集市回归委托和有效期 |
+
+## 每日免费藏品
+
+[规则与示例](draws.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `GetGachaInfoReq` | 否 | 查看本服每日免费藏品、心愿、余量和本人序号 |
+| `GachaOpenWishNotify` | 是 | 打开本期心愿栏，原样返回已开启的期号和类型 |
+| `GachaWishReq` | 是 | 在已开启的心愿栏中选取或取消目标 |
+| `DoGachaReq` | 是 | 提交最新序号，领取藏品、重复件材料并结算保底 |
+
 ## 已认证连接与进场
 
 以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。

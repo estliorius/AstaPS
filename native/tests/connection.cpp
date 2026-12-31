@@ -1,6 +1,8 @@
 #include "private_directory.hpp"
 #include <io/xiaohua/protocol/connection.hpp>
 #include <io/xiaohua/social/service.hpp>
+#include <sqlite3.h>
+#include <future>
 #include <iostream>
 #include <random>
 #include <source_location>
@@ -227,6 +229,89 @@ void local_entry() {
               .at("phase") == "ready");
 }
 
+void delayed_entry() {
+    Temporary temp;
+    const auto file = temp.root / "rotation.sqlite";
+    storage::Repository dispatch(file), game(file);
+    dispatch.create_account("rotation", "temporary-test", one.uid);
+    const auto original = dispatch.login("rotation", "temporary-test").value();
+    const Access old{one.uid, original.account.id, original.token};
+    unsigned checks = 0;
+    bool unavailable = false;
+    Connections gateway(discovery, [&](Access request) {
+        ++checks;
+        if (unavailable) throw storage::CapacityReached("simulated unavailable authority");
+        const auto current = game.validate(request.token);
+        return current && current->uid == request.uid && current->id == request.account;
+    }, 1);
+    gateway.web(old, setup);
+    Registry schema;
+    constexpr ConnectionRoute begin{"GetPlayerTokenReq", "GetPlayerTokenRsp"};
+    const Json request{{"auth_appid", "io.xiaohua.astaps"}, {"client_version", "7.3.0"},
+                       {"channel_id", 2}, {"sub_channel_id", 1}};
+    auto issue = [&](Access session) {
+        return gateway.answer(schema, session, begin, request, {});
+    };
+
+    // Pause requests after successful transport authentication. Login and
+    // publish on another thread using a separate database handle. Always
+    // release the waiter (broken promise on failure) before joining it.
+    const auto authenticated = game.validate(old.token);
+    check(authenticated && authenticated->uid == old.uid && authenticated->id == old.account);
+    std::future<void> delayed;
+    std::promise<void> resume;
+    delayed = std::async(std::launch::async, [&, ready = resume.get_future()]() mutable {
+        ready.get();
+        rejects("SESSION_REQUIRED", [&] { gateway.begin(old, setup); });
+        auto restart = setup;
+        restart["restart"] = true;
+        rejects("SESSION_REQUIRED", [&] { gateway.web(old, restart); });
+        rejects("SESSION_REQUIRED", [&] { issue(old); });
+        gateway.close(old);
+    });
+    const auto updated = dispatch.login("rotation", "temporary-test").value();
+    const Access next{one.uid, updated.account.id, updated.token};
+    const auto expected = gateway.web(next, setup);
+    resume.set_value();
+    delayed.get();
+    gateway.touch(next);
+    check(gateway.status(next) == expected && checks == 5);
+    rejects("CONNECTION_REQUIRED", [&] { gateway.status(old); });
+
+    // Validate the complete principal. Exceptions must leave the previous
+    // scene untouched and release both locks.
+    rejects("SESSION_REQUIRED", [&] { gateway.begin({next.uid, next.account + 1, next.token}, setup); });
+    rejects("SESSION_REQUIRED", [&] { gateway.web({two.uid, next.account, next.token}, setup); });
+    unavailable = true;
+    try { issue(next); check(false); } catch (const storage::CapacityReached&) {}
+    unavailable = false;
+    check(gateway.status(next) == expected);
+    gateway.close(next);
+    rejects("SESSION_REQUIRED", [&] { gateway.begin(old, setup); });
+    const auto ticket = issue(next);
+    const auto grant = schema.decode(begin.response, ticket.body);
+    check(grant.at("tag") == gateway.status(next).at("enterSceneToken"));
+    // Expire only this fixture's session without waiting for a real clock
+    // boundary. Matching the in-memory owner must never bypass revalidation.
+    {
+        sqlite3* db = nullptr;
+        const auto path = file.u8string();
+        const auto rc = sqlite3_open_v2(reinterpret_cast<const char*>(path.c_str()), &db, SQLITE_OPEN_READWRITE, nullptr);
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> close(db, sqlite3_close_v2);
+        check(rc == SQLITE_OK);
+        check(sqlite3_exec(db, "UPDATE sessions SET expires_at=1", nullptr, nullptr, nullptr) == SQLITE_OK);
+        check(sqlite3_changes(db) == 1);
+    }
+    check(!game.validate(next.token));
+    rejects("SESSION_REQUIRED", [&] { gateway.begin(next, setup); });
+    rejects("SESSION_REQUIRED", [&] { gateway.web(next, setup); });
+    rejects("SESSION_REQUIRED", [&] { issue(next); });
+    check(dispatch.revoke(next.token));
+    rejects("SESSION_REQUIRED", [&] { issue(next); });
+    gateway.close(next);
+    rejects("CONNECTION_REQUIRED", [&] { gateway.status(next); });
+}
+
 void presence() {
     Temporary temp;
     const auto file = temp.root / "playing.sqlite";
@@ -291,6 +376,7 @@ int main() {
     timeout();
     lifecycle();
     local_entry();
+    delayed_entry();
     presence();
     std::cout << "Verified session binding, region selection, scene sequence, snapshot and reconnect\n";
 }

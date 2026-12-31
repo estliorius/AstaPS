@@ -299,6 +299,25 @@
       },
       "rewards": {"101": 2},
       "firstRewards": {"102": 1}
+    },
+    "5": {
+      "name": "风暴阵列",
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "abandonSeconds": 60,
+      "nextStages": [{"encounterId": 1}],
+      "raid": {
+        "steps": [
+          {"stage": 1, "wave": 1, "kind": "spread", "seconds": 30},
+          {"stage": 1, "wave": 2, "kind": "focus", "target": 2, "seconds": 30},
+          {"stage": 2, "wave": 1, "kind": "spread", "seconds": 30}
+        ],
+        "rewards": {"109": 2, "110": 1}
+      },
+      "rewards": {"101": 3},
+      "firstRewards": {"102": 1}
     }
   },
   "stories": {
@@ -478,6 +497,20 @@
           "rewards": {"109": 1, "101": 2}
         }
       }
+    },
+    "10": {
+      "title": "风穿过四座灯塔",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "组队通关风暴阵列，全员参与并完成三次对位。",
+          "signal": "raid.perfect", "id": 5, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "风声一停，灯塔的玻璃窗上映出了同一艘归船。",
+          "rewards": {"103": 2}
+        }
+      }
     }
   },
   "navigation": {
@@ -499,7 +532,8 @@
         "1": {"title": "报到", "signal": "daily.claim", "id": 1, "target": 1, "reset": "daily", "points": 10},
         "2": {"title": "添置灯芯", "signal": "shop.buy", "id": 11, "target": 2, "reset": "daily", "points": 10},
         "3": {"title": "晨间演练", "signal": "combat.win", "id": 1, "target": 2, "reset": "weekly", "points": 25},
-        "4": {"title": "首轮巡检", "signal": "dungeon.clear", "id": 1, "target": 1, "reset": "never", "points": 30}
+        "4": {"title": "首轮巡检", "signal": "dungeon.clear", "id": 1, "target": 1, "reset": "never", "points": 30},
+        "5": {"title": "巡堤备料", "signal": "exchange.buy", "id": 911, "target": 2, "reset": "daily", "points": 5}
       },
       "tiers": {
         "1": {"points": 10, "plans": {"1": {"101": 2}, "2": {"102": 1}}},
@@ -1006,6 +1040,44 @@
     "layers": {
       "91": {"sceneId": 1, "name": "巡堤主线"},
       "92": {"sceneId": 1, "name": "栈桥支线", "requiresArrival": 812}
+    }
+  },
+  "exchange": {
+    "version": 1,
+    "energy": {"capacity": 6, "initial": 2, "seconds": 300, "pack": 4, "cost": {"101": 2}},
+    "shops": {
+      "91": {
+        "name": "潮堤集市",
+        "sheets": {
+          "901": {"name": "堤岸补给", "startsAt": 1, "endsAt": 4102444800},
+          "902": {"name": "夜巡备料", "startsAt": 1, "endsAt": 4102444800}
+        }
+      }
+    },
+    "goods": {
+      "911": {"shopType": 91, "sheetId": 901, "name": "巡堤木料", "energy": 1, "cost": {"101": 1}, "items": {"109": 1}, "dailyLimit": 3, "stock": 60},
+      "912": {"shopType": 91, "sheetId": 902, "name": "换班餐盒", "energy": 2, "cost": {"109": 1}, "items": {"106": 2}, "dailyLimit": 2, "stock": 30}
+    },
+    "returning": {"missionId": 91, "idleSeconds": 259200, "duration": 86400, "target": 2, "items": {"110": 1}}
+  },
+  "draws": {
+    "dailyLimit": 3,
+    "schedules": {
+      "931": {
+        "type": 93,
+        "name": "潮堤手印册",
+        "startsAt": 1,
+        "endsAt": 4102444800,
+        "dailyLimit": 3,
+        "guarantee": 3,
+        "discover": {"109": 2},
+        "duplicate": {"109": 1},
+        "cards": {
+          "9301": {"name": "回声浮标", "weight": 1},
+          "9302": {"name": "晚灯小艇", "weight": 2},
+          "9303": {"name": "星砂脚印", "weight": 3}
+        }
+      }
     }
   }
 }

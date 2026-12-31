@@ -16,6 +16,9 @@ inline constexpr auto help =
     "claim STORY | story.spawn STORY STAGE ENTITY | story.despawn STORY STAGE ENTITY | "
     "story.review STORY STAGE | story.continue STORY STAGE | story.deliver STORY STAGE ITEM COUNT [ITEM COUNT ...] | "
     "enter SCENE | scene.move X Y Z | interact ENTITY | daily.claim | shop.buy ID COUNT | craft ID COUNT | "
+    "draws.list (free local collection) | draws.open TYPE SCHEDULE | draws.wish TYPE SCHEDULE ITEM_OR_0 | "
+    "draws.pull TYPE SCHEDULE COUNT SEQUENCE | draws.history SCHEDULE | "
+    "exchange.list [AFTER] | exchange.buy GOODS COUNT VERSION PURCHASED | exchange.refill | exchange.claim MISSION START_AT | "
     "quest.accept QUEST | quest.claim QUEST | objective.submit WATCHER COUNT [STAGE] | objective.cancel QUEST | "
     "fight ENCOUNTER AVATAR | turn basic/flare/guard/mend [TARGET] | "
     "trials.enter TRIAL | trials.turn basic/flare/guard/mend [TARGET] | trials.exit | trials.claim TRIAL | "
@@ -29,6 +32,7 @@ inline constexpr auto help =
     "room.sync [AFTER] | room.create DUNGEON AVATAR [private/public/approval] | room.match DUNGEON AVATAR | "
     "room.join ROOM AVATAR | room.apply ROOM | room.withdraw ROOM | room.respond UID accept/reject | "
     "room.invite UID | room.cancelInvite UID | room.kick UID | room.leave | room.ready on/off [AVATAR] | "
+    "room.align STEP SLOT | room.resolve STEP | "
     "room.start | room.turn basic/flare/guard/mend [TARGET] | room.skip | room.restart | "
     "room.relay POINT | room.bindRevive POINT | room.revive | room.startCoop POINT | "
     "room.handoff UID | room.rescue UID | dungeon.claim DUNGEON | "
@@ -110,6 +114,10 @@ inline Command field(const std::vector<std::string>& words) {
 }
 
 Command room(const std::vector<std::string>& words);
+Command collection(const std::vector<std::string>& words);
+Json draw_listing(const Json& primary);
+Json collection_view(const Command& cmd, std::uint32_t uid, std::int64_t revision, const ReadView& read);
+Json collection_result(const Command& cmd, const Json& state);
 
 inline Command parse(const std::vector<std::string>& words) {
     const auto& name = words.front();
@@ -133,6 +141,7 @@ inline Command parse(const std::vector<std::string>& words) {
         return {name, "resonance.attune", {{"sceneId", id(1)}, {"areaId", id(2)}}};
     if (n == 4 && name == "bargains.offer")
         return {name, "bargains.offer", {{"bargainId", id(1)}, {"price", id(2)}, {"version", id(3)}}};
+    if (name.starts_with("draws.") || name.starts_with("exchange.")) return collection(words);
     if (name.starts_with("room.")) return room(words);
     if (n == 2 && name == "dungeon.claim") return {name, "dungeon.claim", {{"dungeonId", id(1)}}};
     if (name.starts_with("field.")) return field(words);

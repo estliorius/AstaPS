@@ -1,0 +1,22 @@
+{
+  "draws": {
+    "dailyLimit": 3,
+    "schedules": {
+      "931": {
+        "type": 93,
+        "name": "潮堤手印册",
+        "startsAt": 1,
+        "endsAt": 4102444800,
+        "dailyLimit": 3,
+        "guarantee": 3,
+        "discover": {"109": 2},
+        "duplicate": {"109": 1},
+        "cards": {
+          "9301": {"name": "回声浮标", "weight": 1},
+          "9302": {"name": "晚灯小艇", "weight": 2},
+          "9303": {"name": "星砂脚印", "weight": 3}
+        }
+      }
+    }
+  }
+}

@@ -18,6 +18,7 @@ inline constexpr Hook hooks[]{
     {"dungeon.clear", "onClear", "dungeons"},
     {"field.react", "onReaction", "field"},
     {"dungeon.coop", "onCoop", "dungeons"},
+    {"raid.perfect", "onRaid", "dungeons"},
     {"bargain.complete", "onDeal", "bargains"},
     {"device.activate", "onDevice", "devices"},
     {"transit.arrive", "onArrive", "transit", "stations"}

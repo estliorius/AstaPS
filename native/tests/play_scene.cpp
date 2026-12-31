@@ -1,4 +1,4 @@
-#include "../src/client/play.hpp"
+#include "../src/client/play_rooms.hpp"
 #include <io/xiaohua/protocol/frame.hpp>
 
 #include <iostream>
@@ -147,10 +147,105 @@ void map_test() {
     reject("/offers/0/quote", 0, "INVALID_MAP_ID");
     reject("/devices", Json(Json::size_type(17), nullptr), "INVALID_MAP_DATA");
 }
+void raid_test() {
+    auto state = Json::parse(R"({
+        "id":1,"dungeonId":5,"hostUid":77,"version":3,"phase":"active","public":false,
+        "attempt":1,"expiresAt":500,"turnDeadline":60,"turnUid":77,"invites":[],"messages":[],
+        "members":[{"uid":77,"avatarId":7,"ready":true},{"uid":78,"avatarId":8,"ready":true}],
+        "fight":{"wave":2,"waveCount":2,"turn":3,"turnLimit":10,"enemies":[{"hp":9,"maxHp":10}],
+          "members":[{"avatarId":77,"hp":60,"maxHp":100,"cooldowns":{"flare":0,"mend":0}},
+                     {"avatarId":78,"hp":70,"maxHp":100,"cooldowns":{"flare":0,"mend":0}}]},
+        "raid":{"count":3,"cursor":1,"cleared":1,
+          "last":{"step":1,"won":true,"timeout":false},
+          "prompt":{"step":2,"kind":"focus","deadline":60,"required":[77,78],"target":2,
+                    "choices":{"78":2},"text":"private"}}
+    })");
+    auto project = [](const Json& source) {
+        client::detail::RoomConsole rooms;
+        Json event = Json::object();
+        bool stale = false;
+        rooms.resume({{{"room", source}, {"lobbies", Json::array()}}, "\"r3-u77\""}, 77, event, stale);
+        return event.at("room").at("raid");
+    };
+    const auto raid = project(state);
+    check(raid.at("prompt").at("choices").at("78") == 2 && raid.dump().find("private") == std::string::npos);
+    auto reject = [&](const char* path, const Json& value) {
+        auto altered = state;
+        altered.at("raid")[Json::json_pointer(path)] = Json::parse(value.dump());
+        try {
+            (void)project(altered);
+        } catch (const client::detail::Failure&) {
+            return;
+        }
+        check(false);
+    };
+    reject("/count", 9);
+    reject("/cleared", 2);
+    reject("/prompt/step", 1);
+    reject("/prompt/required/1", 79);
+    reject("/prompt/target", 5);
+    reject("/prompt/choices/078", 1);
+    reject("/prompt/choices/78", 0);
+    reject("/prompt/kind", "private");
+    reject("/prompt/deadline", 61);
+    reject("/prompt/required", Json::array({77}));
+    reject("/prompt/choices/77", 2);
+    const auto effect = Json::parse(R"({"kind":"exposed","turnsLeft":1,"step":1})");
+    reject("/effect", effect);
+    state.at("raid").erase("prompt");
+    state.at("raid")["effect"] = effect;
+    check(project(state).at("effect") == effect);
+    reject("/effect/step", 2);
+    reject("/effect/kind", "pressure");
+    reject("/effect/turnsLeft", 5);
+    reject("/effect/kind", "private");
+    reject("/last/timeout", true);
+}
+void collection_test() {
+    using namespace client::detail;
+    protocol::Registry schema;
+    Json page{{"schedule_id", 931}, {"gacha_type", 93}, {"title_textmap", "private"},
+              {"gacha_times_limit", 3}, {"left_gacha_times", 3}, {"is_wish_item_enabled", true},
+              {"is_new_wish", true}, {"wish_item_id_list", {9301, 9302}}, {"wish_max_progress", 3}};
+    const auto wire = schema.encode("GetGachaInfoRsp", {{"gacha_info_list", Json::array({page})}, {"gacha_random", 1}});
+    auto decoded = schema.decode("GetGachaInfoRsp", wire);
+    const auto listing = commands::draw_listing(decoded);
+    check(listing.at("free") && listing.at("sequence") == 1 && listing.dump().find("private") == std::string::npos);
+    decoded.at("gacha_info_list").at(0).at("wish_item_id_list").at(1) = 9301U;
+    try { (void)commands::draw_listing(decoded); check(false); } catch (const Failure&) {}
+
+    auto state = Json::parse(R"({"profile":{"name":"private"},"draws":{"sequence":4,
+        "albums":{"931":{"opened":true,"wishId":9301,"progress":0,"total":1,"owned":{"9301":1},
+                        "terms":{"type":93,"guarantee":3,"cards":{"9301":{},"9302":{}}}}},
+        "history":[{"scheduleId":931,"itemId":9301,"sequence":3,"slot":1,"name":"private",
+                    "isNew":true,"guaranteed":false,"items":{"109":2},"at":50}]}})");
+    const auto pull = commands::parse({"draws.pull", "93", "931", "1", "3"});
+    const auto result = commands::collection_result(pull, state);
+    check(result.at("draws").at("results").size() == 1 && result.dump().find("private") == std::string::npos);
+    const auto history = commands::parse({"draws.history", "931"});
+    auto read = [&](std::uint32_t uid, std::int64_t tag, std::int64_t known) {
+        return commands::collection_view(history, uid, known, [&](ViewKind kind) {
+            check(kind == ViewKind::player);
+            Json data{{"uid", 77}, {"version", 9}, {"state", state}};
+            return kcp::Response{200, tag, Json{{"retcode", 0}, {"data", data}}.dump()};
+        });
+    };
+    check(read(77, 9, 9) == result);
+    auto reject = [&](std::uint32_t uid, std::int64_t tag, std::int64_t known, std::string_view code) {
+        try { (void)read(uid, tag, known); check(false); }
+        catch (const Rejected& error) { check(code == error.code); }
+    };
+    reject(78, 9, 9, "PLAYER_UID_MISMATCH");
+    reject(77, 8, 9, "INVALID_REVISION");
+    reject(77, 9, 8, "VERSION_CHANGED");
+    state.at("draws").at("history").at(0)["items"]["private"] = 1;
+    reject(77, 9, 9, "INVALID_RESPONSE");
+}
 } // namespace
 
 int main() {
-    try { test(); map_test(); }
+    try { test(); map_test(); raid_test(); collection_test(); }
+    catch (const client::detail::Failure& e) { std::cerr << e.code << '\n'; return 1; }
     catch (const client::detail::Rejected& e) { std::cerr << e.code << '\n'; return 1; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

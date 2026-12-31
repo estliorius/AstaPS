@@ -96,6 +96,61 @@ void project_fight(Json& out, const Json& source) {
     }
 }
 
+Json project_raid(const Json& raid, const Json& room) {
+    const auto count = number(raid.at("count"), 1, 8);
+    const auto cursor = number(raid.at("cursor"), 0, count);
+    Json result{{"count", count}, {"cursor", cursor}, {"cleared", number(raid.at("cleared"), 0, cursor)}};
+    if (raid.contains("fullTeam")) result["fullTeam"] = flag(raid, "fullTeam");
+    require(raid.contains("last") == (cursor > 0));
+    if (raid.contains("last")) {
+        const auto& source = raid.at("last");
+        const bool won = flag(source, "won"), timeout = flag(source, "timeout");
+        require(!(won && timeout) && number(source.at("step"), 1, count) == cursor);
+        require(won ? result.at("cleared") > 0 : result.at("cleared") < cursor);
+        result["last"] = {{"step", cursor}, {"won", won}, {"timeout", timeout}};
+    }
+    if (raid.contains("prompt")) {
+        require(room.at("phase") == "active" && !raid.contains("effect"));
+        const auto& source = raid.at("prompt");
+        require(cursor < count && number(source.at("step"), 1, count) == cursor + 1);
+        auto& prompt = result["prompt"] = {{"step", cursor + 1},
+            {"deadline", number(source.at("deadline"), 1, 253402300799LL)},
+            {"required", ids(source, "required", 4)}, {"choices", Json::object()}};
+        require(prompt.at("deadline") == room.at("turnDeadline"));
+        if (source.at("kind") == "focus") {
+            prompt["kind"] = "focus";
+            prompt["target"] = number(source.at("target"), 1, 4);
+        } else {
+            require(source.at("kind") == "spread" && !source.contains("target"));
+            prompt["kind"] = "spread";
+        }
+        // Only canonical decimal keys for required participants are safe to
+        // display. A failed attempt may legitimately have duplicate slots.
+        const auto& choices = source.at("choices");
+        const auto& required = prompt.at("required");
+        require(!required.empty() && choices.is_object() && choices.size() < required.size());
+        std::set<std::int64_t> standing;
+        for (const auto& member : room.at("members"))
+            if (member.at("hp") > 0) standing.insert(member.at("uid").get<std::int64_t>());
+        require(standing.size() == required.size());
+        for (const auto& participant : required) {
+            const auto id = participant.get<std::int64_t>();
+            require(standing.contains(id));
+            const auto key = std::to_string(id);
+            if (choices.contains(key)) prompt["choices"][key] = number(choices.at(key), 1, 4);
+        }
+        require(choices.size() == prompt.at("choices").size());
+    }
+    if (raid.contains("effect")) {
+        const auto& source = raid.at("effect");
+        require(cursor > 0 && number(source.at("step"), 1, count) == cursor);
+        const auto* kind = result.at("last").at("won") == true ? "exposed" : "pressure";
+        require(source.at("kind") == kind);
+        result["effect"] = {{"step", cursor}, {"turnsLeft", number(source.at("turnsLeft"), 1, 4)}, {"kind", kind}};
+    }
+    return result;
+}
+
 Json project_room(const Json& source, std::uint32_t uid, const std::string& tag) {
     auto out = identity(source);
     std::string expected = "\"r" + std::to_string(out.at("version").get<std::int64_t>()) + "-u" + std::to_string(uid);
@@ -147,6 +202,7 @@ Json project_room(const Json& source, std::uint32_t uid, const std::string& tag)
         out["totalTurns"] = number(source.at("totalTurns"), 0, 200);
     }
     if (source.contains("fight")) project_fight(out, source);
+    if (source.contains("raid")) out["raid"] = project_raid(source.at("raid"), out);
     return out;
 }
 
@@ -193,6 +249,10 @@ commands::Command commands::room(const std::vector<std::string>& words) {
         return {name, "create", {{"dungeonId", integer(words[1])}, {"avatarId", integer(words[2])},
                                  {"public", mode != "private"}, {"approval", mode == "approval"}}};
     }
+    if (n == 3 && name == "room.align")
+        return {name, "align", {{"step", integer(words[1], 1, 8)}, {"slot", integer(words[2], 1, 4)}}};
+    if (n == 2 && name == "room.resolve")
+        return {name, "resolve", {{"step", integer(words[1], 1, 8)}}};
     if (n == 2 && name == "room.quick")
         return {name, "quickOpen", {{"dungeonId", integer(words[1])}}};
     if (n == 1 && name == "room.aid") return {name, "callRescue", Json::object()};
@@ -288,6 +348,17 @@ void RoomConsole::execute(const commands::Command& cmd, const RoomRequest& send,
                 require(room.at("id") == body.at("roomId") && room.at("version") > body.at("version"));
             else
                 require(room.at("dungeonId") == cmd.args.at("dungeonId"));
+            if (operation == "align" || operation == "resolve") {
+                const auto& raid = room.at("raid");
+                if (operation == "align" && raid.contains("prompt") &&
+                    raid.at("prompt").at("step") == cmd.args.at("step")) {
+                    require(raid.at("prompt").at("choices").at(std::to_string(uid)) == cmd.args.at("slot"));
+                } else {
+                    const auto& last = raid.at("last");
+                    require(last.at("step") == cmd.args.at("step") &&
+                            last.at("timeout") == (operation == "resolve"));
+                }
+            }
             if (operation == "quickOpen")
                 require(room.at("public") == false && room.at("phase") == "active" && room.at("hostUid") == uid &&
                         room.at("turnUid") == uid && room.at("members").size() == 1);

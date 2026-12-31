@@ -6,6 +6,8 @@ import re
 import secrets
 import sqlite3
 import subprocess
+import threading
+import time
 import unittest
 
 import system
@@ -53,8 +55,9 @@ class PlayRooms(unittest.TestCase):
             def run(line, error=None):
                 reply = exchange(line)
                 self.assertEqual(reply.get("event"), "command", reply)
-                self.assertEqual(reply["ok"], error is None, reply)
-                self.assertEqual(reply.get("error"), error, reply)
+                expected = error if isinstance(error, tuple) else (error,)
+                self.assertIn(reply.get("error"), expected, reply)
+                self.assertEqual(reply["ok"], reply.get("error") is None, reply)
                 return reply
 
             try:
@@ -79,6 +82,141 @@ class PlayRooms(unittest.TestCase):
     def no_sessions(self):
         with closing(sqlite3.connect(self.app.root / "astaps.sqlite3")) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+
+    @contextmanager
+    def raid(self, seconds, *, story=False):
+        path = self.app.root / "rules.json"
+        rules = json.loads(path.read_bytes())
+        dungeon = rules["dungeons"]["5"]
+        dungeon["turnSeconds"] = 180
+        for step in dungeon["raid"]["steps"]:
+            step["seconds"] = seconds
+        path.write_text(json.dumps(rules), encoding="utf-8")
+        with self.app.running(), self.client() as host, self.client(True) as guest:
+            if story:
+                for player in (host, guest):
+                    self.assertEqual(player("start 10")["stories"]["10"], "active")
+            host("room.match 5 7")
+            guest("room.match 5 7")
+            guest("room.ready on")
+            host("room.sync")
+            host("room.ready on")
+            opened = host("room.start")["room"]
+            self.assertEqual(guest("room.sync")["room"], opened)
+            yield host, guest, opened
+        self.no_sessions()
+
+    def test_raid_choice_conflict(self):
+        with self.raid(180) as (host, guest, opened):
+            prompt = opened["raid"]["prompt"]
+            self.assertEqual((prompt["step"], prompt["kind"], prompt["choices"]), (1, "spread", {}))
+            self.assertEqual(sorted(prompt["required"]), [7001, 7002])
+            host("room.turn basic", "RAID_PENDING")
+            host("room.resolve 1", "RAID_NOT_EXPIRED")
+            guest("room.align 2 3", "RAID_STEP_CHANGED")
+            barrier = threading.Barrier(2, timeout=20)
+            commands = [(host, "room.align 1 1"), (guest, "room.align 1 2")]
+
+            def submit(pair):
+                barrier.wait()
+                return pair[0](pair[1], (None, "ROOM_CONFLICT"))
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(submit, commands))
+            self.assertEqual(sum(item["ok"] for item in results), 1)
+            success = 0 if results[0]["ok"] else 1
+            winner, accepted = commands[success]
+            loser, retry = commands[1 - success]
+            self.assertTrue(results[1 - success]["roomSyncRequired"])
+            winner(accepted, "RAID_ALREADY_ALIGNED")
+            loser(retry, "ROOM_SYNC_REQUIRED")
+            fresh = loser("room.sync")["room"]
+            self.assertEqual(fresh["raid"]["prompt"]["choices"], {str(7001 + success): success + 1})
+            solved = loser(retry)["room"]
+            raid = solved["raid"]
+            self.assertEqual((raid["cleared"], raid["cursor"]), (1, 1))
+            self.assertEqual(raid["last"], {"won": True, "timeout": False, "step": 1})
+            self.assertEqual(raid["effect"], {"kind": "exposed", "step": 1, "turnsLeft": 2})
+            self.assertEqual(solved["fight"]["turn"], opened["fight"]["turn"])
+            self.assertEqual(winner("room.sync")["room"], solved)
+            loser("room.align 1 1", "RAID_NOT_READY")
+            # Drive normal server-computed turns until the second wave.
+            players = {7001: host, 7002: guest}
+            current = solved
+            for _ in range(20):
+                if "prompt" in current["raid"]:
+                    break
+                actor = players[current["turnUid"]]
+                actor("room.sync")
+                current = actor("room.turn basic")["room"]
+            prompt = current["raid"]["prompt"]
+            self.assertEqual((prompt["step"], prompt["kind"], prompt["target"]), (2, "focus", 2))
+            host("room.sync")
+            host("room.align 2 1")
+            guest("room.sync")
+            mistake = guest("room.align 2 2")["room"]["raid"]
+            self.assertEqual(mistake["last"], {"step": 2, "won": False, "timeout": False})
+            self.assertEqual(mistake["effect"]["kind"], "pressure")
+            self.assertEqual((mistake["cursor"], mistake["cleared"]), (2, 1))
+            guest("room.leave")
+            host("room.sync")
+            host("room.leave")
+
+    def test_raid_perfect_reconnect_and_story(self):
+        with self.raid(180, story=True) as (host, guest, current):
+            players = {7001: host, 7002: guest}
+            for step, kind in enumerate(("spread", "focus", "spread"), start=1):
+                prompt = current["raid"]["prompt"]
+                self.assertEqual((prompt["step"], prompt["kind"]), (step, kind))
+                self.assertEqual(sorted(prompt["required"]), sorted(players))
+                guest("room.sync")
+                partial = guest(f"room.align {step} 2")["room"]
+                if step == 1:
+                    resumed = guest("reconnect")
+                    self.assertEqual(resumed["room"], partial)
+                    self.assertFalse(resumed["roomSyncRequired"])
+                    guest("room.align 1 1", "RAID_ALREADY_ALIGNED")
+                self.assertEqual(host("room.sync")["room"], partial)
+                current = host(f"room.align {step} {prompt.get('target', 1)}")["room"]
+                self.assertEqual(current["raid"]["cleared"], step)
+                self.assertEqual(current["raid"]["effect"]["kind"], "exposed")
+                for _ in range(20):
+                    if current["phase"] != "active" or "prompt" in current["raid"]:
+                        break
+                    actor = players[current["turnUid"]]
+                    actor("room.sync")
+                    current = actor("room.turn basic")["room"]
+            self.assertEqual((current["phase"], current["stageIndex"]), ("cleared", 2))
+            self.assertTrue(current["raid"]["fullTeam"])
+            for player in players.values():
+                self.assertTrue(player("room.sync")["syncRequired"])
+                player("claim 10", "SYNC_REQUIRED")
+                self.assertEqual(player("sync")["stories"]["10"], "completed")
+                self.assertEqual(player("claim 10")["stories"]["10"], "claimed")
+                player("dungeon.claim 5", "REWARD_NOT_READY")
+            host("room.leave")
+            guest("room.sync")
+            guest("room.leave")
+        for uid in ("7001", "7002"):
+            record = self.app.cli("player", "show", uid)["state"]["dungeons"]["5"]
+            self.assertEqual((record["clears"], record["perfectRaids"]), (1, 1))
+
+    def test_raid_timeout_requires_resolution(self):
+        with self.raid(5) as (host, guest, opened):
+            delay = max(0, opened["raid"]["prompt"]["deadline"] - time.time() + 0.15)
+            self.assertLess(delay, 10)
+            time.sleep(delay)
+            guest("room.align 1 2", "RAID_EXPIRED")
+            self.assertEqual(host("room.sync")["room"], opened)
+            settled = guest("room.resolve 1")["room"]
+            self.assertEqual(settled["raid"]["last"], {"step": 1, "won": False, "timeout": True})
+            self.assertEqual(settled["raid"]["effect"]["kind"], "pressure")
+            self.assertEqual(settled["fight"]["turn"], opened["fight"]["turn"])
+            guest("room.resolve 1", "RAID_NOT_READY")
+            host("room.sync")
+            host("room.leave")
+            guest("room.sync")
+            guest("room.leave")
 
     def test_coop_restart_and_single_settlement(self):
         app = self.app
@@ -269,7 +407,8 @@ class PlayRooms(unittest.TestCase):
             for line in ("room.create 1 7 1", "room.chat private", "room.ready true", "room.ready on 1 2",
                          "room.join 01 7", "room.sync 9007199254740992", "room.sync -1", "room.kick 2147483648",
                          "room.turn basic 7", "room.turn mend 1", "room.turn basic 1 999", "room.revive 1",
-                         "room.quick 1 7", "room.quick 0", "room.aid 7002", "room.handoff 0", "room.respond 7002 yes", "room.rescue -1", "dungeon.claim 4 110 1"):
+                         "room.align 1", "room.align 0 1", "room.align 9 1", "room.align 1 5", "room.align 1 2 7001",
+                         "room.resolve 1 2", "room.resolve 0", "room.resolve 9", "room.quick 1 7", "room.quick 0", "room.aid 7002", "room.handoff 0", "room.respond 7002 yes", "room.rescue -1", "dungeon.claim 4 110 1"):
                 self.assertNotIn("command", host(line, "INVALID_COMMAND"))
             rid = host("room.create 1 7")["room"]["id"]
             self.assertEqual(guest("room.sync")["lobbies"], [])

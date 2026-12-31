@@ -51,6 +51,10 @@ storage::Player Players::get(std::int32_t uid) const {
     return {uid, 0, initial(uid)};
 }
 
+bool Players::requires_single_commit(std::string_view action) noexcept {
+    return action == "bargains.offer" || action == "draws.pull";
+}
+
 Players::Transaction::Transaction(Players& players, std::int32_t uid, std::int64_t revision)
     : players_(players), player_(players.get(uid)), now_(timestamp()) {
     if (player_.version != revision) throw storage::Conflict("stale version");
@@ -59,6 +63,8 @@ Players::Transaction::Transaction(Players& players, std::int32_t uid, std::int64
 const Json& Players::Transaction::apply(std::string_view action, const Json& args) {
     if (closed_) throw Error("TRANSACTION_CLOSED");
     closed_ = true;
+    if (single_commit_ || (count_ && requires_single_commit(action))) throw Error("SINGLE_ACTION_REQUIRED");
+    single_commit_ = requires_single_commit(action);
     if (++count_ > 32) throw Error("INVALID_BATCH");
     players_.rules_.apply(player_.state, action, args, now_, false);
     needs_idle_room_ = needs_idle_room_ || activity::needs_free_room(action);
@@ -67,6 +73,11 @@ const Json& Players::Transaction::apply(std::string_view action, const Json& arg
 }
 
 const Json& Players::Transaction::apply_many(std::string_view action, const Json& args_array) {
+    if (closed_) throw Error("TRANSACTION_CLOSED");
+    if (requires_single_commit(action) || single_commit_) {
+        closed_ = true;
+        throw Error("SINGLE_ACTION_REQUIRED");
+    }
     if (!args_array.is_array() || args_array.empty() || args_array.size() > 32) {
         closed_ = true;
         throw Error("INVALID_BATCH");
@@ -78,6 +89,7 @@ const Json& Players::Transaction::apply_many(std::string_view action, const Json
 storage::Player Players::Transaction::preview() {
     if (closed_ || !count_) throw Error("TRANSACTION_CLOSED");
     closed_ = true;
+    if (single_commit_) throw Error("SINGLE_ACTION_REQUIRED");
     return submit_player(needs_idle_room_, [&](auto at) {
         if (at) players_.repository_.require_idle_room(player_.uid, *at);
         return std::move(player_);
@@ -119,6 +131,13 @@ storage::Player Players::apply(std::int32_t uid, std::string_view action, const 
         rules_.apply(state, action, args, now, admin);
     };
     return submit_player(activity::needs_free_room(action), [&](auto at) {
+        if (requires_single_commit(action)) {
+            // Optimistic retries would rerun the draw. Report a conflict to the
+            // caller instead, even for administrative commands without If-Match.
+            auto player = get(uid);
+            edit(player.state);
+            return repository_.save_player(uid, player.version, std::move(player.state), at);
+        }
         return repository_.update_player(uid, edit, at);
     });
 }

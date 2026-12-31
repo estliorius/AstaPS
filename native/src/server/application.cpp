@@ -46,7 +46,11 @@ int Node::serve(const std::function<bool()>& interrupted) {
             players_ = std::make_unique<domain::Players>(*db_, std::move(rules));
             registry_ = std::make_unique<protocol::Registry>();
             rooms_ = std::make_unique<domain::Rooms>(*players_);
-            connections_ = std::make_unique<protocol::Connections>(options_.discovery);
+            connections_ = std::make_unique<protocol::Connections>(options_.discovery,
+                [db = db_.get()](protocol::Access session) {
+                    const auto account = db->validate(session.token);
+                    return account && account->uid == session.uid && account->id == session.account;
+                });
             packets_ = std::make_unique<protocol::Dispatcher>(*registry_, *players_, social_.get(), connections_.get(), rooms_.get());
         }, {{Order::services, [this] {
             packets_.reset();

@@ -295,7 +295,7 @@ std::size_t choose_enemy(const Json& enemies, const Json& args) {
     return std::find_if(enemies.begin(), enemies.end(), alive) - enemies.begin();
 }
 
-void act(Json& fight, Json& actor, const Json& args, const std::string& skill) {
+void act(Json& fight, Json& actor, const Json& args, const std::string& skill, Tempo tempo) {
     auto& members = fight.at("members");
     auto& enemies = fight.at("enemies");
     auto& cooldowns = actor.at("cooldowns");
@@ -322,7 +322,8 @@ void act(Json& fight, Json& actor, const Json& args, const std::string& skill) {
         const auto index = choose_enemy(enemies, args);
         auto& enemy = enemies.at(index);
         const auto hit = skill == "flare" ? power * 3 / 2 : power;
-        const auto loss = damage(enemy, hit - number(enemy.at("defense")));
+        const auto raw = hit - number(enemy.at("defense"));
+        const auto loss = damage(enemy, tempo == Tempo::exposed ? raw * 3 / 2 : raw);
         log_event(fight, skill, avatar, index + 1, loss);
         if (skill == "flare") {
             if (alive(enemy)) enemy.at("burn") = 2;
@@ -345,7 +346,7 @@ void act(Json& fight, Json& actor, const Json& args, const std::string& skill) {
 
 // The acting member draws all attacks until knocked out. Remaining foes switch
 // to the first survivor. A guard protects only the member who chose it.
-void counterattack(Json& fight, Json& actor, bool guard) {
+void counterattack(Json& fight, Json& actor, bool guard, Tempo tempo) {
     auto& enemies = fight.at("enemies");
     auto& members = fight.at("members");
     const auto turn = positive(fight.at("turn"));
@@ -359,11 +360,13 @@ void counterattack(Json& fight, Json& actor, bool guard) {
         const bool charge = every && turn % every == 0;
         auto hit = number(enemy.at("attack")) * (charge ? 2 : 1) - number(victim.at("defense"));
         if (guard && &victim == &actor) hit /= 2;
+        if (tempo == Tempo::pressure) hit = hit * 3 / 2;
+        if (tempo == Tempo::exposed) hit = hit * 3 / 4;
         log_event(fight, charge ? "charge" : "counter", positive(victim.at("avatarId")), i + 1, damage(victim, hit));
     }
 }
 
-std::string_view advance(Json& fight, const Json& args, std::int64_t now) {
+std::string_view advance(Json& fight, const Json& args, std::int64_t now, Tempo tempo = Tempo::normal) {
     fields(args, {"skill"}, {"avatarId", "target"});
     const auto skill = text(args.at("skill"), 16);
     if (skill != "basic" && skill != "flare" && skill != "guard" && skill != "mend")
@@ -373,7 +376,7 @@ std::string_view advance(Json& fight, const Json& args, std::int64_t now) {
     auto& actor = choose_actor(members, args);
     fight.at("turn") = number(fight.at("turn")) + 1;
     fight.at("updatedAt") = now;
-    act(fight, actor, args, skill);
+    act(fight, actor, args, skill, tempo);
     auto& enemies = fight.at("enemies");
     if (std::none_of(enemies.begin(), enemies.end(), alive)) {
         const auto wave = static_cast<std::size_t>(positive(fight.at("wave")));
@@ -383,7 +386,7 @@ std::string_view advance(Json& fight, const Json& args, std::int64_t now) {
         enemies = enemies_for(waves.at(wave));
         fight.at("wave") = wave + 1;
     } else {
-        counterattack(fight, actor, skill == "guard");
+        counterattack(fight, actor, skill == "guard", tempo);
         if (std::none_of(members.begin(), members.end(), alive) || fight.at("turn") == fight.at("turnLimit"))
             return "defeat";
     }
@@ -493,7 +496,7 @@ Json party_start(const Json& encounter, std::int32_t encounter_id, const Json& m
     }
 }
 
-std::string_view party_turn(Json& fight, std::int32_t uid, const Json& args, std::int64_t now) {
+std::string_view party_turn(Json& fight, std::int32_t uid, const Json& args, std::int64_t now, Tempo tempo) {
     check_time(now);
     fields(args, {"skill"}, {"target"});
     try {
@@ -501,7 +504,7 @@ std::string_view party_turn(Json& fight, std::int32_t uid, const Json& args, std
         auto command = args;
         command["avatarId"] = uid;
         auto next = fight;
-        const auto result = advance(next, command, now);
+        const auto result = advance(next, command, now, tempo);
         fight.swap(next);
         return result;
     } catch (const Json::exception&) {

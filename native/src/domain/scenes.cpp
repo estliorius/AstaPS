@@ -184,7 +184,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     const auto& scene = scenes.at(id);
     fields(scene, {"name", "spawn", "radius", "maxStep", "entities"},
            {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear", "onFieldClear",
-            "onReaction", "onCoop", "onDeal", "onDevice", "onArrive", "obstacles", "navVersion"});
+            "onReaction", "onCoop", "onRaid", "onDeal", "onDevice", "onArrive", "obstacles", "navVersion"});
     text(scene.at("name"), 64);
     const collision::Obstacles obstacles(scene);
     obstacles.require_free(scene.at("spawn"));
@@ -250,6 +250,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
             identifier(source);
             if (!sources.contains(source)) throw Error("UNKNOWN_EVENT_SOURCE");
             const auto& spec = sources.at(source);
+            if (hook.signal == "raid.perfect" && !spec.contains("raid")) throw Error("UNKNOWN_EVENT_SOURCE");
             if (hook.signal == "dungeon.coop" && !spec.contains("coop")) throw Error("UNKNOWN_EVENT_SOURCE");
             if (hook.signal == "transit.arrive") {
                 bool found = false;

@@ -32,6 +32,9 @@ public:
     // Stage a bounded series of player actions on one private snapshot. The
     // caller may project/encode the result before committing. Dropping the
     // transaction or failing any action leaves the persisted snapshot intact.
+    // Prices and random outcomes are disclosed only by an individual commit.
+    static bool requires_single_commit(std::string_view action) noexcept;
+
     class Transaction {
     public:
         Transaction(Players& players, std::int32_t uid, std::int64_t revision);
@@ -52,6 +55,7 @@ public:
         std::int64_t now_;
         std::size_t count_ = 0;
         bool closed_ = false;
+        bool single_commit_ = false;
         bool needs_idle_room_ = false;
     };
 

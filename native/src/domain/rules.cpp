@@ -1,4 +1,6 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/draws.hpp>
+#include <io/xiaohua/domain/exchange.hpp>
 #include <io/xiaohua/domain/transit.hpp>
 #include <io/xiaohua/domain/reclamation.hpp>
 #include <io/xiaohua/domain/estates.hpp>
@@ -82,6 +84,8 @@ constexpr Section sections[] = {
     {"estates", estates::validate, estates::catalog},
     {"reclamation", reclamation::validate, reclamation::catalog},
     {"transit", transit::validate, transit::catalog},
+    {"exchange", exchange::validate, exchange::catalog},
+    {"draws", draws::validate, draws::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -137,9 +141,11 @@ constexpr Route routes[] = {
     {"craft", apply<economy::apply>},
     {"daily", apply<economy::apply>},
     {"devices", emit<devices::apply>},
+    {"draws", apply<draws::apply>},
     {"dungeon", [](const Action& a) { return dungeons::apply(a.state, a.name, a.args, a.rules); }},
     {"equipment", apply<equipment::apply>},
     {"estates", apply<estates::apply>},
+    {"exchange", emit<exchange::apply>},
     {"expedition", [](const Action& a) { return expeditions::apply(a.state, a.name, a.args, a.rules, a.now); }},
     {"facilities", emit<facilities::apply>},
     {"field", emit<field::apply>},
@@ -276,6 +282,7 @@ void Rules::clear_dungeon(Json& state, std::int32_t id, const Json& definition, 
                           std::int64_t attempt, std::int32_t turns, std::int64_t now) const {
     dungeons::settle(state, id, definition, room_id, attempt, turns, data_, now);
     Signals signals{{"dungeon.clear", id}};
+    if (definition.value("earnedRaid", false)) signals.push_back({"raid.perfect", id});
     if (definition.contains("earnedCoopPoint")) signals.push_back({"dungeon.coop", id});
     progress(state, {}, Json::object(), data_, now, signals);
 }

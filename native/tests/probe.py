@@ -395,6 +395,95 @@ class Probe(unittest.TestCase):
             self.assertEqual(app.cli("player", "show", "7001"), before)
         self.assert_no_sessions()
 
+    def test_free_draws(self):
+        app = self.app
+        app.seed_demo()
+        app.config["native"]["localKcp"] = True
+        app.save()
+        with app.running():
+            events = self.script(
+                "draws.list\ndraws.history 931\ndraws.wish 93 931 9301\ndraws.open 93 931\n"
+                "draws.wish 93 931 9301\ndraws.list\ndraws.pull 93 931 3 3\ndraws.pull 93 931 3 3\n"
+                "draws.pull 93 931 4 4\ndraws.history 931\ndraws.list\ndraws.wish 93 931 0\n",
+                edition="OS", transport="kcp")
+            first = events[1]
+            self.assertEqual((first["request"], first["packets"]), ("GetGachaInfoReq", 2))
+            self.assertTrue(first["draws"]["free"])
+            self.assertEqual(first["draws"]["sequence"], 1)
+            spec = first["draws"]["schedules"][0]
+            self.assertEqual((spec["type"], spec["id"], spec["left"]), (93, 931, 3))
+            self.assertEqual(spec["cards"], [9301, 9302, 9303])
+            self.assertEqual(events[2]["error"], "DRAW_ALBUM_EMPTY")
+            self.assertEqual(events[3]["error"], "DRAW_WISH_CLOSED")
+            self.assertTrue(events[4]["draws"]["opened"])
+            self.assertEqual(events[5]["draws"]["wishId"], 9301)
+            self.assertEqual(events[6]["draws"]["sequence"], 3)
+            album = events[7]["draws"]
+            self.assertEqual((album["sequence"], album["total"]), (4, 3))
+            self.assertGreaterEqual(album["owned"]["9301"], 1)
+            self.assertEqual(sum(album["owned"].values()), 3)
+            self.assertEqual([row["slot"] for row in album["results"]], [1, 2, 3])
+            for row in album["results"]:
+                self.assertEqual(row["sequence"], 3)
+                self.assertIn(row["itemId"], spec["cards"])
+                self.assertEqual(row["items"], {"109": 2 if row["isNew"] else 1})
+            self.assertEqual(events[8]["error"], "DRAW_STALE")
+            self.assertEqual(events[9]["error"], "LIMIT_REACHED")
+            self.assertEqual(events[10]["draws"], album)
+            self.assertEqual(events[11]["draws"]["sequence"], 4)
+            self.assertEqual(events[11]["version"], events[7]["version"])
+            self.assertEqual(events[12]["draws"]["wishId"], 0)
+        with app.running():
+            replay = self.script("draws.history 931\ndraws.pull 93 931 1 3\n")
+            self.assertEqual(replay[1]["draws"]["results"], album["results"])
+            self.assertEqual(replay[2]["error"], "DRAW_STALE")
+        self.assert_no_sessions()
+
+    def test_exchange_goods_and_return(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            events = self.script(
+                "exchange.list\ndaily.claim\nexchange.buy 911 2 1 0\nexchange.buy 911 2 1 0\n"
+                "exchange.buy 912 1 1 0\nexchange.refill\nexchange.buy 912 1 1 0\nexchange.list 911\n"
+                "exchange.claim 91 1\nexchange.buy 911 1 2 2\n")
+        shop = events[1]["exchange"]
+        self.assertEqual((shop["version"], shop["savedEnergy"], shop["capacity"], shop["seconds"]), (1, 2, 6, 300))
+        self.assertEqual(shop["refillCost"], {"101": 2})
+        self.assertEqual([r["id"] for r in shop["goods"]], [911, 912])
+        self.assertEqual(shop["goods"][0]["cost"], {"101": 1})
+        self.assertEqual(shop["goods"][0]["items"], {"109": 1})
+        self.assertEqual(events[3]["exchange"]["purchased"], 2)
+        self.assertEqual(events[3]["exchange"]["savedEnergy"], 0)
+        self.assertEqual(events[4]["error"], "EXCHANGE_STALE")
+        self.assertEqual(events[5]["error"], "EXCHANGE_ENERGY")
+        self.assertEqual(events[5]["version"], events[3]["version"])
+        self.assertTrue(events[6]["exchange"]["refilled"])
+        self.assertEqual(events[6]["exchange"]["savedEnergy"], 4)
+        self.assertEqual(events[7]["exchange"]["savedEnergy"], 2)
+        self.assertEqual([r["purchased"] for r in events[8]["exchange"]["goods"]], [1])
+        self.assertEqual(events[9]["error"], "EXCHANGE_MISSION")
+        self.assertEqual(events[10]["error"], "EXCHANGE_STALE")
+        # Move only the disposable offline fixture's last visit back four
+        # days. The server still creates the mission and computes all credit.
+        with closing(sqlite3.connect(app.root / "astaps.sqlite3")) as db, db:
+            state = json.loads(db.execute("SELECT state FROM players WHERE uid=7001").fetchone()[0])
+            record = state["exchange"]
+            record["lastAt"] -= 4 * 86400
+            record["recoveredAt"] = record["lastAt"]
+            record["daily"]["period"] -= 4
+            db.execute("UPDATE players SET state=? WHERE uid=7001", (json.dumps(state),))
+        with app.running():
+            second = self.script("exchange.buy 911 2 1 2\nexchange.list\n")
+            task = second[2]["exchange"]["returning"]
+            self.assertEqual((task["missionId"], task["count"], task["target"]), (91, 2, 2))
+            command = f"exchange.claim 91 {task['startAt']}\n"
+            claim = self.script(command + command)
+            self.assertTrue(claim[1]["exchange"]["returning"]["claimed"])
+            self.assertEqual(claim[2]["error"], "EXCHANGE_CLAIMED")
+            self.assertEqual(claim[1]["version"], claim[2]["version"])
+        self.assert_no_sessions()
+
     def test_map_and_transit(self):
         app = self.app
         app.seed_demo()
@@ -553,7 +642,10 @@ class Probe(unittest.TestCase):
             events = self.script(f"give 7001 101 999\nstart 1 extra\nclaim -1\nfield.skill burst 111 123\n"
                                  f"{app.password}\nquit\n")
             self.assertEqual([event["error"] for event in events[1:-1]], ["INVALID_COMMAND"] * 5)
-            denied = ["quest.progress 1 99", "objective.submit 301 0", "story.spawn 4 1",
+            denied = ["draws.open 93", "draws.pull 93 931 0 1", "draws.pull 93 931 11 1", "draws.pull 93 931 1",
+                      "draws.pull 93 931 1 1 9301", "draws.history 0", "draws.list 7001", "draws.wish 93 931 -1",
+                      "exchange.list -1", "exchange.buy 911 1 1", "exchange.buy 911 1 1 -1", "exchange.refill 99",
+                      "exchange.claim 91 4294967296", "exchange.claim 91 1 7001", "quest.progress 1 99", "objective.submit 301 0", "story.spawn 4 1",
                       "story.deliver 3 1 101 1 101 2", "story.deliver 3 1 101", "trials.turn guard 1",
                       "field.focus update 0 0", "field.lock -1", "field.move -0 1", "field.move 1.0 0",
                       "field.invoke 6 1 111", "field.prepare 1 strike", "field.change 1 2 3 4 5",

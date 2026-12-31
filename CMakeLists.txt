@@ -213,8 +213,12 @@ astaps_module(reclamation native/src/domain/reclamation.cpp)
 target_link_libraries(astaps_reclamation PUBLIC io::xiaohua::gear io::xiaohua::equipment io::xiaohua::economy)
 astaps_module(transit native/src/domain/transit.cpp)
 target_link_libraries(astaps_transit PUBLIC io::xiaohua::facilities io::xiaohua::devices)
+astaps_module(exchange native/src/domain/exchange.cpp)
+target_link_libraries(astaps_exchange PUBLIC io::xiaohua::economy)
+astaps_module(draws native/src/domain/draws.cpp)
+target_link_libraries(astaps_draws PUBLIC io::xiaohua::economy PRIVATE OpenSSL::Crypto)
 astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
-    native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
+    native/src/domain/dungeons.cpp native/src/domain/raid.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
     PRIVATE io::xiaohua::world io::xiaohua::economy io::xiaohua::production
             io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile io::xiaohua::markers
@@ -240,6 +244,8 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::estates
             io::xiaohua::reclamation
             io::xiaohua::transit
+            io::xiaohua::exchange
+            io::xiaohua::draws
             io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
@@ -310,6 +316,8 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/estates.cpp
     native/src/protocol/reclamation.cpp
     native/src/protocol/transit.cpp
+    native/src/protocol/exchange.cpp
+    native/src/protocol/draws.cpp
     native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
@@ -318,7 +326,8 @@ target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua
 target_link_libraries(astaps_server PRIVATE io::xiaohua::assets io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
 astaps_module(client native/src/client/session.cpp native/src/client/play.cpp
-    native/src/client/play_scene.cpp native/src/client/play_rooms.cpp native/src/client/play_map.cpp)
+    native/src/client/play_scene.cpp native/src/client/play_rooms.cpp native/src/client/play_map.cpp
+    native/src/client/play_collect.cpp)
 target_link_libraries(astaps_client PUBLIC io::xiaohua::protocol
     PRIVATE io::xiaohua::kcp io::xiaohua::support io::xiaohua::transport)
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
@@ -342,7 +351,7 @@ install(DIRECTORY native/examples/ DESTINATION ${CMAKE_INSTALL_DATADIR}/io.xiaoh
 astaps_test(tables LibArchive::LibArchive)
 astaps_test(migration)
 astaps_test(dispatcher Threads::Threads)
-astaps_suite(connection io::xiaohua::dispatcher)
+astaps_suite(connection io::xiaohua::dispatcher SQLite::SQLite3 Threads::Threads)
 astaps_suite(play_scene io::xiaohua::client)
 astaps_suite(bundle_packets io::xiaohua::dispatcher OpenSSL::Crypto)
 astaps_suite(rooms io::xiaohua::players io::xiaohua::social SQLite::SQLite3 Threads::Threads)
@@ -393,10 +402,15 @@ astaps_suite(reclamation_packets io::xiaohua::dispatcher)
 astaps_suite(transit io::xiaohua::transit io::xiaohua::players)
 astaps_suite(transit_packets io::xiaohua::dispatcher)
 astaps_suite(transit_story io::xiaohua::players)
+astaps_suite(exchange io::xiaohua::exchange)
+astaps_suite(exchange_packets io::xiaohua::dispatcher)
+astaps_suite(draws io::xiaohua::draws)
+astaps_suite(draws_packets io::xiaohua::dispatcher Threads::Threads)
 astaps_suite(areas io::xiaohua::dispatcher)
 astaps_suite(investigation_packets io::xiaohua::dispatcher)
 astaps_suite(coop io::xiaohua::dispatcher)
 astaps_suite(room_admission io::xiaohua::dispatcher Threads::Threads)
+astaps_suite(raid io::xiaohua::players Threads::Threads)
 astaps_suite(coop_points io::xiaohua::players Threads::Threads)
 astaps_suite(tower_packets io::xiaohua::dispatcher)
 astaps_suite(gear_packets io::xiaohua::dispatcher)

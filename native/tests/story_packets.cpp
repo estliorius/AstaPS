@@ -56,8 +56,8 @@ int main() {
     require(f.send(gates, request).at("_lacking_resource_info").at("_focused_parent_quest_id_list") == Json::array({1}));
     const auto available = f.send(data).at("_anecdote_info_list");
     require(available.front().at("state") == 1 && available.at(1).value("state", 0) == 0);
-    require(available.size() == 8 && available.at(4).at("id") == 6 && available.at(4).at("state") == 1);
-    require(available.back().at("id") == 9 && available.back().at("state") == 1);
+    require(available.size() == 9 && available.at(4).at("id") == 6 && available.at(4).at("state") == 1);
+    require(available.back().at("id") == 10 && available.back().at("state") == 1);
     f.denied(start, empty, "MISSING_FIELD");
     f.denied(start, third, "PREREQUISITE_NOT_MET");
     f.denied(gates, {{"quest_id", 404}}, "UNKNOWN_STORY");

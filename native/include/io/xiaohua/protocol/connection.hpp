@@ -3,6 +3,7 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <span>
 
@@ -27,7 +28,11 @@ class Connections {
 public:
     using Clock = std::chrono::steady_clock;
     using Json = nlohmann::json;
+    // Live servers supply a read-only authority shared by dispatch and game
+    // nodes. It must not re-enter Connections or retain the borrowed token.
+    using CurrentSession = std::function<bool(Access)>;
     explicit Connections(Json discovery, std::size_t capacity = 4096);
+    Connections(Json discovery, CurrentSession current, std::size_t capacity = 4096);
     ~Connections();
     Connections(const Connections&) = delete;
     Connections& operator=(const Connections&) = delete;

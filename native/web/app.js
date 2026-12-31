@@ -103,6 +103,10 @@
     REVIVE_NOT_BOUND: "需要先绑定本关复活点。", REVIVE_ALREADY_BOUND: "已绑定本关复活点。",
     REVIVE_POINT_MISMATCH: "复活点已变化，请同步房间。", RELAY_REQUIRED: "请先激活团队中继。",
     RELAY_ALREADY_ACTIVE: "团队中继已激活。", RELAY_POINT_MISMATCH: "中继点已变化，请同步房间。",
+    RAID_UNAVAILABLE: "本副本没有队伍解谜。", RAID_NOT_READY: "当前没有待解谜题。",
+    RAID_STEP_CHANGED: "题目已变化，请同步房间。", RAID_NOT_EXPIRED: "答题时间尚未结束。",
+    RAID_EXPIRED: "答题已超时，请结算。", RAID_ALREADY_ALIGNED: "本轮已提交位置。",
+    RAID_PENDING: "请先完成本轮队伍解谜。",
     PUBLIC_MATCH_COOLDOWN: "公开组队仍在冷却，可通过私密邀请或单人进入。",
     RESCUE_ALREADY_REQUESTED: "已发出呼救。", RESCUE_UNAVAILABLE: "本次没有剩余救援机会。",
     PLAYER_NOT_DOWN: "角色仍在战斗中。", PLAYER_DOWN: "角色已倒下。", RESCUE_EXPIRED: "自救时间已过。",
@@ -125,6 +129,17 @@
     VEHICLE_EXISTS: "请先收回已有轨车。", UNKNOWN_VEHICLE: "轨车已变更，请刷新。",
     STALE_VEHICLE: "轨车线路已变更，请收回后重新召唤。", NOT_ABOARD: "请先登车。",
     SAME_STATION: "请选择其他站点。", VEHICLE_COOLDOWN: "请等待轨车再次发车。",
+    DRAWS_DISABLED: "本服暂无每日藏品。", DRAW_CLOSED: "本期藏品册未开放。",
+    DRAW_STALE: "收藏记录已更新，请刷新。", DRAW_ALREADY_OPEN: "心愿栏已开通。",
+    DRAW_WISH_CLOSED: "请先开通心愿栏。", DRAW_WISH_UNCHANGED: "请选择不同的心愿。",
+    UNKNOWN_CARD: "未找到此藏品。", UNKNOWN_SCHEDULE: "本期藏品册不存在。",
+    DRAW_UNAVAILABLE: "暂时无法领取藏品。", DRAW_RULES_CHANGED: "本期藏品规则已变化，请联系管理者。",
+    EXCHANGE_DISABLED: "本服暂未开放限时集市。", EXCHANGE_CLOSED: "摊位当前未开放。",
+    EXCHANGE_STALE: "商品或购买记录已变化，请先刷新。", EXCHANGE_ENERGY: "集市体力不足。",
+    EXCHANGE_FULL: "补充体力会超过上限。", EXCHANGE_SOLD_OUT: "商品库存不足。",
+    EXCHANGE_MISSION: "回归任务已变更或过期。", EXCHANGE_NOT_READY: "购买数量未达到回归任务要求。",
+    EXCHANGE_CLAIMED: "回归奖励已领取。", UNKNOWN_OFFER: "商品已变更，请刷新。",
+    UNKNOWN_SHOP: "当前摊位不存在或暂不可用。",
     RECLAMATION_DISABLED: "本服暂未开放饰品回收。", RECLAMATION_LIMIT: "本期回收操作次数不足。",
     RECLAMATION_SCHEDULE: "活动已更新，请刷新。", RECLAMATION_CREDIT_LIMIT: "可用积分将超出上限。",
     INSUFFICIENT_CREDIT: "积分不足，请先供货。", UNKNOWN_RECLAMATION_RECIPE: "定制配方已变更，请刷新。",
@@ -643,6 +658,173 @@
     return content;
   }
 
+  function collections(state, updates) {
+    const config = catalog.draws, schedules = entries(config?.schedules);
+    if (!schedules.length) return null;
+    const saved = state.draws || {};
+    const box = make("details", "panel guide", make("summary", "", "每日藏品"));
+    box.id = "draws";
+    box.open = !!$(box.id)?.open;
+    const pick = adventurePicker("album", "选择藏品册", schedules.map(([id, def]) => [id, def.name]));
+    const scheduleId = +pick.value, def = config.schedules[scheduleId];
+    const album = saved.albums?.[scheduleId] || {}, cards = entries(def.cards);
+    const stale = album.terms && JSON.stringify(album.terms) !== JSON.stringify(def);
+    const submit = (type, data, note) => explore("draws." + type,
+      {type: def.type, scheduleId, ...data}, note, box.id);
+    const progress = info("已收藏 " + entries(album.owned).length + " / " + cards.length + " 种",
+      when(def.startsAt) + " 至 " + when(def.endsAt));
+    const quota = small("");
+    progress.append(quota);
+    box.append(label("选择藏品册", pick), progress, text("免费领取。每日 04:00（东八区）重置次数。首次获得每种藏品可得 " +
+      items(def.discover) + "，重复获得可得 " + items(def.duplicate) + "。领取前请为每次可能获得的奖励预留背包空间。"));
+    const weight = cards.reduce((sum, [, card]) => sum + card.weight, 0);
+    const albumGrid = div("items");
+    for (const [id, card] of cards) albumGrid.append(div("item", make("strong", "", card.name),
+      small("已获 " + (album.owned?.[id] || 0) + " 次"),
+      small("基础概率 " + card.weight + " / " + weight)));
+    box.append(albumGrid);
+    const wishId = album.wishId || 0, misses = album.progress || 0;
+    const wishInfo = info(wishId ? "心愿 · " + (def.cards[wishId]?.name || "#" + wishId) : "尚未设置心愿",
+      def.guarantee === 1 ? "设置心愿后每次领取都会获得该藏品。" :
+        "设置心愿不会改变基础概率。连续 " + (def.guarantee - 1) + " 次未获得心愿藏品，下一次必定获得。更换或取消心愿会清零进度。");
+    if (wishId) wishInfo.append(small("已连续 " + misses + " 次未获得 · 最多再领 " + (def.guarantee - misses) + " 次可获得。"));
+    const wish = select("心愿藏品", [[0, "取消心愿"], ...cards.map(([id, card]) => [id, card.name])]);
+    wish.value = String(wishId);
+    const apply = button(album.opened ? "保存心愿" : "开通心愿栏", () => {
+      if (!album.opened) return submit("open", {}, "心愿栏已开通");
+      if (misses && !confirm("会清空当前 " + misses + " 次未获得记录，确定修改心愿吗？")) return;
+      return submit("wish", {itemId: +wish.value}, +wish.value ? "心愿已保存" : "心愿已取消");
+    });
+    box.append(album.opened ? row(wishInfo, wish, apply) : row(wishInfo, apply));
+    const count = integerField("领取藏品次数", 1, 1, 10);
+    const pull = button("免费领取藏品", () => {
+      if (!count.reportValidity()) return;
+      const n = count.valueAsNumber;
+      if (n > 1 && !confirm("使用今天的 " + n + " 次免费次数，领取 " + def.name + " 藏品吗？")) return;
+      return submit("pull", {count: n, sequence: saved.sequence ?? 1}, "藏品与奖励已入账");
+    });
+    const remaining = small("");
+    box.append(row(remaining, label("次数", count), pull));
+    function update() {
+      const daily = saved.daily?.period === Math.floor((now() + 14400) / 86400) ? saved.daily : {};
+      const total = Math.max(0, config.dailyLimit - (daily.count || 0));
+      const here = Math.max(0, def.dailyLimit - (daily.bySchedule?.[scheduleId] || 0));
+      const allowed = Math.min(total, here, 10);
+      const reason = stale ? "本期规则已变更，请联系管理者" : now() < def.startsAt ? "尚未开放" : now() >= def.endsAt ? "已结束" : "";
+      quota.textContent = "今日剩余 " + total + " 次 · 本册剩余 " + here + " 次";
+      remaining.textContent = reason || (allowed ? "本次最多领取 " + allowed + " 份" : "今日次数已用完");
+      count.max = String(allowed);
+      wish.disabled = !!reason;
+      apply.disabled = !!reason || (!!album.opened && +wish.value === wishId);
+      count.disabled = pull.disabled = !!reason || !allowed;
+    }
+    wish.addEventListener("change", update);
+    updates.push(update);
+    const history = (saved.history || []).filter(h => h.scheduleId === scheduleId).reverse();
+    if (history.length) {
+      const describe = h => info(h.name + (h.isNew ? " · 新藏品" : " · 重复") + (h.guaranteed ? " · 心愿保底" : ""),
+        when(h.at) + " · " + items(h.items));
+      box.append(make("h3", "", "最近领取"), describe(history[0]));
+      if (history.length > 1) box.append(make("details", "", make("summary", "", "本册更早领取记录"),
+        ...history.slice(1).map(describe)));
+    }
+    return box;
+  }
+
+  function marketplace(state, updates) {
+    const cfg = catalog.exchange;
+    if (!cfg?.energy) return null;
+    const record = state.exchange || {}, energy = cfg.energy;
+    const sheets = entries(cfg.shops).flatMap(([shopId, shop]) => entries(shop.sheets).map(([id, sheet]) =>
+      [shopId + "/" + id, shop.name + " · " + sheet.name, sheet]));
+    if (!sheets.length) return null;
+    const box = make("details", "panel guide", make("summary", "", "限时集市"));
+    box.id = "exchange";
+    box.open = !!$(box.id)?.open;
+    const active = sheet => now() >= sheet.startsAt && now() < sheet.endsAt;
+    const stale = record.version > cfg.version;
+    const goodsList = entries(cfg.goods);
+    const daily = () => record.daily?.period === Math.floor((now() + 14400) / 86400) ? record.daily : {};
+    const recovered = () => Math.max(0, now() - (record.recoveredAt ?? now()));
+    const balance = () => Math.min(energy.capacity, (record.energy ?? energy.initial) + Math.floor(recovered() / energy.seconds));
+    const cost = (bundle, count) => items(Object.fromEntries(entries(bundle).map(([id, n]) => [id, n * count])));
+    const enough = (bundle, count) => entries(bundle).every(([id, n]) => (state.inventory[id] || 0) >= n * count);
+    const act = (verb, args, note) => explore("exchange." + verb, args, note, box.id);
+    const status = info("集市体力", "每 " + energy.seconds + " 秒恢复 1 点。每日 04:00（东八区）重置限购与补给。");
+    const detail = small("");
+    status.append(detail);
+    const refill = button("补充集市体力", () => {
+      if (confirm("消耗 " + items(energy.cost) + " 补充 " + energy.pack + " 点体力吗？每日限一次。"))
+        return act("refill", {}, "已补充集市体力");
+    });
+    updates.push(() => {
+      const current = balance();
+      status.firstElementChild.textContent = "集市体力 " + current + " / " + energy.capacity +
+        (current < energy.capacity && record.recoveredAt != null ? " · " + (energy.seconds - recovered() % energy.seconds) + " 秒后恢复 1 点" : "");
+      const listed = goodsList.filter(([, goods]) => active(cfg.shops[goods.shopType].sheets[goods.sheetId]));
+      const inStock = listed.some(([id, goods]) => (record.stock?.[id] || 0) < goods.stock);
+      const blocked = stale ? "请先刷新交易记录" : daily().refilled ? "今天已补充" :
+        !listed.length ? "集市未开放" : !inStock ? "商品均已售罄" :
+        current + energy.pack > energy.capacity ? "补充后会超过上限" : !enough(energy.cost, 1) ? "材料不足" : "";
+      detail.textContent = "补充 " + energy.pack + " 点需 " + items(energy.cost) + (blocked ? " · " + blocked : "");
+      refill.disabled = !!blocked;
+    });
+    box.append(row(status, refill));
+    const mission = record.returning;
+    if (mission) {
+      const {startAt, missionId, target, count, endsAt} = mission;
+      const reward = info("回归任务 · 购买 " + count + " / " + target + " 件", items(mission.items));
+      const note = small("");
+      reward.append(note);
+      const claim = button("领取回归奖励", () => act("claim", {missionId, startAt}, "回归奖励已领取"));
+      updates.push(() => {
+        const valid = !stale && mission.version === cfg.version && cfg.returning?.missionId === missionId &&
+          cfg.returning.target === target && JSON.stringify(cfg.returning.items) === JSON.stringify(mission.items) &&
+          startAt <= now() && now() < endsAt;
+        note.textContent = mission.claimed ? "已领取" : valid ? "截止 " + when(endsAt) : "任务已失效";
+        claim.disabled = !valid || mission.claimed || count < target;
+      });
+      box.append(row(reward, claim));
+    }
+    const selectSheet = adventurePicker("marketSheet", "集市摊位", sheets);
+    const sheet = sheets.find(([id]) => id === selectSheet.value)[2];
+    const [shopId, sheetId] = selectSheet.value.split("/").map(Number);
+    box.append(label("集市摊位", selectSheet), small(when(sheet.startsAt) + " 至 " + when(sheet.endsAt)));
+    const stock = goodsList.filter(([, g]) => g.shopType === shopId && g.sheetId === sheetId);
+    list(box, stock, ([id, goods]) => {
+      const purchased = record.stock?.[id] ?? 0;
+      const remaining = Math.max(0, goods.stock - purchased);
+      const count = integerField(goods.name + "购买数量", 1, 1, 10000);
+      const title = info(goods.name, "");
+      const totals = title.lastElementChild, limit = small("");
+      title.append(limit);
+      const purchase = button("购买" + goods.name, () => {
+        update();
+        if (purchase.disabled || !count.reportValidity()) return;
+        const n = count.valueAsNumber;
+        if (confirm("消耗 " + n * goods.energy + " 点体力、" + cost(goods.cost, n) + " 获得 " + cost(goods.items, n) + " 吗？"))
+          return act("buy", {version: cfg.version, goodsId: +id, count: n, purchased}, "集市商品已入包");
+      });
+      function update() {
+        const today = Math.max(0, goods.dailyLimit - (daily().bought?.[id] || 0));
+        const available = Math.min(10000, remaining, today);
+        count.max = String(available);
+        const n = count.validity.valid ? count.valueAsNumber : 1;
+        const problem = stale ? "请先刷新交易记录" : !active(sheet) ? "当前未开放" : !available ? "已售罄或达到今日限额" :
+          goods.energy * n > balance() ? "体力不足" : !enough(goods.cost, n) ? "材料不足" : "";
+        totals.textContent = "消耗 " + n * goods.energy + " 点体力、" + cost(goods.cost, n) +
+          " · 获得 " + cost(goods.items, n);
+        limit.textContent = "剩余 " + remaining + " 件 · 今日还可购买 " + today + " 件" + (problem ? " · " + problem : "");
+        purchase.disabled = !!problem;
+      }
+      count.addEventListener("input", update);
+      updates.push(update);
+      update();
+      return row(title, label("数量", count), purchase);
+    }, "本摊位暂无商品。");
+    return box;
+  }
+
   function inventory(state) {
     const econ = catalog.economy;
     const grid = list(div("items"), entries(state.inventory), ([id, count]) =>
@@ -697,11 +879,21 @@
     }));
     const work = processing(state);
     if (work) result.push(work);
-    if (catalog.supplies?.recipes) result.push(...supplies(state));
+    const updates = [];
+    const market = marketplace(state, updates);
+    if (market) result.push(market);
+    const album = collections(state, updates);
+    if (album) result.push(album);
+    if (catalog.supplies?.recipes) result.push(...supplies(state, updates));
+    if (updates.length) {
+      const tick = () => updates.forEach(update => update());
+      tick();
+      clockTimer = setInterval(tick, 1000);
+    }
     return result;
   }
 
-  function supplies(state) {
+  function supplies(state, updates) {
     const {recipes, meals, dailyLimit} = catalog.supplies;
     const saved = state.supplies || {};
     const bag = state.inventory;
@@ -757,8 +949,7 @@
       progress.textContent = "今日已用 " + used + " / " + dailyLimit + (left > 0 ? " · 冷却 " + left + " 秒" : "");
       for (const [control, id] of useButtons) control.disabled = !bag[id] || left > 0 || used >= dailyLimit;
     };
-    update();
-    clockTimer = setInterval(update, 1000);
+    updates.push(update);
 
     const available = entries(meals).filter(([id]) => bag[id]).map(([id, meal]) => [id, meal.name + " × " + bag[id]]);
     const slots = Array.from({length: 4}, (_, i) => {
@@ -1112,6 +1303,19 @@
     const id = String(stage.id);
     const scenes = catalog.scenes || {};
     if (stage.signal === "story.claim") return button("查看故事", () => navigateAdventure({mode: "map", story: id}));
+    if (stage.signal === "exchange.buy") {
+      const goods = catalog.exchange?.goods?.[id];
+      if (!goods) return small("当前商品暂不可用，请刷新。");
+      return button("前往集市购买" + goods.name, async () => {
+        journey.marketSheet = goods.shopType + "/" + goods.sheetId;
+        await open("inventory");
+        const market = $("exchange");
+        if (market) {
+          market.open = true;
+          market.querySelector("summary").focus();
+        }
+      });
+    }
     if (stage.signal === "transit.arrive") {
       const routes = catalog.transit;
       const match = entries(routes?.tracks).find(([, track]) => track.stations.includes(+id));
@@ -1169,7 +1373,7 @@
       return button("查看地图", () => navigateAdventure({mode: "map"}));
     }
     const dest = {"daily.claim": "overview", "achievement.claim": "goals", "quest.claim": "goals",
-      "shop.buy": "inventory", "item.use": "inventory", craft: "inventory", "dungeon.clear": "dungeons", "dungeon.coop": "dungeons"}[stage.signal];
+      "shop.buy": "inventory", "item.use": "inventory", craft: "inventory", "dungeon.clear": "dungeons", "dungeon.coop": "dungeons", "raid.perfect": "dungeons"}[stage.signal];
     return names[dest] ? button("前往" + names[dest], () => {
       if (dest === "dungeons") journey.dungeon = id;
       return open(dest);
@@ -1516,7 +1720,7 @@
       const spec = catalog.facilities?.vehicles?.[id];
       if (!spec) continue;
       const current = vehicle?.vehicleId === +id;
-      const details = info(layer.name + " · " + spec.name, track.stations.map(name).join(" → "));
+      const details = info(layer.name === spec.name ? layer.name : layer.name + " · " + spec.name, track.stations.map(name).join(" → "));
       const controls = [];
       const wait = small("");
       if (current && vehicle.aboard) {
@@ -2918,6 +3122,7 @@
       const levels = [def, ...def.nextStages].map(stage => catalog.combat.encounters[stage.encounterId].name);
       preview.append(small("共 " + levels.length + " 关 · " + levels.join(" → ")));
     } else if (encounter) preview.append(small("共 " + encounter.waves.length + " 波敌人 · 限 " + encounter.turnLimit + " 回合"));
+    if (def.raid?.steps) preview.append(small("共 " + def.raid.steps.length + " 道队伍谜题。全员在场并全部答对可达成完美通关。"));
     if (def.coop) preview.append(small("协作点 #" + def.coop.pointId + " · 需要 " + def.coop.required +
       " 人行动 · 参与者额外奖励 " + items(def.coop.rewards)));
     if (def.revive) preview.append(small("每人可复活 " + def.revive.perPlayer + " 次，每关需要重新绑定。"));
@@ -3228,6 +3433,58 @@
     return panel;
   }
 
+  function raidPanel(room) {
+    const {count, cleared, prompt, effect, last} = room.raid;
+    const pane = panel("队伍解谜 · 已通过 " + cleared + " / " + count);
+    pane.id = prompt ? "room-fight" : "raid-report";
+    pane.tabIndex = -1;
+    if (room.raid.fullTeam === false) pane.append(small("部分队员缺席答题，本次无法达成完美通关。"));
+    if (last) pane.append(small("第 " + last.step + " 次解谜 · " + (last.won ? "成功" : last.timeout ? "超时" : "未通过")));
+    if (effect?.turnsLeft) {
+      const exposed = effect.kind === "exposed";
+      pane.append(row(info(exposed ? "破绽" : "重压", exposed ?
+        "造成伤害提高 50%，受到伤害降低 25%。" : "受到伤害提高 50%。"),
+        tag("剩余 " + effect.turnsLeft + " 回合")));
+    }
+    if (!prompt || room.phase !== "active") return pane;
+    const {step, required, choices, deadline} = prompt;
+    const spread = prompt.kind === "spread";
+    const timer = tag("");
+    timer.setAttribute("role", "timer");
+    const title = info("第 " + step + " 次 · " + (spread ? "分散" : "集中"), spread ?
+      "每人选不同的位置。可以在队伍消息中先商量。" : "全员选择位置 " + prompt.target + "。");
+    title.append(small("解谜期间暂停战斗操作，可继续发送队伍消息。"));
+    pane.append(row(title, timer));
+    const status = div("tools");
+    for (const uid of required) {
+      const selected = choices[uid];
+      status.append(tag((uid === player.uid ? "我" : "UID " + uid) + (selected ? " · 位置 " + selected : " · 尚未选择")));
+    }
+    const controls = div("tools");
+    if (required.includes(player.uid) && !choices[player.uid]) {
+      for (let slot = 1; slot <= 4; slot++) {
+        const conflict = spread ? Object.values(choices).includes(slot) : slot !== prompt.target;
+        const select = button("选择位置 " + slot, () => {
+          if (conflict && !confirm("这个位置不符合本轮要求，可能导致全队失败。确定继续吗？")) return;
+          return roomAction("align", {step, slot}, "已提交位置");
+        }, conflict ? "quiet" : "");
+        select.id = "raid-slot-" + slot;
+        controls.append(select);
+      }
+    } else controls.append(small("正在等待队友选择。"));
+    const resolve = button("结算解谜超时", () => roomAction("resolve", {step}, "本轮解谜已结算"));
+    const tick = () => {
+      const left = deadline - now();
+      timer.textContent = left > 0 ? "剩余 " + left + " 秒" : "时间已到";
+      controls.hidden = left <= 0;
+      resolve.hidden = left > 0;
+    };
+    tick();
+    queueTimer = setInterval(tick, 1000);
+    pane.append(status, controls, resolve);
+    return pane;
+  }
+
   function roomPage(room, avatars) {
     const def = catalog.dungeons?.[room.dungeonId];
     const labels = {lobby: "集结中", active: "挑战中", cleared: "副本通关", defeat: "挑战失败", abandoned: "已中止"};
@@ -3249,8 +3506,8 @@
     const self = room.members.find(member => member.uid === player.uid);
     const actor = room.fight?.members.find(member => member.avatarId === player.uid);
     const revive = self?.reviveBound && self.revivesLeft > 0;
-    if (actor?.hp === 0 && (active || (room.phase === "defeat" && room.rescueUntil > now())) &&
-        (revive || (active && room.coop?.rescuesLeft))) {
+    if (!room.raid?.prompt && actor?.hp === 0 && (active || (room.phase === "defeat" && room.rescueUntil > now())) &&
+        (revive || (active && room.coop?.startedBy && room.coop.rescuesLeft))) {
       const help = button("发出呼救", () => roomAction("callRescue", {}, "已发出呼救，不改变当前回合"));
       if (self.rescueRequestedAt != null) top.append(tag("已发出呼救"));
       else top.append(help);
@@ -3260,6 +3517,13 @@
     }
     if (room.stageCount > 1 && room.phase !== "lobby") {
       heading.append(small("第 " + room.stageIndex + " / " + room.stageCount + " 关 · 累计 " + room.totalTurns + " 回合"));
+    }
+    if (room.raid && room.phase !== "lobby") {
+      result.push(raidPanel(room));
+      if (active && room.raid.prompt) {
+        result.push(div("grid", roomMembers(room, avatars), roomChat(room)));
+        return result;
+      }
     }
     if (room.coop && room.phase !== "lobby") result.push(cooperation(room));
     if (room.revive && (room.phase === "active" || room.phase === "defeat")) {

@@ -82,7 +82,7 @@ int main() {
     };
     const auto take = [](const Json& options) { return Json{{"take_option_list", options}}; };
 
-    require(info().at("activity_id") == 1 && info().at("watcher_info_list").size() == 4);
+    require(info().at("activity_id") == 1 && info().at("watcher_info_list").size() == 5);
     f.denied("GetActivityInfoReq", {{"activity_id_list", {1, 1}}}, "DUPLICATE_ID");
     f.denied("GetActivityInfoReq", {{"activity_id_list", {999}}}, "UNKNOWN_SEASON");
     f.denied("SetBattlePassViewedReq", {{"schedule_id", 2}}, "SEASON_CLOSED");

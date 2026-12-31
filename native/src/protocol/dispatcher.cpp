@@ -7,6 +7,8 @@
 #include "binary.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
 #include "areas.hpp"
+#include "draws.hpp"
+#include "exchange.hpp"
 #include "transit.hpp"
 #include "reclamation.hpp"
 #include "estates.hpp"
@@ -608,6 +610,14 @@ constexpr Route routes[] = {
     {"SnezhnayaTrainCallReq", "SnezhnayaTrainCallRsp", transit_packet, true},
     {"SnezhnayaTrainSetDestReq", "SnezhnayaTrainSetDestRsp", transit_packet, true},
     {"_EnterMapLayerReq", "EnterMapLayerRsp", transit_packet, true},
+    {"GetShopmallDataReq", "GetShopmallDataRsp", exchange_packet, false},
+    {"GetActivityShopSheetInfoReq", "GetActivityShopSheetInfoRsp", exchange_packet, false},
+    {"BuyResinReq", "BuyResinRsp", exchange_packet, true},
+    {"ReunionBriefInfoReq", "ReunionBriefInfoRsp", exchange_packet, false},
+    {"GetGachaInfoReq", "GetGachaInfoRsp", draws_packet, false},
+    {"GachaOpenWishNotify", "GachaOpenWishNotify", draws_packet, true},
+    {"GachaWishReq", "GachaWishRsp", draws_packet, true},
+    {"DoGachaReq", "DoGachaRsp", draws_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},
@@ -671,7 +681,7 @@ Json bundle(Context& ctx) {
         // operations, connection transitions, the heartbeat and nested bundles
         // are deliberately outside this table or explicitly excluded.
         if (route == std::end(routes) || route->handler == ping || route->handler == bundle ||
-            name == "BargainOfferPriceReq")
+            name == "BargainOfferPriceReq" || name == "DoGachaReq")
             throw Error("INVALID_BATCH_MEMBER");
         const auto payload = item.contains("body")
             ? binary::bytes(item.at("body"), 65536, "BATCH_TOO_LARGE") : std::string{};

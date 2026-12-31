@@ -101,6 +101,7 @@ void validation() {
             "DUPLICATE_STORY_DELIVERY");
     invalid("/dungeons/1/requiresStory", 2, "CYCLIC_STORY_DUNGEON");
     invalid("/dungeons/4/requiresStory", 5, "CYCLIC_STORY_DUNGEON");
+    invalid("/dungeons/5/requiresStory", 10, "CYCLIC_STORY_DUNGEON");
     invalid("/stories/5/stages/2/id", 1, "UNKNOWN_STORY_SOURCE");
     invalid("/stories/2/stages/2", original.at("stories").at("2").at("stages").at("1"), "CYCLIC_STORY");
 

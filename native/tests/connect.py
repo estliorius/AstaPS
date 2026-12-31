@@ -202,6 +202,9 @@ class Connections(unittest.TestCase):
         path = "/api/v1/connect/scene"
         world = "/api/v1/connect/map"
         with app.running():
+            endpoints = app.call("/api/help")[2]["data"]["endpoints"]
+            self.assertIn(world, endpoints)
+            self.assertIn(path, endpoints)
             self.assertEqual(app.call(path)[0], 401)
             for profile in ["OS", "CN"]:
                 token = app.login()

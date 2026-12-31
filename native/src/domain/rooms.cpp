@@ -1,4 +1,5 @@
 #include <io/xiaohua/domain/rooms.hpp>
+#include "raid.hpp"
 #include <io/xiaohua/domain/activity.hpp>
 #include <io/xiaohua/domain/combat.hpp>
 #include <io/xiaohua/domain/dungeons.hpp>
@@ -17,7 +18,10 @@ using storage::Player;
 using storage::Room;
 constexpr std::int64_t lifetime = 1800;
 constexpr std::int64_t max_revision = 9007199254740991LL;
-int run_format(const Json& state) { return state.contains("coop") ? 3 : 2; }
+int run_format(const Json& state) {
+    if (state.contains("raid")) return 4;
+    return state.contains("coop") ? 3 : 2;
+}
 
 // Legacy room workers pass fight directly to combat::party_turn, which
 // rejects unknown keys. Keeping the version inside that strict document
@@ -25,7 +29,7 @@ int run_format(const Json& state) { return state.contains("coop") ? 3 : 2; }
 void check_run_format(const Json& state) {
     const bool staged = state.contains("stageIndex");
     const auto& def = section(state, "definition");
-    const bool configured = def.contains("nextStages") || def.contains("revive") || def.contains("coop");
+    const bool configured = def.contains("nextStages") || def.contains("revive") || def.contains("coop") || def.contains("raid");
     if (def.contains("coop") != state.contains("coop")) throw Error("UNSUPPORTED_ROOM_VERSION");
     const bool marked = state.contains("fight") && state.at("fight").contains("roomRulesVersion");
     if (staged != configured || staged != marked) throw Error("UNSUPPORTED_ROOM_VERSION");
@@ -33,6 +37,7 @@ void check_run_format(const Json& state) {
         const auto& version = state.at("fight").at("roomRulesVersion");
         if (!version.is_number_integer() || version != run_format(state)) throw Error("UNSUPPORTED_ROOM_VERSION");
     }
+    raid::check(state);
 }
 
 std::int64_t wall_clock() {
@@ -70,6 +75,7 @@ void require_free_player(const Player& player) {
 
 void end_battle(Json& state, std::string_view phase) {
     state["phase"] = phase;
+    if (state.contains("raid")) state.at("raid").erase("prompt");
     state.erase("turnUid");
     state.erase("turnDeadline");
 }
@@ -232,6 +238,7 @@ void Rooms::begin(Json& state, std::vector<Player>& snapshots, std::int64_t now)
     state["attempt"] = number(state.at("attempt"), 0, max_revision-1) + 1;
     state["turnUid"] = state.at("members").front().at("uid");
     state["turnDeadline"] = now + positive(def.at("turnSeconds"));
+    raid::begin(state, now);
     state.at("invites").clear();
 }
 
@@ -251,11 +258,14 @@ bool Rooms::turn(Room& room, std::int32_t uid, const Json& args, bool skip,
     auto& fight = state.at("fight");
     // update checked the marker. Only the private working copy is unwrapped.
     fight.erase("roomRulesVersion");
-    const auto result = combat::party_turn(fight, actor, skip ? Json{{"skill", "guard"}} : args, now);
+    const auto result = combat::party_turn(fight, actor, skip ? Json{{"skill", "guard"}} : args, now,
+                                           raid::tempo(state));
+    raid::tick(state);
     dungeons::record_turn(state, actor, skip);
     if (state.contains("totalTurns")) state.at("totalTurns") = number(state.at("totalTurns"), 0, 199) + 1;
     if (result.empty()) {
         rotate(state, actor, now);
+        raid::open(state, now);
         return false;
     }
     if (result == "defeat") {
@@ -266,6 +276,7 @@ bool Rooms::turn(Room& room, std::int32_t uid, const Json& args, bool skip,
     if (result != "win") throw Error("INVALID_ROOM_STATE");
     if (dungeons::advance_stage(state, now)) {
         rotate(state, actor, now);
+        raid::open(state, now);
         return false;
     }
     // Each run has one durable room revision. No member's record is published
@@ -486,6 +497,12 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
             require_phase(state, "lobby");
             require_host(state, uid);
             begin(state, snapshots, now);
+        } else if (action == "align" || action == "resolve") {
+            raid::submit(state, uid, action, args, now);
+        } else if (section(state, "raid").contains("prompt") && action != "chat") {
+            // Leave is handled above. No turn, revive or handoff may change
+            // the participating roster while the team's answers are pending.
+            throw Error("RAID_PENDING");
         } else if (action == "callRescue") {
             fields(args, {});
             const bool defeated = state.at("phase") == "defeat" && state.contains("rescueUntil");

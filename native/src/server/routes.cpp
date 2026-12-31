@@ -16,6 +16,7 @@ std::pair<int, std::string> describe_failure(std::exception_ptr ex) {
         return {401, "UNAUTHORIZED"};
     } catch (const domain::Error& rejected) {
         std::string code = rejected.what();
+        if (code == "SESSION_REQUIRED") return {401, "UNAUTHORIZED"};
         return {code == "ADMIN_REQUIRED" ? 403 : code == "REVISION_REQUIRED" ? 428 : 422, std::move(code)};
     } catch (const storage::Conflict&) {
         return {409, "CONFLICT"};
@@ -134,8 +135,9 @@ storage::Player transact(domain::Players& players, std::int32_t uid, const Reque
                 throw domain::Error("INVALID_PARAMETERS");
         }
         const auto& name = action.at("action").get_ref<const std::string&>();
-        // Provisional prices must not be observable without consuming a bid.
-        if ((nested || preview) && name == "bargains.offer") throw domain::Error("SINGLE_ACTION_REQUIRED");
+        // Reject before evaluating even a single nested or simulated draw.
+        if ((nested || preview) && domain::Players::requires_single_commit(name))
+            throw domain::Error("SINGLE_ACTION_REQUIRED");
         pending.apply(name, action.value("args", Json::object()));
     };
     if (request.path == "/api/v1/actions/batch" || (preview && body.contains("actions"))) {
@@ -327,7 +329,8 @@ void Node::handle(Role role, const Request& request, Response& response) {
         }
         if (options_.has_game()) {
             for (auto route : {"/api/v1/connect", "/api/v1/connect/web", "/api/v1/connect/online",
-                               "/api/v1/connect/snapshot", "/api/v1/connect/scene", "/api/v1/player", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
+                               "/api/v1/connect/snapshot", "/api/v1/connect/scene", "/api/v1/connect/map",
+                               "/api/v1/player", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
                                "/api/v1/actions/batch", "/api/v1/actions/preview", "/api/v1/packet",
                                "/api/v1/protocol"}) endpoints.push_back(route);
         }

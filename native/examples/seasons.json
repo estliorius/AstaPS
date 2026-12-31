@@ -10,7 +10,8 @@
         "1": {"title": "报到", "signal": "daily.claim", "id": 1, "target": 1, "reset": "daily", "points": 10},
         "2": {"title": "添置灯芯", "signal": "shop.buy", "id": 11, "target": 2, "reset": "daily", "points": 10},
         "3": {"title": "晨间演练", "signal": "combat.win", "id": 1, "target": 2, "reset": "weekly", "points": 25},
-        "4": {"title": "首轮巡检", "signal": "dungeon.clear", "id": 1, "target": 1, "reset": "never", "points": 30}
+        "4": {"title": "首轮巡检", "signal": "dungeon.clear", "id": 1, "target": 1, "reset": "never", "points": 30},
+        "5": {"title": "巡堤备料", "signal": "exchange.buy", "id": 911, "target": 2, "reset": "daily", "points": 5}
       },
       "tiers": {
         "1": {"points": 10, "plans": {"1": {"101": 2}, "2": {"102": 1}}},

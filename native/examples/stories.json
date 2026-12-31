@@ -176,6 +176,20 @@
           "rewards": {"109": 1, "101": 2}
         }
       }
+    },
+    "10": {
+      "title": "风穿过四座灯塔",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "组队通关风暴阵列，全员参与并完成三次对位。",
+          "signal": "raid.perfect", "id": 5, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "风声一停，灯塔的玻璃窗上映出了同一艘归船。",
+          "rewards": {"103": 2}
+        }
+      }
     }
   }
 }

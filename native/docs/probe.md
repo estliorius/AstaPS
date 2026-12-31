@@ -128,6 +128,46 @@ story.deliver 3 1 101 2 102 1
 claim 3
 ```
 
+### 本服免费收藏
+
+`draws.list` 查询自己的免费次数和可选藏品，`free` 为真。这里不涉及充值、真实货币或第三方服务。示例中每天可收集 3 件，每件入册时直接获得材料。上限和心愿保底由服务端决定，详见[每日藏品](draws.md)。
+
+在全新的图册中，先查看类型 93、期号 931、候选藏品编号 `cards` 和余量 `left`，再选择 9301 作为心愿。
+
+```text
+draws.list
+draws.open 93 931
+draws.wish 93 931 9301
+draws.list
+draws.pull 93 931 3 3
+draws.history 931
+```
+
+`draws.pull` 的四个参数依次为类型、期号、数量、本人当前序号。数量为 1 至 10。示例最后的 3 是第二次查询看到的 `sequence`，实际使用时请按自己的返回值填写。开启心愿、更换心愿和收集成功都会递增序号。用 `draws.wish 93 931 0` 取消心愿，更换或取消时会清空保底进度。
+
+`owned` 按编号统计累计件数。`results` 中的 `isNew` 标记首获，`guaranteed` 标记保底，`items` 列出到账材料。领取命令只展示本次结果。`draws.history 931` 从最近 50 件全局记录中筛选第 931 期。若尚无该期图册，返回 `DRAW_ALBUM_EMPTY`。遇到 `DRAW_STALE` 或未收到写入结果，重新连接后先用 `draws.list` 和 `draws.history` 核对序号和历史。客户端不会重放请求。
+
+### 集市、体力和回归任务
+
+`exchange.list` 每页最多显示 10 件商品，收到 `next` 后可用 `exchange.list 游标` 继续查看。每件商品列出单件材料成本 `cost`、消耗体力 `energy`、所得物品 `items`、累计限额 `stock` 和每日限额 `dailyLimit`。客户端按商品编号排序，单个材料清单最多展示 64 种，超出时拒绝展示不完整的报价。货单的开放起止时间是服务器 Unix 秒。
+
+新档案可执行以下步骤。若当天已领补给且有足够的材料 101，可略过 `daily.claim`。
+
+```text
+daily.claim
+exchange.list
+exchange.buy 911 2 1 0
+exchange.refill
+exchange.buy 912 1 1 0
+exchange.list
+```
+
+`exchange.buy` 的四个参数依次为商品编号、数量、货单版本 `exchange.version`、本人该商品此前累计购买量 `purchased`。与个人存档版本分别核对。遇到 `EXCHANGE_STALE` 请重新查价并核对数量。示例中先花 2 点体力和两份材料 101 换两份 109，再消耗两份 101 补充 4 点体力，最后用 2 点体力和一份 109 换两份 106。
+
+`savedEnergy` 是上次成功操作时的体力，首次操作前显示初始体力。`savedAt` 为保存时间，`recoveredAt` 为恢复计时起点，`seconds` 为每点恢复间隔，`capacity` 为上限。`period`、`bought` 和 `refilled` 反映上次记录的结算日、该日购买量和补给状态。只读列表不会刷新存档，实际恢复和换日由服务器在下一次操作时结算。
+
+若触发回归任务，`returning` 中可查看目标和进度。在有效期内达标后执行 `exchange.claim 任务编号 开始时间`，两个参数取自 `missionId` 和 `startAt`。同一轮只能领取一次。详见[集市与补给](exchange.md)。
+
 ### 分阶段任务与试炼
 
 在新的演示存档中体验[出航检查](objectives.md)。领取过当天补给可略过 `daily.claim`。订单的 `pending` 是本阶段可提交的数量，`submitted` 是已提交数量。购买、制作和两次战斗必须发生在对应阶段，不能直接填报完成情况。
@@ -239,9 +279,14 @@ claim 9
 | `room.ready on/off [角色]`、`room.start`、`room.restart` | 准备或取消，所有人准备好后房主开战，结算后房主可返回大厅再准备 |
 | `room.turn basic/flare [目标]`、`room.turn guard/mend`、`room.skip` | 仅当前行动者可选技能。到达截止时间后，任一队员可以代为防御 |
 | `room.aid` | 倒地且具备救援条件时向队友求援。成员的 `rescueRequestedAt` 表示求援时间。每次倒地只能发出一次，救起后清除 |
+| `room.align 步骤 位置`、`room.resolve 步骤` | 按当前提示选位，或在截止后结算超时。步骤为 1 至 8，位置为 1 至 4。选位无需等待自己的战斗回合 |
 | `room.startCoop 点位`、`room.handoff UID`、`room.rescue UID` | 开启合作点、将当前回合交给存活队友、救起一位倒地队友。查看 `room.coop` 了解贡献者和剩余救援次数 |
 | `room.relay 点位`、`room.bindRevive 点位`、`room.revive` | 激活中继、本人预先绑定复活点、倒地后消耗一次额度自救。副本 3 首关可绑定 301，第二关先激活 303 再绑定 302。全灭时注意 `rescueUntil` |
 | `dungeon.claim 副本` | 背包满时奖励会暂存。腾出空间并同步后补领，重复领取返回 `REWARD_NOT_READY` |
+
+可在入队前各自执行 `start 10`，接取要求全队参与并答对三题的剧情。副本 5 可由两人分别执行 `room.match 5 7` 组队，准备后由房主开战。出现 `room.raid.prompt` 时先解谜。查看 `required` 中需要选位的存活队员、`choices` 中已选位置和 `deadline` 截止时间。第一题 `spread` 要求各选不同位置，可由一人执行 `room.align 1 1`，另一人先 `room.sync` 再执行 `room.align 1 2`。第二波的 `focus` 要求全选 `target`，两人依次同步并执行 `room.align 2 2`。下一关的第三题再次分散。每题每人限选一次，同时提交遇到 `ROOM_CONFLICT` 时先 `room.sync` 并核对步骤和已选位置，再自行决定是否提交。
+
+所有人选好后，服务端立即判定，`last` 记录本题结果。超时后必须显式执行 `room.resolve 步骤`，该题计为失败。成功得到 `exposed`，失败得到 `pressure`，持续回合数见 `effect.turnsLeft`。`cursor` 是已结算题数，`cleared` 是其中成功的题数。三次对位都成功、每次均全员参与（`fullTeam`）并最终通关后，双方先后执行 `room.sync` 和 `sync`，确认剧情 10 已完成后可用 `claim 10` 领取故事奖励。
 
 在公开多人副本战斗期间主动离开，可能进入公开匹配冷却。执行 `room.sync` 查看 `publicCooldown.dungeonId` 和 `publicCooldown.expiresAt`。当前大厅的 `public` 可区分公开房间和私密邀请。冷却期间仍可接受私密邀请或用 `room.quick` 开始单人副本。
 

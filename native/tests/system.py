@@ -207,6 +207,31 @@ class Native(unittest.TestCase):
             for url in ("/console/", "/console/style.css", "/console/app.js"):
                 self.assertEqual(self.call(url)[0], 404)
 
+    def test_draw_commit(self):
+        self.seed_demo()
+        with self.running():
+            token = self.login()
+            def player():
+                return self.call("/api/v1/player", token=token)[2]["data"]
+            def post(path, body, version):
+                return self.call("/api/v1/actions" + path, dict(body, version=version), token=token)
+            before = player()
+            draw = {"action": "draws.pull", "args": {"type": 93, "scheduleId": 931, "sequence": 1, "count": 3}}
+            for suffix, data in [("/preview", draw), ("/preview", {"actions": [draw]}),
+                                 ("/batch", {"actions": [draw]})]:
+                result = post(suffix, data, before["version"])
+                self.assertEqual((result[0], result[2]["error"]), (422, "SINGLE_ACTION_REQUIRED"))
+            self.assertEqual(before, player())
+            code, _, response = post("", draw, before["version"])
+            self.assertEqual(code, 200, response.get("error"))
+            after = player()
+            self.assertEqual(after, response["data"])
+            self.assertEqual(after["version"], before["version"] + 1)
+            self.assertEqual(len(after["state"]["draws"]["history"]), 3)
+            self.assertEqual(post("", draw, before["version"])[0], 409)
+            self.assertEqual(post("", draw, after["version"])[2]["error"], "DRAW_STALE")
+            self.assertEqual(after, player())
+
     def test_committed_market(self):
         self.seed_demo()
         with self.running():

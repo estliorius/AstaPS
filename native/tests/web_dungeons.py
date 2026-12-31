@@ -258,6 +258,63 @@ def exercise(test, browser, guest_password):
     record = test.cli("player", "show", "7001")["state"]
     test.assertIn("claimedAt", record["stories"]["5"])
     test.assertEqual(record["inventory"]["110"], before["7001"] + 3)
+    # Both players answer every prompt. The team uses the regular battle
+    # controls between prompts, including changing waves and stages.
+    previous_stock = {uid: test.cli("player", "show", uid)["state"]["inventory"] for uid in ("7001", "7002")}
+    host.get_by_label("选择故事", exact=True).select_option("10")
+    click(host, "开始故事")
+    click(host, "前往副本")
+    expect(host.get_by_label("选择副本", exact=True)).to_have_value("5")
+    host.get_by_label("房间可见性", exact=True).select_option("public")
+    click(host, "创建房间")
+    click(guest, "同步大厅")
+    join(guest)
+    click(guest, "准备就绪")
+    click(host, "同步房间")
+    click(host, "准备就绪")
+    click(host, "开始副本")
+    click(guest, "同步房间")
+    prompts = []
+    for _ in range(32):
+        if "副本通关" in host.locator("#room-status").inner_text():
+            break
+        if host.locator("#raid-slot-1").count():
+            expect(host.locator("#skill-basic")).to_have_count(0)
+            expect(host.get_by_role("button", name="代为格挡")).to_have_count(0)
+            spread = "分散" in host.locator("#room-fight").inner_text()
+            prompts.append("spread" if spread else "focus")
+            if len(prompts) == 1:
+                check_page(guest, "raid-spread-mobile")
+            click(host, "选择位置 1" if spread else "选择位置 2")
+            click(guest, "同步房间")
+            expect(guest.locator("#room-fight")).to_contain_text("UID 7001 · 位置")
+            click(guest, "选择位置 2")
+            click(host, "同步房间")
+            expect(host.locator("#raid-report")).to_contain_text("破绽")
+        else:
+            actor, other = (host, guest) if host.locator("#skill-basic").count() else (guest, host)
+            expect(actor.locator("#skill-basic")).to_be_visible()
+            if actor.locator("#skill-flare").is_enabled():
+                click(actor, "火花 强化攻击 · 灼烧")
+            else:
+                click(actor, "普攻 单体攻击")
+            click(other, "同步房间")
+    expect(host.locator("#room-status")).to_contain_text("副本通关")
+    test.assertEqual(prompts, ["spread", "focus", "spread"])
+    expect(host.locator("#raid-report")).to_contain_text("已通过 3 / 3")
+    click(guest, "离开房间")
+    click(host, "同步房间")
+    click(host, "离开房间")
+    for uid, old in previous_stock.items():
+        earned = test.cli("player", "show", uid)["state"]["inventory"]
+        test.assertGreaterEqual(earned["109"], old.get("109", 0) + 2)
+        test.assertGreaterEqual(earned["110"], old.get("110", 0) + 1)
+    stock = test.cli("player", "show", "7001")["state"]["inventory"]
+    click(host, "冒险")
+    click(host, "领取故事奖励")
+    record = test.cli("player", "show", "7001")["state"]
+    test.assertIn("claimedAt", record["stories"]["10"])
+    test.assertEqual(record["inventory"]["103"], stock.get("103", 0) + 2)
     # An early public departure restricts only the player who left.
     click(host, "副本")
     host.get_by_label("选择副本", exact=True).select_option("4")

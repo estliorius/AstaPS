@@ -177,6 +177,11 @@ void project_state(Json& event, const Json& state, const Command& cmd) {
         require(!run.contains("pendingRewards"));
         event["dungeon"] = {{"id", id}, {"clears", number(run, "clears")},
                             {"coopClears", number(run, "coopClears", true)}, {"pending", false}};
+        if (run.contains("perfectRaids")) {
+            const auto perfect = number(run, "perfectRaids", true);
+            require(perfect <= event.at("dungeon").at("clears"));
+            event["dungeon"]["perfectRaids"] = perfect;
+        }
     }
     if (state.contains("scene") && state.at("scene").contains("sceneId")) {
         event["scene"] = number(state.at("scene"), "sceneId");
@@ -315,6 +320,7 @@ struct Packets {
                 event[key == std::string_view("lacked_place_list") ? "regions" : "prerequisites"] = ids;
             }
         }
+        if (cmd.name == "draws.list") event["draws"] = commands::draw_listing(primary);
         project_stories(event, summary);
         return *replies[0].revision;
     }
@@ -362,6 +368,13 @@ struct Packets {
                                    "WRONG_SCENE", "FACILITY_OCCUPIED", "WATER_ACTIVE", "RESONANCE_UNCHANGED",
                                    "NOT_IN_ACTIVE_TEAM", "FIELD_PARTY_SIZE", "NO_FIELD_PARTY", "SWITCH_COOLDOWN",
                                    "ALREADY_ON_FIELD", "NOT_IN_FIELD_PARTY", "MEMBER_DEFEATED", "ATTUNEMENT_REQUIRED",
+                                   "DRAWS_DISABLED", "DRAW_WISH_CLOSED", "UNKNOWN_CARD", "DRAW_WISH_UNCHANGED",
+                                   "DRAW_RULES_CHANGED", "DRAW_STALE", "DRAW_ALREADY_OPEN", "UNKNOWN_SCHEDULE",
+                                   "DRAW_CLOSED", "CLOCK_ROLLBACK", "EXCHANGE_DISABLED", "EXCHANGE_STALE",
+                                   "EXCHANGE_CLOSED", "EXCHANGE_SOLD_OUT", "EXCHANGE_FULL", "EXCHANGE_ENERGY",
+                                   "EXCHANGE_MISSION", "EXCHANGE_CLAIMED", "EXCHANGE_NOT_READY",
+                                   "RAID_UNAVAILABLE", "RAID_PENDING", "RAID_NOT_READY", "RAID_EXPIRED",
+                                   "RAID_NOT_EXPIRED", "RAID_STEP_CHANGED", "RAID_ALREADY_ALIGNED", "OUT_OF_RANGE",
                                    "NOT_STORY_HISTORY", "STORY_HISTORY_PENDING", "PUBLIC_MATCH_COOLDOWN",
                                    "RESCUE_ALREADY_REQUESTED", "RESCUE_UNAVAILABLE", "UNKNOWN_TRACK", "UNKNOWN_MAP_LAYER",
                                    "MAP_LAYER_LOCKED", "STATION_REQUIRED", "TRANSFER_REQUIRED", "STALE_VEHICLE",
@@ -376,7 +389,7 @@ struct Packets {
 }
 
 void Console::run(const Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
-                  std::int64_t revision, const Post& post, const SceneRead& read_scene, const RoomRequest& request_room,
+                  std::int64_t revision, const Post& post, const ReadView& read_view, const RoomRequest& request_room,
                   const std::function<void()>& check_connection, const Reconnect& reconnect,
                   Json& report) const {
     Packets packets{schema, token, kcp_port, post};
@@ -439,12 +452,14 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
             } else if (cmd.name.starts_with("room.")) {
                 rooms.execute(cmd, request_room, uid, event, stale);
                 event["selfUid"] = uid;
+            } else if (cmd.name == "draws.history" || cmd.name == "exchange.list") {
+                event.update(commands::collection_view(cmd, uid, revision, read_view));
             } else if (cmd.name == "map") {
-                event.update(map_view(uid, read_scene(SceneView::map), revision));
+                event.update(map_view(uid, read_view(ViewKind::map), revision));
             } else if (cmd.name == "scene") {
                 // Publish only a complete snapshot. A read never acknowledges a
                 // changed revision or clears an outstanding sync requirement.
-                event.update(scene_view(schema, uid, read_scene(SceneView::snapshot), revision));
+                event.update(scene_view(schema, uid, read_view(ViewKind::snapshot), revision));
             } else if (cmd.packet) {
                 auto version = packets.send(cmd, cmd.write ? Revision{revision} : Revision{}, event);
                 if (!cmd.write && cmd.name != "sync" && version != revision) throw Rejected{"VERSION_CHANGED", true};
@@ -457,7 +472,9 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
                 const auto response = support::document(reply.body, 4 * protocol::max_body_bytes);
                 const auto& data = response.at("data");
                 require(response.at("retcode") == 0 && data.at("version") == *reply.revision && data.at("uid") == uid);
-                project_state(event, data.at("state"), cmd);
+                if (cmd.name.starts_with("draws.") || cmd.name.starts_with("exchange."))
+                    event.update(commands::collection_result(cmd, data.at("state")));
+                else project_state(event, data.at("state"), cmd);
                 revision = *reply.revision;
             }
             event["ok"] = true;

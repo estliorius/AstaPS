@@ -1,4 +1,5 @@
 #include <io/xiaohua/domain/dungeons.hpp>
+#include "raid.hpp"
 #include <io/xiaohua/domain/combat.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/rule_data.hpp>
@@ -110,7 +111,7 @@ void validate(const Json& rules) {
         identifier(key);
         fields(def, {"name", "encounterId", "minPlayers", "maxPlayers", "turnSeconds"},
                     {"minLevel", "cooldownSeconds", "rewards", "firstRewards", "requiresStory", "sceneId", "pointId",
-                     "revive", "nextStages", "coop", "abandonSeconds"});
+                     "revive", "nextStages", "coop", "abandonSeconds", "raid"});
         text(def.at("name"), 64);
         if (def.contains("sceneId") || def.contains("pointId")) {
             if (!def.contains("sceneId") || !def.contains("pointId")) throw Error("INVALID_DUNGEON_ENTRY");
@@ -138,6 +139,12 @@ void validate(const Json& rules) {
             economy::validate_bundle(bonus, rules);
             add_items(maximum, bonus);
         }
+        raid::validate(def, encounters);
+        if (def.contains("raid")) {
+            const auto& bonus = def.at("raid").at("rewards");
+            economy::validate_bundle(bonus, rules);
+            add_items(maximum, bonus);
+        }
         economy::validate_bundle(maximum, rules, true);
     }
 }
@@ -160,7 +167,7 @@ Json catalog(const Json& rules) {
 
 void prepare_run(Json& room, const Json& catalog) {
     auto& def = room.at("definition");
-    if (!def.contains("nextStages") && !def.contains("revive") && !def.contains("coop")) return;
+    if (!def.contains("nextStages") && !def.contains("revive") && !def.contains("coop") && !def.contains("raid")) return;
     room["stageIndex"] = 1;
     room["stageCount"] = 1;
     room["totalTurns"] = 0;
@@ -310,7 +317,7 @@ void record_turn(Json& room, std::int32_t actor, bool skipped) {
     point["qualified"] = contributors.size() >= point.at("required").get<std::size_t>();
 }
 
-std::optional<Json> coop_reward(const Json& room, std::int32_t uid) {
+static std::optional<Json> contributor_reward(const Json& room, std::int32_t uid) {
     if (!room.contains("coop")) return {};
     const auto& point = room.at("coop");
     if (!point.contains("startedBy")) return {};
@@ -328,7 +335,19 @@ std::optional<Json> coop_reward(const Json& room, std::int32_t uid) {
     return result;
 }
 
+std::optional<Json> coop_reward(const Json& room, std::int32_t uid) {
+    auto bonus = contributor_reward(room, uid);
+    if (!raid::perfect(room)) return bonus;
+    if (!bonus) bonus.emplace(room.at("definition"));
+    auto items = section(*bonus, "rewards");
+    add_items(items, room.at("definition").at("raid").at("rewards"));
+    (*bonus)["rewards"] = std::move(items);
+    (*bonus)["earnedRaid"] = true;
+    return bonus;
+}
+
 void reset_run(Json& room) {
+    room.erase("raid");
     for (const auto field : {"stageIndex", "stageCount", "totalTurns", "revive", "rescueUntil", "coop"}) room.erase(field);
     for (auto& member : room.at("members")) {
         member.erase("reviveBound");
@@ -373,6 +392,10 @@ void settle(Json& state, std::int32_t dungeon, const Json& definition, std::int6
         record["pendingRewards"] = items;
     }
     record["clears"] = clears + 1;
+    if (definition.value("earnedRaid", false)) {
+        record["perfectRaids"] = number(record.value("perfectRaids", Json(0)), 0, clears) + 1;
+        record["lastPerfectAt"] = now;
+    }
     if (definition.contains("earnedCoopPoint")) {
         record["coopClears"] = number(record.value("coopClears", Json(0)), 0, clears) + 1;
         record["lastCoopPointId"] = definition.at("earnedCoopPoint");

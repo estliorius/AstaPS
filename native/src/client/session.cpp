@@ -405,12 +405,14 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                                            &current, expected);
                 return kcp::Response{200, current, std::move(bytes)};
             };
-            auto read_scene = [&](detail::SceneView view) {
+            auto read_view = [&](detail::ViewKind view) {
                 std::int64_t current{};
                 try {
-                    const bool map = view == detail::SceneView::map;
-                    auto bytes = game->request("GET", map ? "connect/map" : "connect/scene", token, {},
-                                               map ? json_type : binary, snapshot_limit, &current);
+                    if (view == detail::ViewKind::catalog)
+                        return kcp::Response{200, {}, game->request("GET", "catalog", token, {}, json_type, snapshot_limit)};
+                    const bool scene = view == detail::ViewKind::snapshot;
+                    const auto* path = scene ? "connect/scene" : view == detail::ViewKind::map ? "connect/map" : "player";
+                    auto bytes = game->request("GET", path, token, {}, scene ? binary : json_type, snapshot_limit, &current);
                     return kcp::Response{200, current, std::move(bytes)};
                 } catch (const Failure& problem) {
                     // A read can fail without making the next write ambiguous.
@@ -493,7 +495,7 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                 return {current, std::move(room), rebuild};
             };
             console->run(handshake.schema, handshake.uid, token, local_kcp ? game_port : 0, revision,
-                         post, read_scene, request_room, check_connection, reconnect, result);
+                         post, read_view, request_room, check_connection, reconnect, result);
         }
     } catch (const Failure& failure) {
         error = failure.code;
