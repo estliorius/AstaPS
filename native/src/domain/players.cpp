@@ -2,6 +2,8 @@
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/world.hpp>
 #include <io/xiaohua/domain/production.hpp>
+#include <io/xiaohua/domain/equipment.hpp>
+#include <io/xiaohua/domain/progression.hpp>
 
 #include <chrono>
 
@@ -55,16 +57,24 @@ std::int64_t timestamp() {
 } // namespace
 
 Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
+    for (const auto& [key, value] : data_.items()) {
+        if (key != "economy" && key != "world" && key != "production" && key != "events" &&
+            key != "equipment" && key != "progression") throw Error("UNKNOWN_RULE_SECTION");
+    }
     economy::validate(data_);
     world::validate(data_);
     production::validate(data_);
+    equipment::validate(data_);
+    progression::validate(data_);
 }
 
 void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
     if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
     if (!profile(state, action, args, admin) && !economy::apply(state, action, args, data_, now, admin)
         && !world::apply(state, action, args, data_, now, admin)
-        && !production::apply(state, action, args, data_, now, admin)) {
+        && !production::apply(state, action, args, data_, now, admin)
+        && !equipment::apply(state, action, args, data_, now, admin)
+        && !progression::apply(state, action, args, data_, now, admin)) {
         throw Error("UNKNOWN_ACTION");
     }
     if (!admin) events_.after(state, action, args, data_, now);
@@ -72,7 +82,8 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
 
 Json Rules::catalog() const {
     return {{"economy", economy::catalog(data_)}, {"world", world::catalog(data_)},
-            {"production", production::catalog(data_)}};
+            {"production", production::catalog(data_)}, {"equipment", equipment::catalog(data_)},
+            {"progression", progression::catalog(data_)}};
 }
 
 Players::Players(storage::Repository& repository, Json rules)

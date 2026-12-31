@@ -91,7 +91,9 @@ void check_queue(const Json& queue, std::int64_t now) {
 
     std::int64_t previous = 0;
     for (const auto& job : jobs) {
-        fields(job, {"jobId", "id", "startedAt", "count", "seconds", "cost", "items", "points", "pointDay"});
+        fields(job, {"jobId", "id", "startedAt", "count", "seconds", "cost", "items", "points", "pointDay"},
+                {"avatarId"});
+        if (job.contains("avatarId")) positive(job.at("avatarId"));
         const auto id = positive(job.at("jobId"));
         if (id <= previous || id > last) throw Error("INVALID_FORGE_QUEUE");
         previous = id;
@@ -108,7 +110,11 @@ void check_queue(const Json& queue, std::int64_t now) {
 }
 
 void start(Json& state, Json& queue, const Json& args, const Json& rules, std::int64_t now) {
-    fields(args, {"id", "count"});
+    fields(args, {"id", "count"}, {"avatarId"});
+    if (args.contains("avatarId")) {
+        const auto key = std::to_string(positive(args.at("avatarId")));
+        if (!section(section(state, "world"), "avatars").contains(key)) throw Error("AVATAR_NOT_OWNED");
+    }
     const auto id = positive(args.at("id"));
     const auto& config = section(rules, "production");
     const auto& recipes = section(config, "recipes");
@@ -144,11 +150,17 @@ void start(Json& state, Json& queue, const Json& args, const Json& rules, std::i
     jobs.push_back({{"jobId", last + 1}, {"id", id}, {"startedAt", now}, {"count", count},
                     {"seconds", seconds}, {"cost", recipe.at("cost")}, {"items", recipe.at("items")},
                     {"points", points}, {"pointDay", economy::period(now, "daily")}});
+    if (args.contains("avatarId")) jobs.back()["avatarId"] = args.at("avatarId");
     queue["lastJobId"] = last + 1;
     queue["points"] = remaining;
     if (!cost.empty() && !economy::apply(state, "inventory.take", {{"items", cost}}, rules, now, true)) {
         throw Error("UNKNOWN_ACTION");
     }
+}
+
+std::int64_t completed(const Json& job, std::int64_t now) {
+    const auto started = number(job.at("startedAt"), 0, now);
+    return std::min(number(job.at("count"), 1, max_count), (now - started) / positive(job.at("seconds")));
 }
 
 void settle(Json& state, Json& queue, const Json& args, const Json& rules, std::int64_t now, bool cancel) {
@@ -162,7 +174,7 @@ void settle(Json& state, Json& queue, const Json& args, const Json& rules, std::
     const auto count = number(job->at("count"), 1, max_count);
     const auto started = number(job->at("startedAt"), 0, now);
     const auto seconds = positive(job->at("seconds"));
-    const auto ready = std::min(count, (now - started) / seconds);
+    const auto ready = completed(*job, now);
     if (cancel) {
         if (ready > 0) throw Error("FORGE_CLAIM_REQUIRED");
         // A previous day's reservation cannot replenish today's budget.
@@ -209,9 +221,19 @@ Json catalog(const Json& rules) {
     return {{"queueLevels", levels(config)}, {"recipes", section(config, "recipes")}};
 }
 
+Json orders(const Json& state, std::int64_t now) {
+    if (now < 0 || now > max_time) throw Error("INVALID_TIME");
+    const auto& queue = state.contains("production") ? state.at("production") : initial;
+    check_queue(queue, now);
+    auto jobs = queue.at("jobs");
+    for (auto& job : jobs) job["ready"] = completed(job, now);
+    return jobs;
+}
+
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules,
            std::int64_t now, bool /*admin*/) {
-    if (action != "forge.start" && action != "forge.claim" && action != "forge.cancel") return false;
+    if (action != "forge.start" && action != "forge.claim" && action != "forge.cancel" &&
+        action != "forge.claimAll") return false;
     if (now < 0 || now > max_time) throw Error("INVALID_TIME");
     const auto& saved = state.contains("production") ? state.at("production") : initial;
     check_queue(saved, now);
@@ -220,8 +242,22 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
     const auto updated = number(saved.at("updatedAt"), 0, max_time);
     if (economy::period(updated, "daily") != economy::period(now, "daily")) queue["points"] = daily_points;
     queue["updatedAt"] = now;
-    if (action == "forge.start") start(state, queue, args, rules, now);
-    else settle(state, queue, args, rules, now, action == "forge.cancel");
+    if (action == "forge.claimAll") {
+        fields(args, {});
+        Json bag = {{"inventory", state.at("inventory")}};
+        bool any = false;
+        for (const auto& job : saved.at("jobs")) {
+            if (!completed(job, now)) continue;
+            settle(bag, queue, {{"jobId", job.at("jobId")}}, rules, now, false);
+            any = true;
+        }
+        if (!any) throw Error("FORGE_NOT_READY");
+        state.at("inventory").swap(bag.at("inventory"));
+    } else if (action == "forge.start") {
+        start(state, queue, args, rules, now);
+    } else {
+        settle(state, queue, args, rules, now, action == "forge.cancel");
+    }
     state["production"] = std::move(queue);
     return true;
 }

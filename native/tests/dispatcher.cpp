@@ -1,6 +1,8 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 
 #include <future>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <set>
 #include <source_location>
@@ -28,7 +30,7 @@ void rejects(Action action, string_view code = {}, std::source_location where = 
 }
 
 Json rules() {
-    return Json::parse(R"({
+    auto result = Json::parse(R"({
         "economy":{
             "daily":{"10":30},
             "shop":{
@@ -44,6 +46,14 @@ Json rules() {
             "achievements":{"2":{"target":1,"rewards":{"20":4}},"3":{"target":1,"rewards":{"21":1}}}
         }
     })");
+    const auto examples = std::filesystem::path(__FILE__).parent_path().parent_path() / "examples";
+    for (const auto* filename : {"production.json", "equipment.json", "progression.json"}) {
+        std::ifstream file(examples / filename);
+        require(file.good());
+        result.update(Json::parse(file));
+    }
+    result["production"]["recipes"]["1"]["seconds"] = 600;
+    return result;
 }
 
 struct Fixture {
@@ -227,6 +237,78 @@ void world(Fixture& f) {
     f.error("ChangeAvatarReq", {{"guid", "7"}, {"skill_id", 1}}, "UNSUPPORTED_AVATAR_ACTION");
 }
 
+void packet_projection_rollback(Fixture& f) {
+    f.admin("mail.send", {{"title", "Future"}, {"content", "test"}});
+    const auto before = f.db.update_player(f.uid, [](Json& state) {
+        // This epoch fits native storage but cannot be carried by a uint32 field.
+        state.at("mail").back()["expiresAt"] = 5000000000LL;
+    });
+    const auto packet = f.frame("ReadMailNotify", {{"mail_id_list", {before.state.at("mail").back().at("id")}}});
+    rejects<std::invalid_argument>([&] { f.dispatcher.dispatch(f.uid, packet, before.version); });
+    auto after = f.players.get(f.uid);
+    require(after.version == before.version && after.state == before.state);
+}
+
+void crafting(Fixture& f) {
+    f.admin("inventory.give", {{"items", {{"101", 100}, {"102", 10}, {"103", 4}}}});
+    f.error("ForgeStartReq", {{"forge_id", 1}, {"forge_count", 1}, {"avatar_id", 789}}, "AVATAR_NOT_OWNED");
+    require(f.send("ForgeStartReq", {{"forge_id", 1}, {"forge_count", 2}, {"avatar_id", 7}}).empty());
+    auto queue = f.send("ForgeGetQueueDataReq", Json::object(), false);
+    const auto& first = queue.at("forge_queue_map").at("1");
+    require(first.at("avatar_id") == 7 && first.at("unfinish_count") == 2 && first.at("forge_id") == 1);
+    f.error("ForgeQueueManipulateReq", {{"forge_queue_id", 1}}, "FORGE_NOT_READY");
+    f.error("ForgeQueueManipulateReq", {{"forge_queue_id", 1}, {"manipulate_type", 2}}, "INVALID_FORGE_OPERATION");
+    auto cancelled = f.send("ForgeQueueManipulateReq", {{"forge_queue_id", 1}, {"manipulate_type", 1}});
+    require(cancelled.at("return_item_list").at(0).at("count") == 4);
+    auto advance = [&] {
+        f.db.update_player(f.uid, [](Json& state) {
+            auto& job = state.at("production").at("jobs").at(0);
+            job["startedAt"] = job.at("startedAt").get<std::int64_t>() - 650;
+            job["pointDay"] = 0;
+        });
+    };
+    f.send("ForgeStartReq", {{"forge_id", 1}, {"forge_count", 2}});
+    advance();
+    auto partial = f.send("ForgeQueueManipulateReq", {{"forge_queue_id", 2}});
+    require(partial.at("output_item_list").at(0).at("count") == 1);
+    f.error("_TakeAllForgeOutputReq", Json::object(), "FORGE_NOT_READY");
+    advance();
+    auto rest = f.send("_TakeAllForgeOutputReq");
+    require(rest.at("output_item_list") == partial.at("output_item_list"));
+    require(f.players.get(f.uid).state.at("production").at("jobs").empty());
+}
+
+void progression(Fixture& f) {
+    f.admin("player.exp", {{"id", 1}});
+    require(f.send("TakePlayerLevelRewardReq", {{"level", 2}}).at("reward_id") == 12);
+    f.error("TakePlayerLevelRewardReq", {{"level", 2}}, "REWARD_ALREADY_CLAIMED");
+    const Json upgrade = {{"avatar_guid", "7"}, {"item_param_list", {{{"item_id", 101}, {"count", 3}}}}};
+    auto response = f.send("AvatarUpgradeReq", upgrade);
+    require(response.at("old_level") == 1 && response.at("cur_level") == 3);
+    require(f.send("AvatarPromoteReq", {{"guid", "7"}}).at("guid") == "7");
+    f.error("AvatarUpgradeReq", {{"avatar_guid", "9"}}, "AVATAR_NOT_OWNED");
+    f.error("AvatarPromoteReq", {{"guid", "4294967303"}}, "INVALID_ID");
+}
+
+void equipment(Fixture& f) {
+    f.admin("equipment.grant", {{"itemId", 501}});
+    f.admin("equipment.grant", {{"itemId", 502}});
+    const Json wear = {{"equip_guid", "1"}, {"avatar_guid", "7"}};
+    require(f.send("WearEquipReq", wear) == wear);
+    require(f.send("SetEquipLockStateReq", {{"target_equip_guid", "1"}, {"is_locked", true}}).at("is_locked"));
+    f.error("SetEquipLockStateBatchReq", {{"equip_guid_list", {"1", "1"}}}, "DUPLICATE_ID");
+    f.error("SetEquipLockStateBatchReq", {{"equip_guid_list", {"1", "3"}}}, "EQUIPMENT_NOT_FOUND");
+    require(f.send("SetEquipLockStateBatchReq", {{"equip_guid_list", {"1", "2"}}}).empty());
+    Json upgrade = {{"target_weapon_guid", "1"}, {"item_param_list", {{{"item_id", 101}, {"count", 1}}}}};
+    f.error("WeaponUpgradeReq", upgrade, "EQUIPMENT_COST_MISMATCH");
+    upgrade["item_param_list"][0]["count"] = 2;
+    const auto enhanced = f.send("WeaponUpgradeReq", upgrade);
+    require(enhanced.at("old_level") == 1 && enhanced.at("cur_level") == 2);
+    const Json takeoff = {{"slot", 1}, {"avatar_guid", "7"}};
+    require(f.send("TakeoffEquipReq", takeoff) == takeoff);
+    f.error("TakeoffEquipReq", takeoff, "EQUIPMENT_NOT_FOUND");
+}
+
 void concurrent_purchase(Fixture& f) {
     const auto before = f.players.get(f.uid);
     const auto request = f.frame("BuyGoodsReq", {{"shop_type", 1}, {"goods", {{"goods_id", 2}}}, {"buy_count", 1}});
@@ -271,6 +353,10 @@ int main() {
     world(fixture);
     concurrent_purchase(fixture);
     frozen_rewards(fixture);
+    packet_projection_rollback(fixture);
+    crafting(fixture);
+    progression(fixture);
+    equipment(fixture);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

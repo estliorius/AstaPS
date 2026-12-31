@@ -1,0 +1,22 @@
+{
+  "progression": {
+    "player": {
+      "exp": [10, 20, 30],
+      "sources": {"1": 30},
+      "rewards": {
+        "2": {"rewardId": 12, "items": {"104": 1}},
+        "3": {"rewardId": 13, "items": {"103": 1}}
+      }
+    },
+    "avatar": {
+      "exp": [10, 20, 30],
+      "materials": {
+        "101": {"exp": 10, "cost": {"102": 1}},
+        "105": {"exp": 5}
+      },
+      "promotions": [
+        {"level": 3, "minPlayerLevel": 2, "cost": {"103": 1}}
+      ]
+    }
+  }
+}

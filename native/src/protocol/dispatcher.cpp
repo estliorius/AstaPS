@@ -1,6 +1,7 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include "social.hpp"
+#include "handlers.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -9,34 +10,7 @@
 
 namespace io::xiaohua::protocol {
 namespace {
-using domain::Error;
-using domain::Json;
-using domain::identifier;
-using domain::positive;
-using std::string_view;
-
-std::int64_t milliseconds_now() {
-    using namespace std::chrono;
-    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-}
-
-// Proto3 omits zero-valued fields. Never narrow an unsigned wire ID to a
-// signed player ID before validating the domain range.
-std::int32_t id(const Json& data, string_view key) {
-    return positive(data.value(key, Json(0)));
-}
-
-const Json& section(const Json& data, string_view key) {
-    static const auto empty = Json::object();
-    const auto it = data.find(key);
-    return it == data.end() ? empty : *it;
-}
-
-const Json& batch(const Json& data, string_view key) {
-    const auto& list = section(data, key);
-    if (!list.is_array() || list.empty() || list.size() > 32) throw Error("INVALID_BATCH");
-    return list;
-}
+using namespace handlers;
 
 Json ids_to_args(const Json& list, const char* key) {
     Json args = Json::array();
@@ -49,33 +23,6 @@ Json ids_to_args(const Json& list, const char* key) {
     return args;
 }
 
-struct Context {
-    domain::Players& players;
-    std::int32_t uid;
-    std::optional<std::int64_t> expected;
-    string_view request;
-    const Json& in;
-    std::optional<std::int64_t> version;
-
-    std::optional<domain::Players::Transaction> transaction;
-
-    void self(string_view field) const {
-        if (in.contains(field) && in.at(field) != uid) throw Error("UID_MISMATCH");
-    }
-
-    Json read() {
-        if (transaction) return transaction->state();
-        auto player = players.get(uid);
-        version = player.version;
-        return std::move(player.state);
-    }
-
-    const Json& change(string_view action, const Json& args) {
-        if (!transaction) throw Error("REVISION_REQUIRED");
-        return args.is_array() ? transaction->apply_many(action, args) : transaction->apply(action, args);
-    }
-};
-
 Json ping(Context& ctx) {
     return {{"client_time", ctx.in.value("client_time", 0U)}, {"seq", ctx.in.value("seq", 0U)}};
 }
@@ -86,7 +33,7 @@ Json profile(Context& ctx) {
                     ctx.in.contains("xbox_user_id") || ctx.in.value("is_online_id", false)))
         throw Error("UNSUPPORTED_TARGET");
     ctx.self(social ? "uid" : "target_uid");
-    const auto state = ctx.read();
+    const auto& state = ctx.read();
     const auto& p = state.at("profile");
     Json detail{{"uid", ctx.uid}, {"nickname", p.at("nickname")}, {"signature", p.at("signature")},
                 {"avatar_id", p.at("avatarId")}, {"name_card_id", p.at("nameCard")},
@@ -114,16 +61,6 @@ Json edit_profile(Context& ctx) {
     return {{field, state.at("profile").at(property)}};
 }
 
-Json item_list(const Json& items, std::int64_t multiplier = 1, const char* quantity = "count") {
-    Json result = Json::array();
-    for (const auto& [key, units] : items.items()) {
-        const auto total = positive(units) * multiplier;
-        if (total > INT32_MAX) throw Error("ITEM_COUNT_OVERFLOW");
-        result.push_back({{"item_id", identifier(key)}, {quantity, total}});
-    }
-    return result;
-}
-
 Json mail_data(const Json& mail) {
     Json attachments = Json::array();
     for (auto& item : item_list(mail.at("items"), 1, "item_num"))
@@ -138,7 +75,7 @@ Json mail_data(const Json& mail) {
 
 Json inbox(Context& ctx) {
     if (ctx.in.value("is_collected", false)) throw Error("UNSUPPORTED_MAILBOX");
-    const auto state = ctx.read();
+    const auto& state = ctx.read();
     const auto now = milliseconds_now();
     Json out = Json::object();
     if (ctx.request == "GetAllMailNotify") {
@@ -210,7 +147,7 @@ Json combine(Context& ctx) {
     if (ctx.in.contains("avatar_guid")) {
         const auto& guid = ctx.in.at("avatar_guid").get_ref<const std::string&>();
         identifier(guid);
-        const auto state = ctx.read();
+        const auto& state = ctx.read();
         if (!section(section(state, "world"), "avatars").contains(guid)) throw Error("AVATAR_NOT_OWNED");
         out["avatar_guid"] = guid;
     }
@@ -250,8 +187,8 @@ Json shop(Context& ctx) {
         throw Error("UNKNOWN_SHOP");
 
     const auto& catalog = ctx.players.catalog();
-    const auto state = ctx.read();
-    const auto now = milliseconds_now() / 1000;
+    const auto& state = ctx.read();
+    const auto now = ctx.now();
     Json listing{{"shop_type", shop_type}};
     std::size_t costs = 0;
     for (const auto& [key, offer] : catalog.at("economy").at("shop").items()) {
@@ -287,7 +224,7 @@ Json purchase(Context& ctx) {
     }
 
     const auto& state = ctx.change("shop.buy", args);
-    const auto now = milliseconds_now() / 1000;
+    const auto now = ctx.now();
     Json out{{"shop_type", shop_type}};
     for (const auto& buy : args) {
         const auto key = std::to_string(positive(buy.at("id")));
@@ -310,7 +247,7 @@ Json scene_points(Context& ctx) {
     const auto& catalog = ctx.players.catalog();
     const auto& scenes = section(catalog.at("world"), "scenes");
     if (!scenes.contains(key)) throw Error("UNKNOWN_SCENE");
-    const auto state = ctx.read();
+    const auto& state = ctx.read();
     const auto& visited = section(section(state, "world"), "scenes");
     const auto& unlocked = section(section(visited, key), "points");
     Json out{{"belong_uid", ctx.uid}, {"scene_id", scene}, {"is_relogin", ctx.in.value("is_relogin", false)}};
@@ -417,6 +354,18 @@ constexpr Route routes[] = {
     {"ChangeTeamNameReq", "ChangeTeamNameRsp", rename_team, true},
     {"ChooseCurAvatarTeamReq", "ChooseCurAvatarTeamRsp", select_team, true},
     {"ChangeAvatarReq", "ChangeAvatarRsp", switch_avatar, true},
+    {"ForgeStartReq", "ForgeStartRsp", start_forge, true},
+    {"ForgeGetQueueDataReq", "ForgeGetQueueDataRsp", forge_queue, false},
+    {"ForgeQueueManipulateReq", "ForgeQueueManipulateRsp", settle_forge, true},
+    {"_TakeAllForgeOutputReq", "_TakeAllForgeOutputRsp", settle_forge, true},
+    {"AvatarUpgradeReq", "AvatarUpgradeRsp", avatar_upgrade, true},
+    {"AvatarPromoteReq", "AvatarPromoteRsp", avatar_promote, true},
+    {"TakePlayerLevelRewardReq", "TakePlayerLevelRewardRsp", level_reward, true},
+    {"WearEquipReq", "WearEquipRsp", equip, true},
+    {"TakeoffEquipReq", "TakeoffEquipRsp", unequip, true},
+    {"SetEquipLockStateReq", "SetEquipLockStateRsp", lock_equipment, true},
+    {"SetEquipLockStateBatchReq", "SetEquipLockStateBatchRsp", lock_equipment, true},
+    {"WeaponUpgradeReq", "WeaponUpgradeRsp", enhance, true},
 };
 } // namespace
 
@@ -443,7 +392,7 @@ Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional
     if (!is_social && route->mutates && !revision) throw Error("REVISION_REQUIRED");
     const auto response_name = is_social ? extra->response : route->response;
     const auto opcode = registry_.id(response_name).value();
-    Context ctx{players_, uid, revision, name, input, {}, {}};
+    Context ctx{players_, uid, revision, name, input, {}, {}, {}};
     if (!is_social && route->mutates) {
         ctx.transaction.emplace(players_, uid, revision.value());
         ctx.version = revision;

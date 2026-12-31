@@ -30,7 +30,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 心跳与玩家存档（26 种）
+## 心跳与玩家存档（38 种）
 
 表中的 `Req` 对应同名前缀的 `Rsp`。两个使用通知的请求单独标明回复类型。
 
@@ -62,10 +62,24 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `ChangeTeamNameReq` | 是 | `team_id`、`team_name`，最多 16 个码点 |
 | `ChooseCurAvatarTeamReq` | 是 | 切换至已有的 `team_id` |
 | `ChangeAvatarReq` | 是 | 按 `guid` 切换队内成员，不接受同时移动或释放技能 |
+| `ForgeStartReq` | 是 | 按 `forge_id` 和 `forge_count` 下单，可选本人已拥有的 `avatar_id` |
+| `ForgeGetQueueDataReq` | 否 | 返回可用队列数、订单 ID、已完成和未完成数量、下一件与整单完成时间 |
+| `ForgeQueueManipulateReq` | 是 | `forge_queue_id` 指定订单，`manipulate_type` 为 0 时领取，为 1 时取消并退还材料 |
+| `_TakeAllForgeOutputReq` | 是 | 一次领取当前所有已完成的部分，任何一笔超出容量时整体回滚 |
+| `AvatarUpgradeReq` | 是 | `avatar_guid` 与 `item_param_list`，每种升级材料只能出现一次 |
+| `AvatarPromoteReq` | 是 | 按 `guid` 突破，校验当前等级上限、玩家等级和材料 |
+| `TakePlayerLevelRewardReq` | 是 | 按 `level` 领取已解锁的等级奖励，返回冻结的 `reward_id` |
+| `WearEquipReq` | 是 | 将 `equip_guid` 实例穿戴给 `avatar_guid` 对应的角色 |
+| `TakeoffEquipReq` | 是 | 卸下 `avatar_guid` 的 `slot` 槽位装备 |
+| `SetEquipLockStateReq` | 是 | `target_equip_guid` 和 `is_locked`，解锁时布尔字段可以省略 |
+| `SetEquipLockStateBatchReq` | 是 | `equip_guid_list` 和 `is_locked`，重复或未知实例导致整批失败 |
+| `WeaponUpgradeReq` | 是 | 按 `target_weapon_guid` 强化一级，`item_param_list` 须与规则的本级价格完全一致，不接受用装备做材料 |
+
+角色 GUID 使用本人角色 ID，装备 GUID 使用本人装备实例 ID，二者在 Protobuf JSON 中都用十进制字符串表示。锻造队列编号使用单调递增的订单 ID。超过无符号 32 位 Unix 秒范围的时间戳无法用队列消息表达，此时请使用 JSON 存档。所有写存档的协议先在内存中计算变更并编码应答。若应答无法编码，数据库保留原来的存档。
 
 ## 好友、屏蔽与私聊（10 种）
 
-游戏节点接入 `social::Service` 时共支持 36 种请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
+游戏节点接入 `social::Service` 时共支持 48 种请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
 
 | 请求 | 行为 |
 | --- | --- |

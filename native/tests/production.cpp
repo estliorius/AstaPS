@@ -273,6 +273,28 @@ void bounds_and_corruption() {
     exhausted.denied("forge.start", order, "FORGE_ID_EXHAUSTED");
 }
 
+void collect_all() {
+    Player p;
+    p.state["profile"]["level"] = 5;
+    p.denied("forge.start", {{"id", 1}, {"count", 2}, {"avatarId", 7}}, "AVATAR_NOT_OWNED");
+    p.state["world"]["avatars"]["7"] = Json::object();
+    p.act("forge.start", {{"id", 1}, {"count", 2}, {"avatarId", 7}});
+    p.act("forge.start", order);
+    p.denied("forge.claimAll", Json::object(), "FORGE_NOT_READY");
+    p.now += 10;
+    const auto orders = production::orders(p.state, p.now);
+    CHECK(orders.size() == 2 && orders[0]["ready"] == 1 && orders[0]["avatarId"] == 7);
+    p.rules["economy"] = {{"stackLimit", 1}};
+    p.denied("forge.claimAll", Json::object(), "STACK_LIMIT");
+    p.rules.erase("economy");
+    p.act("forge.claimAll", Json::object());
+    CHECK(p.jobs().size() == 1 && p.jobs().front().at("count") == 1 && p.bag().at("102") == 2);
+    p.denied("forge.claimAll", Json::object(), "FORGE_NOT_READY");
+    p.now += 10;
+    p.act("forge.claimAll", Json::object());
+    CHECK(p.jobs().empty() && p.bag().at("102") == 3);
+}
+
 } // namespace
 
 int main() {
@@ -281,5 +303,6 @@ int main() {
     timing_and_snapshots();
     capacity_and_retries();
     daily_budget();
+    collect_all();
     bounds_and_corruption();
 }
