@@ -101,3 +101,56 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  native:
+    name: Native C++20 server and packages
+    runs-on: ubuntu-latest
+    container: debian:trixie-slim
+    timeout-minutes: 35
+    steps:
+      - name: Install Debian build and test dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            git ca-certificates cmake ninja-build pkg-config g++ dpkg-dev python3 openssl \
+            libarchive-dev libssl-dev libsqlite3-dev libprotobuf-dev nlohmann-json3-dev \
+            libcpp-httplib-dev zlib1g-dev libmongoc-dev
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build server and optional migration utility
+        run: |
+          cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DASTAPS_WARNINGS_AS_ERRORS=ON -DASTAPS_MONGO_EXPORT=ON
+          cmake --build build/native --parallel 2
+
+      - name: Test modules and disposable local server processes
+        run: ctest --test-dir build/native --output-on-failure --parallel 2
+
+      - name: Package and verify the installed CLI
+        working-directory: build/native
+        run: |
+          cpack -G TGZ
+          cpack -G DEB
+          sha256sum -c ./*.sha256
+          dpkg -i ./*.deb
+          cd "$(mktemp -d)"
+          astaps --version
+          astaps protocol verify
+          astaps --init-config
+          astaps --doctor
+
+      - name: Upload Debian server and command-line tools
+        uses: actions/upload-artifact@v7
+        with:
+          name: io.xiaohua.astaps-linux
+          path: |
+            build/native/*.tar.gz
+            build/native/*.deb
+            build/native/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
