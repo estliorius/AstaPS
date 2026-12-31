@@ -80,8 +80,7 @@ void validate(const Json& rules) {
         for (const auto& [hours, items] : choices.items()) {
             if (identifier(hours) > max_hours) throw Error("INVALID_EXPEDITION_DURATION");
             if (items.empty()) throw Error("INVALID_ITEMS");
-            Json scratch = {{"inventory", Json::object()}};
-            economy::grant(scratch, items, rules);
+            economy::validate_bundle(items, rules);
         }
     }
 }

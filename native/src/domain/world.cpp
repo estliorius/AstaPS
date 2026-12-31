@@ -52,9 +52,7 @@ Json& records(Json& parent, const std::string& key) {
 
 void validate_rewards(const Json& definition, const Json& rules) {
     if (!definition.contains("rewards")) return;
-    // Reuse inventory admission, including configured stack and slot limits.
-    Json scratch = {{"inventory", Json::object()}};
-    economy::grant(scratch, section(definition, "rewards"), rules);
+    economy::validate_bundle(section(definition, "rewards"), rules, true);
 }
 
 std::set<std::string> prerequisites(const Json& definition, std::string_view key, const Json& goals) {

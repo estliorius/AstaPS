@@ -42,8 +42,7 @@ void check_time(std::int64_t start, std::int64_t seconds, std::int64_t count) {
 }
 
 void check_capacity(const Json& items, const Json& rules) {
-    Json scratch = {{"inventory", Json::object()}};
-    economy::grant(scratch, items, rules);
+    economy::validate_bundle(items, rules, true);
 }
 
 void validate_recipe(const Json& recipe, const Json& rules) {
@@ -136,9 +135,7 @@ void start(Json& state, Json& queue, const Json& args, const Json& rules, std::i
     if (args.contains("avatarId")) jobs.back()["avatarId"] = args.at("avatarId");
     queue["lastJobId"] = last + 1;
     queue["points"] = remaining;
-    if (!cost.empty() && !economy::apply(state, "inventory.take", {{"items", cost}}, rules, now, true)) {
-        throw Error("UNKNOWN_ACTION");
-    }
+    if (!cost.empty()) economy::consume(state, cost);
 }
 
 std::int64_t completed(const Json& job, std::int64_t now) {

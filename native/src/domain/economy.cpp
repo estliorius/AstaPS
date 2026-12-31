@@ -246,6 +246,15 @@ Json catalog(const Json& rules) {
     return result;
 }
 
+void validate_bundle(const Json& items, const Json& rules, bool allow_empty) {
+    check_items(items, Limits(section(rules, "economy")), allow_empty);
+}
+
+void consume(Json& state, const Json& cost) {
+    check_items(cost, Limits(empty));
+    exchange(state, cost, empty, 1, Limits(empty));
+}
+
 void grant(Json& state, const Json& items, const Json& rules) {
     const Limits limits(section(rules, "economy"));
     check_items(items, limits, true);
@@ -263,8 +272,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
             if (items.empty()) throw Error("INVALID_ITEMS");
             grant(state, items, rules);
         } else {
-            check_items(items, Limits(empty));
-            exchange(state, items, empty, 1, Limits(config));
+            consume(state, items);
         }
         return true;
     }

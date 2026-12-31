@@ -22,9 +22,7 @@ std::size_t capacity(const Json& config) {
 }
 
 void check_materials(const Json& materials, const Json& rules) {
-    if (materials.empty()) throw Error("INVALID_ITEMS");
-    Json scratch = {{"inventory", Json::object()}};
-    economy::grant(scratch, materials, rules);
+    economy::validate_bundle(materials, rules);
 }
 
 const Json& definition(const Json& config, std::int32_t id) {
@@ -96,15 +94,13 @@ void equip(Json& item, const Slots& slots, const Json& avatars, const Json& conf
     previous = target;
 }
 
-void enhance(Json& state, Json& item, const Json& type, const Json& rules, std::int64_t now) {
+void enhance(Json& state, Json& item, const Json& type) {
     const auto level = static_cast<std::size_t>(positive(item.at("level")));
     if (level >= max_level || !type.contains("costs") || level > type.at("costs").size()) {
         throw Error("EQUIPMENT_MAX_LEVEL");
     }
     const auto& cost = type.at("costs").at(level - 1);
-    if (!economy::apply(state, "inventory.discard", {{"items", cost}}, rules, now, false)) {
-        throw Error("UNKNOWN_ACTION");
-    }
+    economy::consume(state, cost);
     item.at("level") = level + 1;
 }
 
@@ -187,7 +183,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
         } else if (!state.contains("inventory")) {
             throw Error("INVALID_INVENTORY");
         } else if (action == "equipment.enhance") {
-            enhance(state, item, type, rules, now);
+            enhance(state, item, type);
         } else {
             if (item.at("locked") == true) throw Error("EQUIPMENT_LOCKED");
             if (item.at("avatarId") != 0) throw Error("EQUIPMENT_IN_USE");

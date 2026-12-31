@@ -10,7 +10,6 @@ namespace {
 constexpr std::int64_t max_level = 255;
 constexpr std::int64_t max_time = 253402300799;
 constexpr std::size_t max_entries = 4096;
-const Json empty = Json::object();
 using rule_data::fields;
 using rule_data::section;
 
@@ -21,9 +20,7 @@ std::int64_t check_curve(const Json& curve) {
 }
 
 void check_items(const Json& items, const Json& rules) {
-    if (items.empty()) throw Error("INVALID_ITEMS");
-    Json scratch = {{"inventory", empty}};
-    economy::grant(scratch, items, rules);
+    economy::validate_bundle(items, rules);
 }
 
 void check_player(const Json& player, const Json& rules) {
@@ -177,7 +174,7 @@ std::int64_t experience(const Json& items, const Json& materials, Json& cost) {
     return earned;
 }
 
-void train(Json& state, bool promote, const Json& args, const Json& config, const Json& rules, std::int64_t now) {
+void train(Json& state, bool promote, const Json& args, const Json& config) {
     if (promote) fields(args, {"avatarId"});
     else fields(args, {"avatarId", "items"});
     auto& saved = owned(state, args);
@@ -212,7 +209,7 @@ void train(Json& state, bool promote, const Json& args, const Json& config, cons
     auto next = saved;
     advance(next, curve, level, ceiling(stage), earned);
     next["promoteLevel"] = stage;
-    if (!economy::apply(state, "inventory.take", {{"items", cost}}, rules, now, true)) throw Error("UNKNOWN_ACTION");
+    economy::consume(state, cost);
     saved.swap(next);
 }
 } // namespace
@@ -242,7 +239,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
         award(state.at("profile"), args, config.at("player"));
     } else {
         if (!config.contains("avatar")) throw Error("PROGRESSION_DISABLED");
-        train(state, action == "avatar.promote", args, config.at("avatar"), rules, now);
+        train(state, action == "avatar.promote", args, config.at("avatar"));
     }
     return true;
 }
