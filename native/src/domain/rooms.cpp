@@ -100,13 +100,19 @@ const Json& Rooms::encounter(const Json& def) const {
     return *it;
 }
 
-Json Rooms::describe(const Room& room, std::int32_t uid) const {
+Json Rooms::describe(const Room& room, std::int32_t uid, std::int64_t now) const {
     auto state = room.state;
     state["id"] = room.id;
     state["version"] = room.version;
     state["expiresAt"] = room.expires;
     state.erase("definition");
     if (state.at("hostUid") != uid) state.at("invites").clear();
+    if (state.at("hostUid") == uid && state.value("approval", false) && state.at("phase") == "lobby") {
+        state["applications"] = Json::array();
+        for (const auto& application : store_.applications(room, now)) {
+            state["applications"].push_back({{"uid", application.uid}, {"expiresAt", application.expires}});
+        }
+    }
     if (state.contains("fight")) {
         state.at("fight")["waveCount"] = state.at("fight").at("waves").size();
         state.at("fight").erase("waves");
@@ -127,7 +133,7 @@ Json Rooms::view(std::int32_t uid, std::int64_t after) const {
     const auto now = checked_time(clock_);
     Json response{{"room", nullptr}, {"lobbies", Json::array()}};
     if (auto room = store_.current(uid, now)) {
-        response["room"] = describe(*room, uid);
+        response["room"] = describe(*room, uid, now);
         return response;
     }
     auto rooms = store_.available(uid, now, after);
@@ -139,11 +145,19 @@ Json Rooms::view(std::int32_t uid, std::int64_t after) const {
         const auto& state = room.state;
         const auto dungeon = positive(state.at("dungeonId"));
         const auto key = std::to_string(dungeon);
-        if (state.at("phase") != "lobby" || !players_.catalog().at("dungeons").contains(key) ||
-            state.at("members").size() >= definition(dungeon).at("maxPlayers").get<std::size_t>()) continue;
+        if (state.at("phase") != "lobby" || !players_.catalog().at("dungeons").contains(key)) continue;
+        const bool approval = state.value("approval", false);
+        const bool pending = approval && !store_.applications(room, now, uid).empty();
+        // A player can still withdraw when someone else filled the last seat.
+        if (!pending && state.at("members").size() >= definition(dungeon).at("maxPlayers").get<std::size_t>()) continue;
         const auto host = positive(state.at("hostUid"));
-        response["lobbies"].push_back({{"id", room.id}, {"version", room.version}, {"dungeonId", dungeon},
-            {"hostUid", host}, {"count", state.at("members").size()}, {"invited", invited(state, uid)}});
+        Json lobby{{"id", room.id}, {"version", room.version}, {"dungeonId", dungeon},
+            {"hostUid", host}, {"count", state.at("members").size()}, {"invited", invited(state, uid)}};
+        if (approval) {
+            lobby["approval"] = true;
+            lobby["applied"] = pending;
+        }
+        response["lobbies"].push_back(std::move(lobby));
     }
     return response;
 }
@@ -225,8 +239,18 @@ bool Rooms::turn(Room& room, std::int32_t uid, const Json& args, bool skip,
 }
 
 Json Rooms::current(std::int32_t uid) const {
-    if (auto room = store_.current(uid, checked_time(clock_))) return describe(*room, uid);
+    const auto now = checked_time(clock_);
+    if (auto room = store_.current(uid, now)) return describe(*room, uid, now);
     return nullptr;
+}
+
+std::int64_t Rooms::apply(std::int32_t uid, std::int32_t host, std::int64_t version) {
+    const auto room = store_.current(host, checked_time(clock_));
+    if (!room || room->state.at("hostUid") != host || !room->state.value("approval", false))
+        throw Error("APPROVAL_REQUIRED");
+    const auto response = update(uid, {{"action", "apply"}, {"roomId", room->id}, {"version", version},
+                                      {"args", {{"targetUid", host}}}});
+    return number(response.at("applicationVersion"), 1, max_revision);
 }
 
 Json Rooms::execute(std::int32_t uid, const Json& command) {
@@ -265,17 +289,22 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
     const auto& args = command.at("args");
     if (!args.is_object()) throw Error("INVALID_FIELDS");
     Room room;
+    std::int32_t responding_to = 0;
     std::vector<Player> snapshots;
     bool settle = false;
     auto& state = room.state;
     if (action == "create") {
-        fields(args, {"dungeonId", "avatarId"}, {"public"});
+        fields(args, {"dungeonId", "avatarId"}, {"public", "approval"});
+        if ((args.contains("public") && !args.at("public").is_boolean()) ||
+            (args.contains("approval") && !args.at("approval").is_boolean())) throw Error("INVALID_FIELDS");
+        if (args.value("approval", false) && !args.value("public", false)) throw Error("APPROVAL_REQUIRED");
         if (store_.current(uid, now)) throw Error("ALREADY_IN_ROOM");
         const auto avatar = positive(args.at("avatarId"));
         state = {{"hostUid", uid}, {"dungeonId", positive(args.at("dungeonId"))},
                  {"phase", "lobby"}, {"public", args.value("public", false)}, {"attempt", 0},
                  {"members", Json::array({member(uid, avatar)})}, {"messages", Json::array()},
                  {"invites", Json::array()}};
+        if (args.value("approval", false)) state["approval"] = true;
         snapshots.push_back(inspect(uid, avatar, state, now));
     } else {
         const auto id = number(command.at("roomId"), 1, max_revision);
@@ -286,13 +315,47 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
         auto& members = state.at("members");
         auto& invites = state.at("invites");
         auto self = seat(members, uid);
+        const bool approval = state.value("approval", false);
+        const bool application = action == "apply" || action == "withdraw";
         if (action == "join") {
-            if (!state.at("public").get<bool>() && !invited(state, uid)) throw Error("INVITATION_REQUIRED");
+            if ((!state.at("public").get<bool>() || approval) && !invited(state, uid))
+                throw Error("INVITATION_REQUIRED");
+        } else if (application) {
+            if (!approval || !state.at("public").get<bool>()) throw Error("APPROVAL_REQUIRED");
+            require_phase(state, "lobby");
+            if (action == "apply") {
+                fields(args, {"targetUid"});
+                if (positive(args.at("targetUid")) != state.at("hostUid")) throw Error("APPROVAL_REQUIRED");
+                if (self != members.end() || store_.current(uid, now)) throw Error("ALREADY_IN_ROOM");
+                if (invited(state, uid)) throw Error("ALREADY_INVITED");
+                for (const auto& other : members)
+                    if (!store_.can_share(uid, positive(other.at("uid")))) throw Error("ACCOUNT_UNAVAILABLE");
+            } else fields(args, {});
         } else if (self == members.end()) throw Error("NOT_IN_ROOM");
         if (room.version != expected) throw storage::Conflict("Stale room version");
         if (now < number(state.at("updatedAt"), 0, 253402300799)) throw Error("CLOCK_ROLLBACK");
 
-        if (action == "join") {
+        if (application) {
+            if (action == "apply") {
+                const auto& def = definition(positive(state.at("dungeonId")));
+                if (members.size() >= def.at("maxPlayers").get<std::size_t>()) throw Error("DUNGEON_FULL");
+                const auto owner = players_.get(uid);
+                const auto& world = section(owner.state, "world");
+                if (!world.contains("activeAvatarId")) throw Error("AVATAR_NOT_OWNED");
+                inspect(uid, positive(world.at("activeAvatarId")), state, now);
+            }
+            using storage::ApplicationResult;
+            switch (store_.apply(room, uid, now, action == "withdraw")) {
+                case ApplicationResult::pending: throw Error("APPLICATION_PENDING");
+                case ApplicationResult::cooldown: throw Error("APPLICATION_COOLDOWN");
+                case ApplicationResult::missing: throw Error("APPLICATION_NOT_FOUND");
+                case ApplicationResult::limited: throw Error("APPLICATION_LIMIT");
+                case ApplicationResult::saved: break;
+            }
+            auto response = view(uid);
+            response["applicationVersion"] = room.version;
+            return response;
+        } else if (action == "join") {
             require_phase(state, "lobby");
             fields(args, {"avatarId"});
             if (self != members.end() || store_.current(uid, now)) throw Error("ALREADY_IN_ROOM");
@@ -306,19 +369,29 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
             invites.erase(std::remove(invites.begin(), invites.end(), uid), invites.end());
             // Prior lobby chat is not part of a new member's invitation.
             state.at("messages").clear();
-        } else if (action == "invite" || action == "cancelInvite") {
-            fields(args, {"uid"});
+        } else if (action == "invite" || action == "cancelInvite" || action == "respond") {
             require_host(state, uid);
             require_phase(state, "lobby");
+            if (action == "respond") {
+                fields(args, {"uid", "accept"});
+                if (!args.at("accept").is_boolean()) throw Error("INVALID_FIELDS");
+                if (!approval) throw Error("APPROVAL_REQUIRED");
+                responding_to = positive(args.at("uid"));
+                if (store_.applications(room, now, responding_to).empty()) throw Error("APPLICATION_NOT_FOUND");
+                if (args.at("accept") == true) {
+                    const auto& def = definition(positive(state.at("dungeonId")));
+                    if (members.size() >= def.at("maxPlayers").get<std::size_t>()) throw Error("DUNGEON_FULL");
+                }
+            } else fields(args, {"uid"});
             const auto peer = positive(args.at("uid"));
-            if (action == "invite") {
+            if (action == "invite" || (action == "respond" && args.at("accept") == true)) {
                 if (invites.size() >= 16) throw Error("INVITATION_LIMIT");
                 if (seat(members, peer) != members.end() || invited(state, peer)) throw Error("ALREADY_INVITED");
                 for (const auto& other : members)
                     if (!store_.can_share(peer, positive(other.at("uid")))) throw Error("ACCOUNT_UNAVAILABLE");
                 if (!store_.can_share(uid, peer)) throw Error("ACCOUNT_UNAVAILABLE");
                 invites.push_back(peer);
-            } else {
+            } else if (action == "cancelInvite") {
                 if (!invited(state, peer)) throw Error("NOT_INVITED");
                 invites.erase(std::remove(invites.begin(), invites.end(), peer), invites.end());
             }
@@ -370,8 +443,8 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
     }
     state["updatedAt"] = now;
     room.expires = now + lifetime;
-    store_.publish(room, uid, now, snapshots, settle, match_capacity);
+    store_.publish(room, uid, now, snapshots, settle, match_capacity, responding_to);
     if (action == "leave") return {{"room", nullptr}, {"lobbies", Json::array()}};
-    return {{"room", describe(room, uid)}, {"lobbies", Json::array()}};
+    return {{"room", describe(room, uid, now)}, {"lobbies", Json::array()}};
 }
 } // namespace io::xiaohua::domain

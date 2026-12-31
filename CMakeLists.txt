@@ -172,6 +172,12 @@ target_link_libraries(astaps_tower PUBLIC io::xiaohua::combat)
 target_link_libraries(astaps_gear PUBLIC io::xiaohua::equipment)
 astaps_module(onboarding native/src/domain/onboarding.cpp)
 target_link_libraries(astaps_onboarding PUBLIC io::xiaohua::world io::xiaohua::profile)
+astaps_module(supplies native/src/domain/supplies.cpp)
+target_link_libraries(astaps_supplies PUBLIC io::xiaohua::economy)
+astaps_module(field native/src/domain/field.cpp)
+target_link_libraries(astaps_field PUBLIC io::xiaohua::combat)
+astaps_module(challenge native/src/domain/challenge.cpp)
+target_link_libraries(astaps_challenge PUBLIC io::xiaohua::combat)
 astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
     native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
@@ -183,7 +189,9 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::housing
             io::xiaohua::gear
             io::xiaohua::tower
-            io::xiaohua::onboarding
+            io::xiaohua::field io::xiaohua::onboarding
+            io::xiaohua::supplies
+            io::xiaohua::challenge
             io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
@@ -231,6 +239,10 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/tower.cpp
     native/src/protocol/coop.cpp
     native/src/protocol/onboarding.cpp
+    native/src/protocol/supplies.cpp
+    native/src/protocol/story.cpp
+    native/src/protocol/field.cpp
+    native/src/protocol/challenge.cpp
     native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
@@ -266,6 +278,13 @@ astaps_suite(connection io::xiaohua::dispatcher)
 astaps_suite(rooms io::xiaohua::players io::xiaohua::social SQLite::SQLite3 Threads::Threads)
 astaps_suite(onboarding io::xiaohua::players)
 astaps_suite(onboarding_packets io::xiaohua::dispatcher)
+astaps_test(supplies)
+astaps_suite(supplies_packets io::xiaohua::dispatcher)
+astaps_suite(story_packets io::xiaohua::dispatcher)
+astaps_suite(field io::xiaohua::players)
+astaps_suite(field_packets io::xiaohua::dispatcher OpenSSL::Crypto)
+astaps_test(challenge)
+astaps_suite(challenge_packets io::xiaohua::dispatcher)
 astaps_suite(areas io::xiaohua::dispatcher)
 astaps_suite(investigation_packets io::xiaohua::dispatcher)
 astaps_suite(coop io::xiaohua::dispatcher)
@@ -286,6 +305,9 @@ if(BUILD_TESTING)
     add_test(NAME probe COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/probe.py" $<TARGET_FILE:astaps>)
     set_tests_properties(system connect dungeons probe PROPERTIES TIMEOUT 180)
+    add_test(NAME examples COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/native/tests/examples.py" $<TARGET_FILE:astaps>)
+    set_tests_properties(examples PROPERTIES TIMEOUT 120)
     add_test(NAME catalog COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/catalog.py" $<TARGET_FILE:astaps>)
 endif()

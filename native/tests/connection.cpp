@@ -1,5 +1,8 @@
+#include "private_directory.hpp"
 #include <io/xiaohua/protocol/connection.hpp>
+#include <io/xiaohua/social/service.hpp>
 #include <iostream>
+#include <random>
 #include <source_location>
 #include <set>
 
@@ -28,6 +31,7 @@ void timeout() {
     Connections gateway(discovery, 1);
     const Connections::Clock::time_point start{};
     auto opened = gateway.begin(one, setup, start);
+    rejects("SCENE_NOT_READY", [&] { gateway.visibility(one, {{"visible", true}}, start); });
     check(gateway.status(one, start + 299s) == opened);
     try { gateway.begin(two, setup, start + 301s); check(false); } catch (const storage::CapacityReached&) {}
     rejects("CONNECTION_REQUIRED", [&] { gateway.status(one, start + 599s); });
@@ -40,6 +44,13 @@ void timeout() {
     check(expired.at("reconnect") == false && expired.at("next") == "PlayerLoginReq");
     gateway.purge(start + 1501s);
     check(gateway.begin(one, setup, start + 1501s).at("reconnect") == expired.at("reconnect"));
+    gateway.touch(one, start + 1700s);
+    rejects("CONNECTION_REQUIRED", [&] { gateway.status(one, start + 1801s); });
+    check(gateway.web(one, setup, start + 1801s).at("phase") == "ready");
+    gateway.touch(one, start + 2090s);
+    gateway.touch(fresh, start + 2180s);
+    gateway.touch(one, start + 2390s);
+    rejects("CONNECTION_REQUIRED", [&] { gateway.status(one, start + 2390s); });
 }
 
 void lifecycle() {
@@ -114,6 +125,7 @@ void lifecycle() {
     }
     rejects("CONNECTION_SEQUENCE", [&] { send("EnterSceneReadyReq", transition); });
     check(gateway.status(one).at("phase") == "ready");
+    rejects("ONLINE_UNAVAILABLE", [&] { send("GetOnlinePlayerListReq", Json::object()); });
     check(send("PlayerSetPauseReq", {{"is_paused", true}}).empty());
     check(gateway.status(one).at("paused") == true);
     check(send("PlayerSetPauseReq", Json::object()).empty());
@@ -130,10 +142,80 @@ void lifecycle() {
     rejects("CONNECTION_REQUIRED", [&] { gateway.status(fresh); });
     check(players.get(one.uid).version == player.version);
 }
+
+struct Temporary {
+    std::filesystem::path root = std::filesystem::temp_directory_path() /
+        ("astaps-presence-" + std::to_string(std::random_device{}()));
+    Temporary() { check(test::create_private_directory(root)); }
+    ~Temporary() {
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
+    }
+};
+
+void presence() {
+    Temporary temp;
+    const auto file = temp.root / "playing.sqlite";
+    storage::Repository db(file);
+    domain::Players players(db);
+    social::Service service(file);
+    Registry schema;
+    Connections gateway(discovery);
+    Dispatcher packets(schema, players, &service, &gateway);
+    auto login = [&](int uid) {
+        const auto name = "member-only-" + std::to_string(uid);
+        db.create_account(name, "temporary-test", uid);
+        return db.login(name, "temporary-test").value();
+    };
+    const auto a = login(51), b = login(52);
+    const Access viewer{51, a.account.id, a.token}, peer{52, b.account.id, b.token};
+    players.administer(52, "profile.update", {{"nickname", "Courier"}, {"signature", "private"}, {"level", 7},
+                                              {"avatarId", 12}});
+    const auto send = [&](const char* name, const Access& user) {
+        const Frame request{schema.id(name).value(), schema.encode("PacketHead", {{"client_sequence_id", 7}}),
+                            schema.encode(name, Json::object())};
+        auto reply = packets.dispatch(user.uid, Frame::parse(request.serialize()), {}, &user);
+        const auto frame = Frame::parse(reply.frame.serialize());
+        check(!reply.revision && schema.decode("PacketHead", frame.header).at("client_sequence_id") == 7);
+        const auto response = std::string(name, std::string_view(name).size() - 3) + "Rsp";
+        check(schema.name(frame.opcode) == response);
+        return schema.decode(response, frame.body);
+    };
+    auto list = [&] { return send("GetOnlinePlayerListReq", viewer); };
+    rejects("CONNECTION_REQUIRED", list);
+    gateway.begin(viewer, setup);
+    rejects("SCENE_NOT_READY", list);
+    gateway.web(viewer, setup);
+    gateway.web(peer, setup);
+    check(list().empty());
+    gateway.visibility(peer, {{"visible", true}});
+    const Json card{{"uid", 52}, {"nickname", "Courier"}, {"avatar_id", 12}, {"player_level", 7}};
+    check(list() == Json{{"player_info_list", Json::array({card})}});
+    service.execute(52, "friend.block", {{"targetUid", 51}});
+    check(list().empty());
+    service.execute(52, "friend.unblock", {{"targetUid", 51}});
+    check(db.revoke(b.token) && list().empty());
+    check(db.revoke(a.token));
+    rejects("SESSION_REQUIRED", list);
+
+    // A real authenticated heartbeat renews a ready peer. Merely appearing
+    // in another player's directory does not prolong that peer's lifetime.
+    const auto c = db.login("member-only-51", "temporary-test").value();
+    const auto d = db.login("member-only-52", "temporary-test").value();
+    const Access reader{51, c.account.id, c.token}, sender{52, d.account.id, d.token};
+    const auto now = Connections::Clock::now();
+    gateway.web(reader, setup, now);
+    gateway.web(sender, setup, now - 200s);
+    gateway.visibility(sender, {{"visible", true}}, now - 200s);
+    send("PingReq", sender);
+    check(gateway.online(reader, service, 0, now + 150s).at("players").size() == 1);
+    check(gateway.online(reader, service, 0, now + 310s).at("players").empty());
+}
 } // namespace
 
 int main() {
     timeout();
     lifecycle();
+    presence();
     std::cout << "Verified session binding, region selection, scene sequence, snapshot and reconnect\n";
 }

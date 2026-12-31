@@ -2,25 +2,10 @@
 #include <io/xiaohua/domain/navigation.hpp>
 #include <io/xiaohua/domain/rule_data.hpp>
 
-#include <cmath>
+#include "vector.hpp"
 
 namespace io::xiaohua::protocol::handlers {
-namespace {
 using domain::rule_data::fields;
-
-Json point(const Json& vector) {
-    Json result = Json::array();
-    for (const auto* field : {"x", "y", "z"}) {
-        const auto value = vector.value(field, Json(0));
-        if (!value.is_number()) throw Error("INVALID_POSITION");
-        const auto coordinate = value.get<double>();
-        if (!std::isfinite(coordinate) || std::abs(coordinate) > 1'000'000 || std::trunc(coordinate) != coordinate)
-            throw Error("INVALID_POSITION");
-        result.push_back(static_cast<std::int64_t>(coordinate));
-    }
-    return result;
-}
-} // namespace
 
 Json change_game_time(Context& ctx) {
     // Non-default force flags are deliberately outside the supported subset.
@@ -65,9 +50,9 @@ Json query_path(Context& ctx) {
     const auto& destination = ctx.in.at("destination_pos");
     const bool repeated = ctx.request == "QueryPathReq";
     if (repeated && (!destination.is_array() || destination.size() != 1)) throw Error("INVALID_DESTINATION");
-    const auto target = point(repeated ? destination.front() : destination);
+    const auto target = grid_point(repeated ? destination.front() : destination);
     const auto& state = ctx.read();
-    if (ctx.in.contains("source_pos") && section(section(state, "scene"), "position") != point(ctx.in.at("source_pos")))
+    if (ctx.in.contains("source_pos") && section(section(state, "scene"), "position") != grid_point(ctx.in.at("source_pos")))
         throw Error("POSITION_MISMATCH");
     const auto route = domain::navigation::path(state, ctx.players.catalog(), id(ctx.in, "scene_id"), target);
     Json out{{"query_id", ctx.in.value("query_id", 0)}, {"query_status", "PathStatusType_STATUS_SUCC"}};

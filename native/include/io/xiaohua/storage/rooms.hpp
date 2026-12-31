@@ -13,6 +13,13 @@ struct Room {
     nlohmann::json state = nlohmann::json::object();
 };
 
+struct Application {
+    std::int32_t uid;
+    std::int64_t expires;
+};
+
+enum class ApplicationResult { saved, pending, missing, limited, cooldown };
+
 // The seat index enforces membership across concurrent game nodes. Room
 // revisions guard lobby operations separately from ordinary player revisions.
 class RoomStore {
@@ -24,6 +31,10 @@ public:
     std::optional<Room> match(std::int32_t uid, std::int64_t now, std::int32_t dungeon,
                               std::int32_t capacity) const;
     bool can_share(std::int32_t uid, std::int32_t peer) const;
+    std::vector<Application> applications(const Room& room, std::int64_t now,
+                                          std::int32_t applicant = 0) const;
+    // Non-members may only change their own application and the revision.
+    ApplicationResult apply(Room& room, std::int32_t actor, std::int64_t now, bool withdraw);
     void expect_revision(const Room& room, std::int64_t now) const;
     void purge(std::int64_t now);
 
@@ -33,7 +44,7 @@ public:
     // With persist=false the supplied players are read dependencies only.
     void publish(Room& room, std::int32_t actor, std::int64_t now,
                  std::span<const Player> players = {}, bool persist = false,
-                 std::int32_t match_capacity = 0);
+                 std::int32_t match_capacity = 0, std::int32_t responding_to = 0);
 
 private:
     Repository& repo_;

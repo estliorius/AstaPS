@@ -77,6 +77,83 @@ class Connections(unittest.TestCase):
             self.assertEqual(stream(wire, code=1), {"ok": False, "responses": [
                 {"ok": False, "error": "UNAUTHORIZED", "status": 401}]})
 
+    def test_opt_in_directory(self):
+        app = self.app
+        app.create_user()
+        app.cli("account", "create", "private-second", "7002", stdin=app.password)
+        app.cli("player", "apply", "7002", "profile.update",
+                stdin=json.dumps({"nickname": "Courier", "level": 7, "avatarId": 12, "signature": "private"}))
+        endpoint = "/api/v1/connect"
+        online, web = endpoint + "/online", endpoint + "/web"
+        ops = {r["request"]: r for r in app.cli("protocol", "handlers")}
+        request = self.encode(ops["GetOnlinePlayerListReq"], {})
+        expected = [{"uid": 7002, "nickname": "Courier", "level": 7, "avatarId": 12}]
+
+        def get(token, path=online, body=None, status=200):
+            code, _, result = app.call(path, body, token=token, port=app.game)
+            self.assertEqual(code, status)
+            return result["data"] if code == 200 else result["error"]
+
+        def other():
+            return app.call("/api/v1/login", dict(app.account, username="private-second"))[2]["data"]["token"]
+
+        def share(token):
+            result = get(token, web, self.setup)
+            self.assertEqual(result["phase"], "ready")
+            self.assertFalse(result["visible"])
+            self.assertTrue(get(token, online, {"visible": True})["visible"])
+
+        with app.running("DISPATCH_ONLY"), app.running("GAME_ONLY"):
+            a, b = app.login(), other()
+            self.assertEqual(get(None, web, self.setup, 401), "UNAUTHORIZED")
+            self.assertEqual(get(a, status=422), "CONNECTION_REQUIRED")
+            self.assertEqual(get(a, web, dict(self.setup, uid=7002), 422), "INVALID_FIELDS")
+            get(a, endpoint, self.setup)
+            self.assertEqual(get(a, online, {"visible": True}, 422), "SCENE_NOT_READY")
+            share(a)
+            self.assertFalse(get(b, web, self.setup)["visible"])
+            self.assertEqual(get(a), {"edition": "CN", "region": "local", "visible": True, "players": []})
+            self.assertEqual(get(b, online, {"visible": 1}, 422), "INVALID_FIELDS")
+            self.assertEqual(get(b, online, {"uid": 7001, "visible": True}, 422), "INVALID_FIELDS")
+            share(b)
+            self.assertEqual(get(a)["players"], expected)
+            self.assertEqual(get(a, online + "?after=7002")["players"], [])
+            for query in ("after=-1", "after=2147483648", "after=1&after=2", "other=1"):
+                self.assertEqual(get(a, online + "?" + query, status=422), "INVALID_CURSOR")
+            code, _, packed = app.call("/api/v1/packet", request, token=a, port=app.game)
+            self.assertEqual(code, 200)
+            opcode, body = next(frames(packed))
+            self.assertEqual(opcode, ops["GetOnlinePlayerListReq"]["responseOpcode"])
+            self.assertEqual(app.cli("protocol", "decode", "GetOnlinePlayerListRsp", stdin=body.hex()),
+                             {"player_info_list": [{"uid": 7002, "nickname": "Courier",
+                                                    "player_level": 7, "avatar_id": 12}]})
+            get(b, online, {"visible": False})
+            self.assertEqual(get(a)["players"], [])
+            get(b, online, {"visible": True})
+            get(a, "/api/v1/social", {"action": "friend.block", "args": {"targetUid": 7002}})
+            self.assertEqual(get(a)["players"], [])
+            self.assertEqual(get(b)["players"], [])
+            get(a, "/api/v1/social", {"action": "friend.unblock", "args": {"targetUid": 7002}})
+            self.assertEqual(get(a)["players"], expected)
+            self.assertFalse(get(b, web, dict(self.setup, edition="OS", restart=True))["visible"])
+            get(b, online, {"visible": True})
+            self.assertEqual(get(a)["players"], [])
+            self.assertEqual(get(b)["players"], [])
+            get(b, web, dict(self.setup, restart=True))
+            share(b)
+            self.assertEqual(get(a)["players"], expected)
+            b = other()
+            self.assertEqual(get(a)["players"], [])
+            share(b)
+            self.assertEqual(get(a)["players"], expected)
+            self.assertEqual(app.call("/api/v1/session", token=b, method="DELETE")[0], 200)
+            self.assertEqual(get(a)["players"], [])
+            b = other()
+            share(b)
+            app.cli("account", "disable", "7002")
+            self.assertEqual(get(a)["players"], [])
+            self.assertEqual(get(b, status=401), "UNAUTHORIZED")
+
     def test_bootstrap(self):
         app = self.app
         app.seed_demo()

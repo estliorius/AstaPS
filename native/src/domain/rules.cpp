@@ -1,10 +1,13 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/challenge.hpp>
+#include <io/xiaohua/domain/supplies.hpp>
 #include <io/xiaohua/domain/onboarding.hpp>
 #include <io/xiaohua/domain/combat.hpp>
 #include <io/xiaohua/domain/dungeons.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/domain/expeditions.hpp>
+#include <io/xiaohua/domain/field.hpp>
 #include <io/xiaohua/domain/gear.hpp>
 #include <io/xiaohua/domain/housing.hpp>
 #include <io/xiaohua/domain/investigation.hpp>
@@ -44,10 +47,13 @@ constexpr Section sections[] = {
     {"training", training::validate, training::catalog},
     {"combat", combat::validate, combat::catalog},
     {"scenes", scenes::validate, scenes::catalog},
+    {"field", field::validate, field::catalog},
     {"dungeons", dungeons::validate, dungeons::catalog},
     {"stories", stories::validate, stories::catalog},
     {"tower", tower::validate, tower::catalog},
     {"onboarding", onboarding::validate, onboarding::catalog},
+    {"supplies", supplies::validate, supplies::catalog},
+    {"challenge", challenge::validate, challenge::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -94,6 +100,7 @@ struct Route {
 constexpr Route routes[] = {
     {"achievement", apply<world::apply>},
     {"avatar", avatar_action},
+    {"challenge", apply<challenge::apply>},
     {"clock", apply<navigation::apply>},
     {"combat", emit<combat::apply>},
     {"compound", apply<production::apply>},
@@ -102,6 +109,7 @@ constexpr Route routes[] = {
     {"dungeon", [](const Action& a) { return dungeons::apply(a.state, a.name, a.args, a.rules); }},
     {"equipment", apply<equipment::apply>},
     {"expedition", [](const Action& a) { return expeditions::apply(a.state, a.name, a.args, a.rules, a.now); }},
+    {"field", emit<field::apply>},
     {"forge", apply<production::apply>},
     {"gear", apply<gear::apply>},
     {"home", apply<housing::apply>},
@@ -118,6 +126,7 @@ constexpr Route routes[] = {
     {"season", apply<seasons::apply>},
     {"shop", apply<economy::apply>},
     {"story", apply<stories::apply>},
+    {"supplies", apply<supplies::apply>},
     {"team", apply<world::apply>},
     {"tower", emit<tower::apply>},
     {"waypoint", apply<world::apply>},
@@ -147,7 +156,7 @@ void progress(Json& state, std::string_view action, const Json& args, const Json
 
     const auto original = signals.size();
     for (std::size_t i = 0; i < original; ++i) {
-        if (signals[i].type == "combat.win" || signals[i].type == "dungeon.clear") {
+        if (signals[i].type == "combat.win" || signals[i].type == "dungeon.clear" || signals[i].type == "field.clear") {
             // The interpreter may append a flag event and reallocate the array.
             const auto trigger = signals[i];
             scenes::react(state, trigger, rules, now, signals);
@@ -173,6 +182,14 @@ Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
 void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
     if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
     const auto prefix = action.substr(0, action.find('.'));
+    if ((action == "combat.start" || action == "field.start" ||
+         action == "tower.select" || action == "tower.enter") &&
+        rule_data::section(state, "challenge").contains("active"))
+        throw Error("CHALLENGE_IN_PROGRESS");
+    if ((prefix == "scene" || prefix == "waypoint" || action == "combat.start" ||
+         action == "tower.select" || action == "tower.enter" || action == "story.deliver") &&
+        rule_data::section(state, "field").contains("active"))
+        throw Error("FIELD_IN_PROGRESS");
     const auto route = std::ranges::lower_bound(routes, prefix, {}, &Route::prefix);
     Signals signals;
     if (route == std::end(routes) || route->prefix != prefix ||

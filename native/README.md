@@ -2,7 +2,7 @@
 
 **`io.xiaohua.astaps`** 是可独立启动的原生服务器。它使用 SQLite 保存账号与进度，支持同机分服、本地命令行管理、HTTP JSON 接口和有版本保护的 Protobuf 请求。首次运行不需要 Java、MongoDB、游戏安装包或外部资源。示例使用自定义的数字编号。
 
-当前版本面向服务端开发、联调和数据迁移。协议表能描述和编解码 7.3.0 的 2,199 个命令，实际实现范围见[协议处理器清单](docs/packets.md)与[旧服请求移植对照](docs/coverage.md)。[自有客户端](docs/connections.md)可使用 OS、CN 分区和本服认证，**未经修改的原版 OS/CN 客户端不能直接登录**。本机 KCP 使用独立的会话封包。原生版提供自定义回合战斗、场景脚本、分支剧情和联机副本。它们使用独立的规则与存档，不能直接加载原作内容、旧服脚本或 Java 插件。旧服切换前请对照[存档映射和缺项](docs/migration.md)。
+当前版本面向服务端开发、联调和数据迁移。协议表能描述和编解码 7.3.0 的 2,199 个命令，实际实现范围见[协议处理器清单](docs/packets.md)与[旧服请求移植对照](docs/coverage.md)。[自有客户端](docs/connections.md)可使用 OS、CN 分区和本服认证，**未经修改的原版 OS/CN 客户端不能直接登录**。本机 KCP 使用独立的会话封包。原生版提供[实时遭遇](docs/field.md)、回合战斗、场景脚本、分支剧情和联机副本。它们使用独立的规则与存档，不能直接加载原作内容、旧服脚本或 Java 插件。旧服切换前请对照[存档映射和缺项](docs/migration.md)。
 
 ## 启动一个本地实例
 
@@ -119,11 +119,11 @@ docker compose -f compose.native.yaml down
 | 了解目录布局、模块依赖、数据一致性和测试方法 | [架构与开发](docs/architecture.md) |
 | 验证旧配置、离线迁移并核对进度 | [只读导出工具](docs/mongo-export.md) · [迁移范围](docs/migration.md) |
 | 接收和发送消息 | [二进制协议](docs/packets.md) · [本机 KCP](docs/kcp.md) · [好友与私聊](docs/social.md) |
-| 配置材料、商店、合成、邮件与定时订单 | [经济规则](docs/economy.md) · [锻造](docs/production.md) |
+| 配置材料、商店、合成、邮件与定时订单 | [经济规则](docs/economy.md) · [锻造](docs/production.md) · [补给](docs/supplies.md) |
 | 配置队伍、离线派遣、传送点、任务、成就和升级 | [世界进度](docs/world.md) · [事件联动](docs/events.md) · [升级、突破与技能](docs/progression.md) · [装备](docs/equipment.md) |
 | 使用本服账号登录并进入场景 | [新玩家初始角色](docs/onboarding.md) · [分区与进场](docs/connections.md) · [本机连通性测试](docs/probe.md) · [区域交互](docs/areas.md) · [时钟和路线](docs/navigation.md) |
 | 编写场景和任务 | [脚本与区域](docs/scenes.md) · [分支剧情](docs/stories.md) · [赛季活动](docs/seasons.md) · [调查目标](docs/investigation.md) |
-| 配置战斗与多人房间 | [战斗](docs/combat.md) · [联机副本](docs/dungeons.md) · [周期挑战](docs/tower.md) |
+| 配置战斗与多人房间 | [实时遭遇](docs/field.md) · [回合战斗](docs/combat.md) · [联机副本](docs/dungeons.md) · [周期挑战](docs/tower.md) · [多轮连战](docs/challenge.md) |
 | 管理家园与进阶装备 | [家园与家具](docs/housing.md) · [装备突破与筛选](docs/gear.md) |
 | 读取数据表和 ZIP | [表格工具](docs/tables.md) |
 

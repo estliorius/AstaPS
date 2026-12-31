@@ -1,5 +1,6 @@
 #include <io/xiaohua/protocol/connection.hpp>
 #include <io/xiaohua/domain/rule_data.hpp>
+#include <io/xiaohua/social/service.hpp>
 #include "handlers.hpp"
 
 #include <openssl/evp.h>
@@ -9,6 +10,7 @@
 #include <array>
 #include <map>
 #include <mutex>
+#include <vector>
 
 namespace io::xiaohua::protocol {
 namespace {
@@ -29,10 +31,11 @@ constexpr ConnectionRoute routes[] = {
     {"EnterSceneDoneReq", "EnterSceneDoneRsp"},
     {"PostEnterSceneReq", "PostEnterSceneRsp"},
     {"PlayerSetPauseReq", "PlayerSetPauseRsp"},
+    {"GetOnlinePlayerListReq", "GetOnlinePlayerListRsp"},
 };
 
 constexpr std::array phases{"connected"sv, "loading"sv, "preparing"sv, "initialized"sv, "entered"sv, "ready"sv};
-static_assert(phases.size() == std::size(routes));
+static_assert(phases.size() + 1 == std::size(routes));
 
 Fingerprint fingerprint(Access session) {
     if (session.uid <= 0 || session.account <= 0 || session.token.size() != 64) throw Error("SESSION_REQUIRED");
@@ -60,10 +63,23 @@ struct Link {
     bool reconnect;
     std::size_t phase = 0;
     bool paused = false;
+    bool visible = false;
+
+    bool ready() const { return phase + 1 == phases.size(); }
+
+    void prepare_web(Access session) {
+        // A web session runs the same ordered transitions. No client-supplied
+        // UID, session token or phase is accepted in the JSON entry request.
+        while (!ready()) {
+            const Json body = phase == 0 ? Json{{"client_version", "7.3.0"}, {"target_uid", session.uid}}
+                                         : Json{{"enter_scene_token", scene_token}};
+            apply(session, routes[phase].request, body);
+        }
+    }
 
     Json info() const {
         Json result{{"edition", edition}, {"region", region}, {"version", "7.3.0"},
-                    {"phase", phases.at(phase)}, {"paused", paused}, {"reconnect", reconnect},
+                    {"phase", phases.at(phase)}, {"paused", paused}, {"reconnect", reconnect}, {"visible", visible},
                     {"enterSceneToken", scene_token}, {"idleSeconds", std::chrono::seconds(idle).count()}};
         if (phase + 1 < phases.size()) result["next"] = routes[phase].request;
         return result;
@@ -131,10 +147,19 @@ Connections::Connections(Json discovery, std::size_t capacity)
 Connections::~Connections() = default;
 
 Connections::Json Connections::begin(Access session, const Json& options, Clock::time_point now) {
+    return open(session, options, now, false);
+}
+
+Connections::Json Connections::web(Access session, const Json& options, Clock::time_point now) {
+    return open(session, options, now, true);
+}
+
+Connections::Json Connections::open(Access session, const Json& options, Clock::time_point now, bool web) {
     domain::rule_data::fields(options, {"edition", "region", "version"}, {"restart"});
     const auto& editions = impl_->discovery.at("editions");
     const auto edition = domain::text(options.at("edition"), 8);
     const auto region = domain::text(options.at("region"), 128);
+    if (options.contains("restart") && !options.at("restart").is_boolean()) throw Error("INVALID_FIELDS");
     const bool restart = options.value("restart", false);
     if (options.at("version") != impl_->discovery.at("version")) throw Error("CLIENT_VERSION_MISMATCH");
     if (!editions.contains(edition)) throw Error("UNKNOWN_EDITION");
@@ -154,7 +179,8 @@ Connections::Json Connections::begin(Access session, const Json& options, Clock:
         reconnect = old.owner == owner && now - old.seen < idle;
         if (reconnect && !restart) {
             if (old.edition != edition || old.region != region) throw Error("CONNECTION_IN_USE");
-            old.seen = now;
+            if (web) old.prepare_web(session);
+            old.seen = std::max(now, old.seen);
             return old.info();
         }
     } else if (links.size() >= impl_->capacity) {
@@ -162,13 +188,82 @@ Connections::Json Connections::begin(Access session, const Json& options, Clock:
         if (links.size() >= impl_->capacity) throw storage::CapacityReached("Connection limit reached");
     }
     Link link{owner, edition, region, now, transition_id(previous), reconnect};
+    if (web) link.prepare_web(session);
     return links.insert_or_assign(session.uid, std::move(link)).first->second.info();
+}
+
+void Connections::touch(Access session, Clock::time_point now) {
+    const auto owner = fingerprint(session);
+    std::lock_guard guard(impl_->lock);
+    auto it = impl_->links.find(session.uid);
+    if (it == impl_->links.end() || it->second.owner != owner) return;
+    auto& link = it->second;
+    if (now - link.seen >= idle) impl_->links.erase(it);
+    else if (link.ready()) link.seen = std::max(now, link.seen);
+}
+
+Connections::Json Connections::visibility(Access session, const Json& options, Clock::time_point now) {
+    domain::rule_data::fields(options, {"visible"});
+    if (!options.at("visible").is_boolean()) throw Error("INVALID_FIELDS");
+    std::lock_guard guard(impl_->lock);
+    auto& link = impl_->lookup(session, now);
+    if (!link.ready()) throw Error("SCENE_NOT_READY");
+    link.visible = options.at("visible").get<bool>();
+    link.seen = std::max(now, link.seen);
+    return link.info();
+}
+
+Connections::Json Connections::online(Access session, const social::Service& service, std::int32_t after,
+                                      Clock::time_point now) {
+    if (after < 0) throw Error("INVALID_CURSOR");
+    std::vector<social::Presence> candidates;
+    const auto eligible = [&](const Link& viewer, const Link& peer) {
+        return peer.visible && peer.ready() && now - peer.seen < idle &&
+               peer.edition == viewer.edition && peer.region == viewer.region;
+    };
+    std::uint32_t scene;
+    {
+        std::lock_guard guard(impl_->lock);
+        auto& viewer = impl_->lookup(session, now);
+        if (!viewer.ready()) throw Error("SCENE_NOT_READY");
+        viewer.seen = std::max(now, viewer.seen);
+        scene = viewer.scene_token;
+        candidates.reserve(impl_->links.size());
+        for (auto it = impl_->links.upper_bound(after); it != impl_->links.end(); ++it) {
+            if (it->first != session.uid && eligible(viewer, it->second))
+                candidates.push_back({it->first, it->second.owner});
+        }
+    }
+    // Never hold the connection lock over SQLite, including when another
+    // process is writing. A link may have opted out while the query ran.
+    auto rows = service.online({session.uid, fingerprint(session)}, candidates);
+    Json result;
+    {
+        std::lock_guard guard(impl_->lock);
+        const auto& viewer = impl_->lookup(session, now);
+        if (!viewer.ready() || viewer.scene_token != scene) throw Error("STALE_SCENE");
+        result = {{"edition", viewer.edition}, {"region", viewer.region}, {"visible", viewer.visible}};
+        const auto removed = std::remove_if(rows.begin(), rows.end(), [&](const Json& row) {
+            const auto uid = positive(row.at("uid"));
+            const auto before = std::ranges::lower_bound(candidates, uid, {}, &social::Presence::uid);
+            const auto live = impl_->links.find(uid);
+            return before == candidates.end() || before->uid != uid || live == impl_->links.end() ||
+                   before->digest != live->second.owner || !eligible(viewer, live->second);
+        });
+        rows.erase(removed, rows.end());
+    }
+    if (rows.size() > social::page_size) {
+        rows.erase(social::page_size);
+        result["next"] = rows.back().at("uid");
+    }
+    result["players"] = std::move(rows);
+    return result;
 }
 
 Connections::Json Connections::status(Access session, Clock::time_point now) {
     std::lock_guard guard(impl_->lock);
     auto& link = impl_->lookup(session, now);
-    link.seen = now;
+    link.seen = std::max(now, link.seen);
     return link.info();
 }
 
@@ -185,7 +280,17 @@ void Connections::purge(Clock::time_point now) {
 }
 
 Frame Connections::answer(const Registry& schema, Access session, const ConnectionRoute& route,
-                          const Json& input, std::string header, Clock::time_point now) {
+                          const Json& input, std::string header, const social::Service* service, Clock::time_point now) {
+    if (route.request == "GetOnlinePlayerListReq") {
+        if (!service) throw Error("ONLINE_UNAVAILABLE");
+        domain::rule_data::fields(input, {});
+        const auto page = online(session, *service, 0, now);
+        auto body = Json::object();
+        for (const auto& row : page.at("players"))
+            body["player_info_list"].push_back({{"uid", row.at("uid")}, {"nickname", row.at("nickname")},
+                {"player_level", row.at("level")}, {"avatar_id", row.at("avatarId")}});
+        return {schema.id(route.response).value(), std::move(header), schema.encode(route.response, body)};
+    }
     std::lock_guard guard(impl_->lock);
     auto& link = impl_->lookup(session, now);
     auto next = link;
@@ -193,7 +298,7 @@ Frame Connections::answer(const Registry& schema, Access session, const Connecti
     const auto opcode = schema.id(route.response);
     if (!opcode) throw Error("UNSUPPORTED_PACKET");
     Frame reply{*opcode, std::move(header), schema.encode(route.response, body)};
-    next.seen = now;
+    next.seen = std::max(now, next.seen);
     link = std::move(next);
     return reply;
 }

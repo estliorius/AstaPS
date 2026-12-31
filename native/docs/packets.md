@@ -230,6 +230,8 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | 请求 | 需要房间版本 | 行为 |
 | --- | --- | --- |
 | `GetWorldMpInfoReq` | 否 | 读取本人当前是否已与其他成员组成队伍 |
+| `PlayerApplyEnterMpReq` | 是 | 按大厅公布的房主 `target_uid` 和大厅版本提交申请。申请在等待期间不占位 |
+| `PlayerApplyEnterMpResultReq` | 是 | 房主处理 `apply_uid` 的申请。仅 `is_agreed=true` 发出邀请，申请人仍需加入 |
 | `PlayerStartMatchReq` | 否 | 用当前出战角色公开匹配。传 `match_type=1` 和 `dungeon_id`，此处 `match_id` 约定为副本编号 |
 | `PlayerCancelMatchReq` | 是 | 在大厅阶段主动离队，要求 `match_type=1` |
 | `PlayerConfirmMatchReq` | 是 | 房主设置准备状态，传 `match_type=1` 和 `is_agreed` |
@@ -265,12 +267,75 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `_UiSettingInputTypeNotify` | 是 | 保存输入方式并原样应答，支持键盘、手柄和触屏 |
 | `PushTipsReadFinishReq` | 是 | 按 push_tips_id 标记服务器配置的教程已读 |
 
+## 料理和快捷补给
+
+[规则与示例](supplies.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `PlayerCookArgsReq` | 否 | 按食谱和持有材料查询料理参数 |
+| `PlayerCookReq` | 是 | 扣除材料并按熟练度和每日限制制作料理 |
+| `GetWidgetSlotReq` | 否 | 查看已配备的快捷栏 |
+| `_GetWidgetQuickSlotListReq` | 否 | 查看快捷栏设置与物品编号 |
+| `_SetWidgetQuickSlotListReq` | 是 | 设置多项快捷补给 |
+| `SetWidgetSlotReq` | 是 | 切换已配备的快捷栏 |
+| `SetUpLunchBoxWidgetReq` | 是 | 保存餐盒中的料理选择 |
+| `QuickUseWidgetReq` | 是 | 使用当前选中的补给，检查数量和冷却 |
+| `WidgetDoBagReq` | 是 | 使用背包内指定的补给 |
+
+## 剧情与交付
+
+[任务链与对话](stories.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `PersonalLineAllDataReq` | 否 | 查询已解锁剧情与前置任务 |
+| `UnlockPersonalLineReq` | 是 | 接取符合前置条件的剧情 |
+| `GetQuestLackingResourceReq` | 否 | 按剧情编号查询尚未满足的前置条件 |
+| `_AnecdoteGetDataReq` | 否 | 列出剧情进度和完成状态 |
+| `_AnecdoteFinishReq` | 是 | 仅在剧情真正完成后领取奖励 |
+| `QuestUpdateQuestVarReq` | 是 | 仅接受当前对话阶段、顺序号与一项已定义的选项 |
+| `ItemGivingReq` | 是 | 核对剧情阶段、交付区域和完整材料清单，扣除物品后推进剧情 |
+
+## 多轮连战
+
+[规则与示例](challenge.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `LeyLineChallengeGetDataReq` | 否 | 查询连战赛程、当前轮次和奖励状态 |
+| `LeyLineChallengeGetAvatarListReq` | 否 | 列出可供组队的已拥有角色 |
+| `LeyLineChallengeSetTeamReq` | 是 | 保存各轮编队草稿，同一角色只能参加一轮 |
+| `LeyLineChallengeEnterReq` | 是 | 核验编队并进入挑战，固定关卡规则和角色属性 |
+| `LeyLineChallengeSetRoundTeamReq` | 是 | 调整指定轮次的编队 |
+| `LeyLineChallengeStartReq` | 是 | 开启本轮。回合操作使用 `challenge.turn` |
+| `LeyLineChallengeRetryReq` | 是 | 按原编队重试，已经使用的回合仍计入成绩 |
+| `LeyLineChallengeTerminateReq` | 是 | 提前退出，不发首通奖励 |
+| `LeyLineChallengeTakeRewardReq` | 是 | 整笔领取已结算的首通物品 |
+
+## 实时遭遇与移动
+
+[瞄准、技能和批量操作的约定](field.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `EntityForceSyncReq` | 是 | 只接受自己的实体和整格位置，按所在场景或实时遭遇检查速度与障碍物 |
+| `EvtDoSkillSuccNotify` | 是 | 依据服务器属性、目标、射程及冷却执行技能 |
+| `EvtAvatarEnterFocusNotify` | 是 | 开启水平瞄准，非零的 `focus_forward` 指定中心线 |
+| `EvtAvatarUpdateFocusNotify` | 是 | 仅在已进入瞄准时调整方向 |
+| `EvtAvatarExitFocusNotify` | 是 | 离开瞄准 |
+| `EvtSetAttackTargetNotify` | 是 | 锁定可见目标，省略目标编号取消锁定 |
+| `SeeMonsterReq` | 是 | 保存指定敌人在当前时刻的可见状态 |
+| `MonsterAlertChangeNotify` | 是 | 核对 1 至 8 名敌人的攻击预警，拒绝客户端改写仇恨 |
+| `CombatInvocationsNotify` | 是 | 同一事务中最多移动和选敌各一次，不接收命中、治疗或伤害结算 |
+
 ## 已认证连接与进场
 
 以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。
 
 | 请求 | 行为 |
 | --- | --- |
+| `GetOnlinePlayerListReq` | 读取当前节点中完成进场并自愿公开的队友。隐藏自己与双向屏蔽的账号 |
 | `PlayerLoginReq` | 校验既有会话、客户端版本与可选的本人 UID。拒绝附带登录凭据 |
 | `EnterSceneReadyReq` | 核对进场编号，从 loading 进入 preparing |
 | `SceneInitFinishReq` | 确认初始化完成 |

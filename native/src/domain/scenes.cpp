@@ -165,7 +165,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     identifier(id);
     const auto& scene = scenes.at(id);
     fields(scene, {"name", "spawn", "radius", "maxStep", "entities"},
-           {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear",
+           {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear", "onFieldClear",
             "obstacles", "navVersion"});
     text(scene.at("name"), 64);
     const collision::Obstacles obstacles(scene);
@@ -225,6 +225,11 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     for (const auto& [source, steps] : section(scene, "onWin").items()) {
         identifier(source);
         if (!section(section(rules, "combat"), "encounters").contains(source)) throw Error("UNKNOWN_EVENT_SOURCE");
+        refs.script(scene, steps);
+    }
+    for (const auto& [source, steps] : section(scene, "onFieldClear").items()) {
+        identifier(source);
+        if (!section(rules, "field").contains(source)) throw Error("UNKNOWN_EVENT_SOURCE");
         refs.script(scene, steps);
     }
     for (const auto& [source, steps] : section(scene, "onClear").items()) {
@@ -515,7 +520,7 @@ void validate(const Json& rules) {
 Json catalog(const Json& rules) {
     auto scenes = section(rules, "scenes");
     for (auto& scene : scenes) {
-        for (const auto* field : {"onEnter", "onWin", "onClear", "timers"}) scene.erase(field);
+        for (const auto* field : {"onEnter", "onWin", "onClear", "onFieldClear", "timers"}) scene.erase(field);
         if (scene.contains("zones")) {
             for (auto& zone : scene.at("zones")) {
                 for (const auto* event : {"onEnter", "onLeave", "onComplete"}) zone.erase(event);
@@ -560,11 +565,14 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
 }
 
 void react(Json& state, const Signal& event, const Json& rules, std::int64_t now, Signals& signals) {
-    if ((event.type != "combat.win" && event.type != "dungeon.clear") || !state.contains("scene")) return;
+    if (!state.contains("scene")) return;
+    const auto hook = event.type == "combat.win" ? "onWin" : event.type == "dungeon.clear" ? "onClear" :
+                      event.type == "field.clear" ? "onFieldClear" : nullptr;
+    if (!hook) return;
     const auto& record = section(state, "scene");
     if (!record.contains("sceneId")) throw Error("INVALID_SCENE_STATE");
     const auto& scene = section(section(rules, "scenes"), key(record.at("sceneId")));
-    const auto& handlers = section(scene, event.type == "combat.win" ? "onWin" : "onClear");
+    const auto& handlers = section(scene, hook);
     const auto it = handlers.find(std::to_string(event.id));
     if (it == handlers.end()) return;
     Engine engine(state, rules, now);

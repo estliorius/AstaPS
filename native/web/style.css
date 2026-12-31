@@ -123,7 +123,7 @@ header h1 {font-size: 1.74rem}
 .starter-options strong,.starter-options small {display: block}
 .starter-options small {margin-top: .3rem; font-weight: 400}
 .starter-submit {display: flex; flex-wrap: wrap; align-items: end; gap: .8rem}
-.starter-submit label {flex: 1; min-width: min(14rem,100%)}
+.panel .starter-submit label {flex: 1; min-width: min(14rem,100%)}
 .starter-submit button {min-height: 46px}
 .guide summary {color: var(--teal); cursor: pointer}
 .guide summary:focus-visible {border-radius: .3rem}
@@ -177,7 +177,8 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
 .story p,.story small {color: #e7f7ef}
 .story button,.journey-view button {white-space: normal; overflow-wrap: anywhere; max-width: 100%}
 .story button {color: #244539; background: var(--gold); padding-inline: 1.15rem}
-.story button:hover {background: #ffebbf}
+.story button:enabled:hover {background: #ffebbf}
+.story button:disabled {background: #c1d4cd; color: #37574e}
 .story:focus,.journey-view:focus {outline: none}
 .journey-switch {
   display: flex; width: fit-content; max-width: 100%; background: #e1ece6; border-radius: 12px; padding: 4px;
@@ -218,6 +219,31 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
 .formation {--tone: var(--teal); --tint: #eef8f3}
 .formation.enemies {--tone: #b95435; --tint: #fff5ef}
 .formation h3 {color: var(--tone)}
+.field-layout {
+  display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap: 1rem 1.3rem;
+  align-items: center; grid-template-areas: "map controls" "map targets" "skills skills";
+}
+.field-controls {grid-area: controls; gap: .6rem}
+.field-layout .formation {grid-area: targets}
+.field-layout .skill-bar {grid-area: skills}
+.field-warning {color: #a33920; font-size: .9rem}
+.field-chart {grid-area: map; width: 100%; max-width: 26rem; margin: auto; text-align: center; container-type: inline-size}
+.field-map {table-layout: fixed; border-spacing: 2px; width: 100%; margin: 0 auto .5rem; background: #dae9e2; border-radius: 8px}
+.field-map td {padding: 0; background: #f3faf6; border-radius: 4px}
+.field-map span {display: grid; place-items: center; aspect-ratio: 1; font: 650 .8rem/1 sans-serif}
+.field-map.dense {border-spacing: 1px}
+.field-map.dense span {font-size: clamp(7px,3cqw,12px)}
+.field-map .wall {background: #5a706e}
+.field-map .hero-cell {color: white; background: var(--teal)}
+.field-map .enemy-cell {color: white; background: #ae462d}
+.field-map .selected {box-shadow: inset 0 0 0 3px #42241d}
+.field-map .warning {box-shadow: inset 0 0 0 3px #ed9422; font-weight: bold}
+.field-moves {display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .35rem}
+.field-moves button:first-child {grid-column: 2}
+.field-moves button:nth-child(2) {grid-column: 1}
+.field-moves button {padding-inline: .35rem}
+.field-layout .formation .unit {padding: .55rem}
+.journey-view .tools h2 {margin: 0}
 .formation .unit {border: 1px solid var(--line); background: white; text-align: left; color: var(--ink); border-radius: 11px; padding: .75rem}
 .unit[aria-pressed=true],.unit:enabled:hover,.formation .unit.current {border-color: var(--tone); background: var(--tint); box-shadow: inset 0 0 0 1px var(--tone)}
 .unit:disabled {opacity: .65}
@@ -245,7 +271,7 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
 .room-auto button.plain {font-size: .86rem; color: var(--teal); padding: .45rem}
 .room-auto button.plain:hover {background: var(--soft)}
 .room-picker {align-items: end}
-.room-picker label {flex: 1; min-width: min(11rem,100%)}
+.panel.room-picker > label {flex: 1; min-width: min(14rem,100%)}
 .room-picker select {max-width: 24rem}
 .dungeon-preview {background: #eff7f1; align-content: center; border-radius: 12px; padding: 1.3rem; display: grid; gap: .5rem}
 .dungeon-preview .tools {color: var(--teal); margin-bottom: .2rem}
@@ -317,7 +343,12 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
   .stats small {font-size: .79rem}
   #who {display: none}
   .map-layout,.battle-setup {grid-template-columns: minmax(0,1fr); gap: 1rem}
-  .garden-layout {grid-template-columns: minmax(0,1fr)}
+  .garden-layout,.field-layout {grid-template-columns: minmax(0,1fr)}
+  .field-layout {grid-template-areas: "map" "controls" "skills" "targets"; gap: .7rem}
+  .field-chart {max-width: 19rem}
+  .field-map:not(.dense) {max-width: 13rem; margin-bottom: .2rem}
+  .field-chart small {display: block; font-size: .77rem}
+  .field-layout .skill-bar button {padding: .55rem .25rem}
   .story {padding-right: 1.15rem}
   .story > .icon {width: 12.5rem; top: -.5rem; right: -.8rem; opacity: .8; mask-image: linear-gradient(to bottom,black 50%,transparent)}
   .story select {max-width: 66%; background-color: #1b514a}
@@ -333,6 +364,7 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
   nav {display: grid; grid-template-columns: repeat(5,minmax(0,1fr))}
   nav button {padding: .44rem 0}
   .journey-switch {display: grid; grid-template-columns: repeat(2,minmax(0,1fr))}
+  .journey-switch button:last-child:nth-child(odd) {grid-column: 1 / -1}
   .journey-switch .icon {display: none}
   .axis-fields input {padding-inline: .5rem}
   .garden {padding: 2px}

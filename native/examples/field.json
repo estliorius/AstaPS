@@ -1,0 +1,30 @@
+{
+  "field": {
+    "1": {
+      "name": "岸边演练",
+      "sceneId": 1, "anchor": [0,0,0], "enterRange": 8, "radius": 3, "durationSeconds": 90, "cooldownSeconds": 10,
+      "obstacles": [{"min": [-2,0,-1], "max": [-2,0,1]}],
+      "enemies": [
+        {"entityId": 111, "name": "演练木偶", "position": [2,0,0], "hp": 32, "attack": 6, "reach": 1,
+         "attackEvery": 4, "moveEvery": 3, "windup": 3}
+      ],
+      "rewards": {"101": 1}, "firstRewards": {"102": 2}
+    },
+    "2": {
+      "name": "堤坝抢修",
+      "sceneId": 1, "anchor": [4,0,0], "enterRange": 4, "radius": 5,
+      "durationSeconds": 120, "cooldownSeconds": 30,
+      "obstacles": [
+        {"min": [-3,0,-1], "max": [-1,0,-1]}, {"min": [1,0,1], "max": [3,0,1]},
+        {"min": [-3,0,3], "max": [-3,0,4]}
+      ],
+      "enemies": [
+        {"entityId": 121, "name": "滚轴", "position": [-3,0,-3], "hp": 70, "attack": 14, "reach": 1,
+         "attackEvery": 3, "moveEvery": 1, "windup": 2},
+        {"entityId": 122, "name": "测距仪", "position": [4,0,2], "hp": 52, "attack": 10, "reach": 4,
+         "attackEvery": 2, "moveEvery": 2, "windup": 2}
+      ],
+      "rewards": {"101": 3, "102": 2}, "firstRewards": {"109": 1}
+    }
+  }
+}

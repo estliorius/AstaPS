@@ -1,0 +1,13 @@
+{
+  "supplies": {
+    "dailyLimit": 8,
+    "recipes": {
+      "1": {"name": "烘烤潮麦饼", "cost": {"101": 1}, "itemId": 106, "mastery": 2, "maxBatch": 5},
+      "2": {"name": "炖煮灯塔汤", "cost": {"101": 1, "102": 1}, "itemId": 107, "mastery": 3, "maxBatch": 4, "requiresRecipe": 1}
+    },
+    "meals": {
+      "106": {"name": "潮麦饼", "items": {"103": 1}, "cooldownSeconds": 3},
+      "107": {"name": "灯塔汤", "items": {"108": 1}, "cooldownSeconds": 6}
+    }
+  }
+}

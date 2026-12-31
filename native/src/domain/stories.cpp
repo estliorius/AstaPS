@@ -1,6 +1,7 @@
 #include <io/xiaohua/domain/stories.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/rule_data.hpp>
+#include "collision.hpp"
 
 #include <algorithm>
 #include <map>
@@ -8,10 +9,45 @@
 #include <vector>
 
 namespace io::xiaohua::domain::stories {
-namespace {
-
 using rule_data::fields;
 using rule_data::section;
+
+Json missing_prerequisites(const Json& state, const Json& script) {
+    auto missing = Json::array();
+    const auto& records = section(state, "stories");
+    if (script.contains("requires")) {
+        for (const auto& id : script.at("requires")) {
+            const auto& prerequisite = section(records, std::to_string(positive(id)));
+            if (!prerequisite.contains("completedAt")) missing.push_back(id);
+        }
+    }
+    return missing;
+}
+
+bool in_region(const Json& state, const Json& rules, std::int32_t region) {
+    const auto& scene = section(state, "scene");
+    const auto& saved = section(section(scene, "regions"), std::to_string(region));
+    if (!saved.value("inside", false) || !scene.contains("sceneId") || !scene.contains("position")) return false;
+    // A saved entry can outlive a changed or removed zone. Recheck its current bounds.
+    const auto& map = section(section(rules, "scenes"), std::to_string(positive(scene.at("sceneId"))));
+    if (!map.contains("zones")) return false;
+    for (const auto& zone : map.at("zones")) {
+        if (!zone.contains("regionId") || zone.at("regionId") != region) continue;
+        return collision::distance_squared(collision::point(scene.at("position")), collision::point(zone.at("position")))
+               <= collision::square(positive(zone.at("range")));
+    }
+    return false;
+}
+
+const Json& current_stage(const Json& record) {
+    const auto& stages = section(section(record, "script"), "stages");
+    if (!record.contains("stageId")) throw Error("INVALID_STORY_STATE");
+    const auto it = stages.find(std::to_string(positive(record.at("stageId"))));
+    if (it == stages.end()) throw Error("INVALID_STORY_STATE");
+    return *it;
+}
+
+namespace {
 using Graph = std::map<std::int32_t, std::vector<std::int32_t>>;
 constexpr std::size_t max_stories = 1024;
 constexpr std::size_t max_active = 16;
@@ -74,7 +110,7 @@ void check_dungeon_gates(const Json& rules, const Graph& prerequisites) {
 }
 
 void check_stage(const Json& stage, std::vector<std::int32_t>& targets, const Json& rules,
-                 const SignalSources& sources) {
+                 const SignalSources& sources, const std::set<std::int32_t>& regions) {
     if (!stage.contains("type") || !stage.contains("text")) throw Error("MISSING_FIELD");
     text(stage.at("text"), 1024);
     const auto& type = stage.at("type");
@@ -91,6 +127,12 @@ void check_stage(const Json& stage, std::vector<std::int32_t>& targets, const Js
         const bool historical = signal == "scene.enter" || signal == "scene.interact" || signal == "scene.flag";
         if (stage.value("retroactive", false) && (target != 1 || !historical))
             throw Error("INVALID_STORY_HISTORY");
+        targets.push_back(positive(stage.at("next")));
+    } else if (type == "delivery") {
+        fields(stage, {"type", "text", "cost", "next"}, {"regionId"});
+        economy::validate_bundle(stage.at("cost"), rules);
+        if (stage.contains("regionId") && !regions.contains(positive(stage.at("regionId"))))
+            throw Error("UNKNOWN_STORY_REGION");
         targets.push_back(positive(stage.at("next")));
     } else if (type == "dialogue") {
         fields(stage, {"type", "text", "speaker", "choices"});
@@ -117,12 +159,7 @@ void start(Json& state, const std::string& key, const Json& rules, std::int64_t 
     const auto& scripts = section(rules, "stories");
     if (!scripts.contains(key)) throw Error("UNKNOWN_STORY");
     const auto& script = scripts.at(key);
-    if (script.contains("requires")) {
-        for (const auto& id : script.at("requires")) {
-            const auto it = records.find(std::to_string(positive(id)));
-            if (it == records.end() || !it->contains("completedAt")) throw Error("PREREQUISITE_NOT_MET");
-        }
-    }
+    if (!missing_prerequisites(state, script).empty()) throw Error("PREREQUISITE_NOT_MET");
     if (records.size() >= max_stories) throw Error("TOO_MANY_STORIES");
     std::size_t active = 0;
     for (const auto& record : records) {
@@ -131,14 +168,6 @@ void start(Json& state, const std::string& key, const Json& rules, std::int64_t 
     // A rule reload must never reinterpret a saved branch or alter its payout.
     state["stories"][key] = {{"startedAt", now}, {"stageId", script.at("start")}, {"progress", 0},
                              {"choices", Json::object()}, {"script", script}};
-}
-
-const Json& current_stage(const Json& record) {
-    const auto& stages = section(section(record, "script"), "stages");
-    if (!record.contains("stageId")) throw Error("INVALID_STORY_STATE");
-    const auto it = stages.find(std::to_string(positive(record.at("stageId"))));
-    if (it == stages.end()) throw Error("INVALID_STORY_STATE");
-    return *it;
 }
 
 void advance(Json& record, std::int32_t next, std::int64_t now) {
@@ -197,6 +226,21 @@ void choose(Json& record, const Json& args, std::int64_t now) {
     advance(record, positive(choice->at("next")), now);
 }
 
+void deliver(Json& state, Json& record, const Json& args, const Json& rules, std::int64_t now) {
+    const auto stage_id = positive(args.at("stageId"));
+    if (record.contains("completedAt") || record.at("stageId") != stage_id) throw Error("STALE_STORY_STAGE");
+    const auto& stage = current_stage(record);
+    if (stage.at("type") != "delivery") throw Error("NOT_STORY_DELIVERY");
+    if (stage.contains("regionId") && !in_region(state, rules, positive(stage.at("regionId"))))
+        throw Error("STORY_REGION_REQUIRED");
+    // Never debit a client-defined bundle. The request only confirms the saved offer.
+    const auto& cost = stage.at("cost");
+    economy::validate_bundle(args.at("items"), Json::object());
+    if (args.at("items") != cost) throw Error("STORY_COST_MISMATCH");
+    economy::consume(state, cost);
+    advance(record, positive(stage.at("next")), now);
+}
+
 void claim(Json& state, Json& record, const Json& rules, std::int64_t now) {
     if (record.contains("claimedAt")) throw Error("REWARD_ALREADY_CLAIMED");
     if (!record.contains("completedAt") || !record.contains("pendingRewards")) throw Error("REWARD_NOT_READY");
@@ -213,6 +257,12 @@ void validate(const Json& rules) {
     if (scripts.size() > max_stories) throw Error("TOO_MANY_STORIES");
     if (scripts.empty()) return;
     const SignalSources sources(rules);
+    std::set<std::int32_t> regions;
+    for (const auto& scene : section(rules, "scenes")) {
+        if (!scene.contains("zones")) continue;
+        for (const auto& zone : scene.at("zones"))
+            if (zone.contains("regionId")) regions.insert(positive(zone.at("regionId")));
+    }
     Graph prerequisites;
     for (const auto& [id, script] : scripts.items()) {
         auto& dependencies = prerequisites[identifier(id)];
@@ -231,7 +281,15 @@ void validate(const Json& rules) {
         const auto& stages = section(script, "stages");
         if (stages.empty() || stages.size() > max_stages) throw Error("INVALID_STORY_STAGES");
         Graph edges;
-        for (const auto& [key, stage] : stages.items()) check_stage(stage, edges[identifier(key)], rules, sources);
+        // ItemGivingReq carries only the story ID. A retry must never pay a later stage.
+        bool delivery = false;
+        for (const auto& [key, stage] : stages.items()) {
+            check_stage(stage, edges[identifier(key)], rules, sources, regions);
+            if (stage.at("type") == "delivery") {
+                if (delivery) throw Error("DUPLICATE_STORY_DELIVERY");
+                delivery = true;
+            }
+        }
         const auto first = positive(script.at("start"));
         const auto it = stages.find(std::to_string(first));
         if (it == stages.end() || it->at("type") == "ending") throw Error("INVALID_STORY_START");
@@ -245,9 +303,11 @@ void validate(const Json& rules) {
 Json catalog(const Json& rules) { return section(rules, "stories"); }
 
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now, bool) {
-    if (action != "story.start" && action != "story.choose" && action != "story.claim") return false;
+    if (action != "story.start" && action != "story.choose" && action != "story.deliver" && action != "story.claim")
+        return false;
     if (now < 0 || now > last_second) throw Error("INVALID_TIME");
     if (action == "story.choose") fields(args, {"storyId", "stageId", "choiceId"});
+    else if (action == "story.deliver") fields(args, {"storyId", "stageId", "items"});
     else fields(args, {"storyId"});
     const auto key = std::to_string(positive(args.at("storyId")));
     if (action == "story.start") start(state, key, rules, now);
@@ -257,6 +317,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
         claim(state, record, rules, now);
     } else {
         if (action == "story.choose") choose(record, args, now);
+        if (action == "story.deliver") deliver(state, record, args, rules, now);
         check_history(state, record, now);
     }
     return true;

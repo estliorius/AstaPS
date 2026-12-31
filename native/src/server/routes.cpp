@@ -51,6 +51,18 @@ Json input(const Request& request, std::size_t limit = 65536) {
     return support::document(request.body, limit);
 }
 
+template<class Integer>
+Integer cursor(const Request& request) {
+    if (request.params.empty()) return 0;
+    if (request.params.size() != 1 || !request.has_param("after")) throw domain::Error("INVALID_CURSOR");
+    const auto value = request.get_param_value("after");
+    const auto end = value.data() + value.size();
+    Integer result{};
+    const auto [position, ec] = std::from_chars(value.data(), end, result);
+    if (ec != std::errc{} || position != end || result < 0) throw domain::Error("INVALID_CURSOR");
+    return result;
+}
+
 Json account_info(const storage::Account& account) {
     return {{"accountId", std::to_string(account.id)}, {"uid", account.uid}, {"username", account.username}};
 }
@@ -68,7 +80,7 @@ void send_record(Response& response, storage::Player record, bool preview = fals
 }
 
 // A social block can change the visible chat without a room write. The
-// account and visible authors distinguish projections of the same revision.
+// viewer, visible authors and non-expired applications distinguish projections.
 void send_room(const Request& request, Response& response, std::int32_t uid, Json data) {
     const auto& room = data.at("room");
     if (!room.is_null()) {
@@ -78,6 +90,10 @@ void send_room(const Request& request, Response& response, std::int32_t uid, Jso
         for (const auto& message : room.at("messages"))
             authors.insert(domain::positive(message.at("uid")));
         for (const auto author : authors) tag += "-m" + std::to_string(author);
+        if (room.contains("applications")) {
+            for (const auto& application : room.at("applications"))
+                tag += "-a" + std::to_string(domain::positive(application.at("uid")));
+        }
         tag += '"';
         response.set_header("ETag", tag);
         if (request.method == "GET" && request.get_header_value_count("If-None-Match") == 1 &&
@@ -150,8 +166,11 @@ bool Admission::accept(const std::string& peer, Clock::time_point now) {
 }
 
 storage::Account Node::authenticate(const Request& request) {
-    auto account = db_->validate(bearer(request));
+    const auto token = bearer(request);
+    auto account = db_->validate(token);
     if (!account) throw Unauthorized{};
+    if (connections_ && request.path != "/api/v1/packet")
+        connections_->touch({account->uid, account->id, token});
     return std::move(*account);
 }
 
@@ -203,12 +222,20 @@ bool Node::account_route(const Request& request, Response& response) {
 bool Node::player_route(const Request& request, Response& response) {
     if ((request.path == "/api/v1/connect" && (request.method == "GET" || request.method == "POST" ||
                                                request.method == "DELETE")) ||
+        (request.path == "/api/v1/connect/web" && request.method == "POST") ||
+        (request.path == "/api/v1/connect/online" && (request.method == "GET" || request.method == "POST")) ||
         (request.path == "/api/v1/connect/snapshot" && request.method == "GET")) {
         const auto token = bearer(request);
         const auto user = db_->validate(token);
         if (!user) throw Unauthorized{};
         const protocol::Access session{user->uid, user->id, token};
-        if (request.path == "/api/v1/connect/snapshot") {
+        if (request.path == "/api/v1/connect/web") {
+            success(response, connections_->web(session, input(request, 4096)));
+        } else if (request.path == "/api/v1/connect/online") {
+            if (!social_) throw domain::Error("ONLINE_UNAVAILABLE");
+            if (request.method == "POST") success(response, connections_->visibility(session, input(request, 4096)));
+            else success(response, connections_->online(session, *social_, cursor<std::int32_t>(request)));
+        } else if (request.path == "/api/v1/connect/snapshot") {
             const auto player = players_->get(user->uid);
             auto output = connections_->snapshot(*registry_, session, player, players_->catalog());
             set_version(response, player.version);
@@ -226,15 +253,7 @@ bool Node::player_route(const Request& request, Response& response) {
         send_record(response, players_->get(authenticate(request).uid));
     } else if (request.path == "/api/v1/dungeons" && request.method == "GET") {
         const auto user = authenticate(request);
-        std::int64_t cursor = 0;
-        if (!request.params.empty()) {
-            if (request.params.size() != 1 || !request.has_param("after")) throw domain::Error("INVALID_CURSOR");
-            const auto value = request.get_param_value("after");
-            const auto end = value.data() + value.size();
-            const auto [position, ec] = std::from_chars(value.data(), end, cursor);
-            if (position != end || ec != std::errc{} || cursor < 0) throw domain::Error("INVALID_CURSOR");
-        }
-        send_room(request, response, user.uid, rooms_->view(user.uid, cursor));
+        send_room(request, response, user.uid, rooms_->view(user.uid, cursor<std::int64_t>(request)));
     } else if (request.path == "/api/v1/dungeons" && request.method == "POST") {
         const auto user = authenticate(request);
         send_room(request, response, user.uid, rooms_->execute(user.uid, input(request, 4096)));
@@ -295,7 +314,8 @@ void Node::handle(Role role, const Request& request, Response& response) {
             if (options_.registration) endpoints.push_back("/api/v1/register");
         }
         if (options_.has_game()) {
-            for (auto route : {"/api/v1/connect", "/api/v1/connect/snapshot", "/api/v1/player", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
+            for (auto route : {"/api/v1/connect", "/api/v1/connect/web", "/api/v1/connect/online",
+                               "/api/v1/connect/snapshot", "/api/v1/player", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
                                "/api/v1/actions/batch", "/api/v1/actions/preview", "/api/v1/packet",
                                "/api/v1/protocol"}) endpoints.push_back(route);
         }

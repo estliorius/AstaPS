@@ -43,11 +43,12 @@
 
 场景 `onEnter` 在出生点区域脚本之前执行。实体 `onInteract` 在距离、状态、标记、使用次数或冷却检查通过后执行。成功进入场景、交互时分别产生 `scene.enter`、`scene.interact`，携带场景 ID 或实体 ID。失败时不发布信号。
 
-可在场景中增加以下两项，通过服务端确认的战斗胜利或副本通关触发脚本。使用此片段时，规则中还需定义 `combat.encounters["5"]` 和 `dungeons["7"]`。只执行当前场景中与信号 ID 匹配的脚本。
+可用以下三个事件触发脚本。使用此片段时，规则中还需定义回合战斗 `combat.encounters["5"]`、[实时遭遇](field.md) `field["1"]` 和副本 `dungeons["7"]`。只执行当前场景中与信号 ID 匹配的脚本。
 
 ```json
 {
   "onWin": {"5": [{"op": "flag", "flagId": 301}]},
+  "onFieldClear": {"1": [{"op": "flag", "flagId": 303}]},
   "onClear": {"7": [{"op": "flag", "flagId": 302}]}
 }
 ```

@@ -26,10 +26,36 @@
 4. 读取 `GET /api/v1/connect/snapshot`。响应为七个顺序拼接的二进制帧，按每帧的头长度和正文长度读取。它们依次为 `PlayerDataNotify`、`PlayerTimeNotify`、`PlayerStoreNotify`、`AvatarDataNotify`、`QuestListNotify`、`AchievementAllDataNotify`、`PlayerEnterSceneNotify`。所有帧来自同一个玩家版本，HTTP 的 `ETag` 表示这个版本。内容是个人资料、材料、队伍、基础任务与成就的投影，全部存档仍通过 `GET /api/v1/player` 获取。
 5. 按照 `next` 顺序发送 `EnterSceneReadyReq`、`SceneInitFinishReq`、`EnterSceneDoneReq` 和 `PostEnterSceneReq`。字段 `enter_scene_token` 填入步骤 2 的编号。上一步响应遗失时允许重复该步。跳步、回退和过期编号均会被拒绝。就绪后的 `PlayerSetPauseReq` 只改变界面暂停标记。
 
+## 网页进场和在线队友
+
+新连接默认隐藏。登录账号、创建房间、浏览队友列表都不会自动公开自己。在玩家中心的好友页点击“查找在线队友”，选择分区和地区，再点“连接并查看”。希望别人找到你时，点“公开我的资料”并确认。点“隐藏我的资料”即可取消公开。若切换分区，需重新确认是否公开。
+
+已经按上面的二进制流程进场的客户端可以直接使用在线接口。网页客户端可在登录后向游戏节点发送 `POST /api/v1/connect/web`，请求正文与 `POST /api/v1/connect` 相同。
+
+```json
+{"edition":"CN","region":"local","version":"7.3.0"}
+```
+
+服务端从有效会话读取本人身份，用同一套进场逻辑按顺序完成剩余步骤，返回 `phase:"ready"` 和当前可见性 `visible`。网页请求不能传入其他玩家的 UID 或指定进场阶段。恢复同一个未过期的连接会保留可见性。显式重建连接、切换分区、重新登录或连接超时后再次进场时默认隐藏。
+
+| 接口 | 用法 |
+| --- | --- |
+| `POST /api/v1/connect/online` | 只接受一个布尔字段，例如 `{"visible":true}`。改为 `false` 可随时停止公开，不会离开房间 |
+| `GET /api/v1/connect/online` | 查询同一游戏节点、分区和地区内已主动公开的其他玩家。每页最多 50 人，按 UID 升序排列。响应中有 `next` 时，用 `?after=<next>` 读取下一页 |
+| `GetOnlinePlayerListReq` | 通过[二进制接口](packets.md)发送空请求。`GetOnlinePlayerListRsp.player_info_list` 返回第一页，字段为 `uid`、`nickname`、`player_level` 和 `avatar_id` |
+
+查询和修改可见性都要求本人已进场。下例是隐藏自己时查询得到的 `data`。仅公开 UID、昵称、玩家等级和头像编号。账号名、签名、登录信息、屏蔽名单和存档内容不会出现在队友列表里。
+
+```json
+{"edition":"CN","region":"local","visible":false,"players":[{"uid":7002,"nickname":"修灯人","level":7,"avatarId":12}]}
+```
+
+任一方屏蔽对方后，双方都无法在列表中看到彼此。每次查询还会核对数据库中的有效会话。即使调度节点与游戏节点分开运行，注销、重新登录、账号停用或会话过期后，旧连接也不会继续公开。队友列表只反映当前节点进场状态，不保证对方有可加入的房间。组队仍遵循[副本房间与审批规则](dungeons.md)。
+
 ## 恢复和退出
 
 `GET /api/v1/connect` 查询并续期。同一会话以相同分区和地区重发连接请求会恢复上次状态。强制切换时在连接请求中加入 `"restart":true`，重新执行进场流程。这将更换进场编号。所有步骤独立于存档版本校验。
 
-游戏节点仅在内存中保留连接状态和会话摘要。每个账号最多一个连接，节点最多 4096 个。连续 300 秒没有连接查询、初始化或进场操作时状态失效。重启节点后需要重建连接。令牌仍有效时不需要重新输入密码。调用 `DELETE /api/v1/connect` 仅结束连接，`DELETE /api/v1/session` 则撤销整个账号会话。重新登录、禁用账号或重置密码后，旧会话不能接管新会话的连接。
+游戏节点仅在内存中保留连接状态和会话摘要。每个账号最多一个连接，节点最多 4096 个。空闲 300 秒后连接失效。进场前通过连接查询、初始化和进场操作续期。就绪后，同一会话发给本节点的心跳、已认证的玩家请求和在线查询也会续期。别人查看列表不会延长你的连接，过期后心跳不能自动重连。重启节点后需要重建连接。令牌仍有效时不需要重新输入密码。调用 `DELETE /api/v1/connect` 仅结束连接，`DELETE /api/v1/session` 则撤销整个账号会话。重新登录、禁用账号或重置密码后，旧会话不能接管新会话的连接。
 
-完整项目可运行 `ctest --test-dir build/native -R '^(connection|connect)$' --output-on-failure`。测试覆盖分服、分区筛选、拒绝旧编号、进场重试、过期、重启、重新登录和初始数据解码，使用本地模拟账号。
+完整项目可运行 `ctest --test-dir build/native -R '^(connection|connect)$' --output-on-failure`。测试使用本地模拟账号，覆盖分服、分区筛选、进场重试、心跳续期、连接过期、会话撤销、主动公开、双向屏蔽及二进制列表。需要用命令行快速验证完整进场流程时可运行[本机诊断](probe.md)。

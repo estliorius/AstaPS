@@ -41,6 +41,10 @@ class Statement {
         check(sqlite3_bind_text64(stmt_.get(), index, value.data(), value.size(),
                                   SQLITE_TRANSIENT, SQLITE_UTF8) == SQLITE_OK);
     }
+    void bind(int index, const std::array<unsigned char, 32>& digest) {
+        check(sqlite3_bind_blob(stmt_.get(), index, digest.data(), static_cast<int>(digest.size()),
+                                SQLITE_TRANSIENT) == SQLITE_OK);
+    }
 
 public:
     template<typename... Args>
@@ -58,6 +62,12 @@ public:
         const int rc = sqlite3_step(stmt_.get());
         check(rc == SQLITE_ROW || rc == SQLITE_DONE);
         return rc == SQLITE_ROW;
+    }
+    bool peer(const Presence& candidate) {
+        check(sqlite3_reset(stmt_.get()) == SQLITE_OK);
+        bind(2, candidate.uid);
+        bind(3, candidate.digest);
+        return row();
     }
     void run() { check(!row()); }
     std::int64_t integer(int index) const { return sqlite3_column_int64(stmt_.get(), index); }
@@ -406,6 +416,39 @@ Json Service::view(std::int32_t uid) const {
     Transaction tx(db, false);
     require_account(db, uid);
     auto result = contacts(db, uid);
+    tx.commit();
+    return result;
+}
+
+Json Service::online(const Presence& viewer, std::span<const Presence> candidates) const {
+    auto result = Json::array();
+    std::lock_guard lock(impl_->mutex);
+    auto* db = impl_->db.get();
+    Transaction tx(db, false);
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    // Both links must still own their login. This also sees revocations on a
+    // separate dispatch process that cannot close game-node links directly.
+    if (!Statement(db, R"(
+        SELECT 1 FROM sessions JOIN accounts USING(uid)
+        WHERE uid=? AND digest=? AND expires_at>? AND disabled=0
+    )", viewer.uid, viewer.digest, now).row()) throw Error("SESSION_REQUIRED");
+    Statement profile(db, R"(
+        SELECT coalesce(json_extract(p.state,'$.profile.nickname'),'Player'||s.uid),
+               coalesce(json_extract(p.state,'$.profile.level'),1),
+               coalesce(json_extract(p.state,'$.profile.avatarId'),0)
+        FROM sessions s JOIN accounts a USING(uid) LEFT JOIN players p USING(uid)
+        WHERE s.uid=?2 AND s.digest=?3 AND s.expires_at>?4 AND a.disabled=0
+          AND NOT EXISTS (SELECT 1 FROM social_blocks WHERE owner=?1 AND peer=?2)
+          AND NOT EXISTS (SELECT 1 FROM social_blocks WHERE owner=?2 AND peer=?1)
+    )", viewer.uid, 0, viewer.digest, now);
+    for (const auto& peer : candidates) {
+        if (viewer.uid == peer.uid || !profile.peer(peer)) continue;
+        result.push_back({{"uid", peer.uid}, {"nickname", domain::text(profile.text(0), 16)},
+                          {"level", domain::number(profile.integer(1), 1, 255)},
+                          {"avatarId", domain::number(profile.integer(2))}});
+        if (result.size() > page_size) break;
+    }
     tx.commit();
     return result;
 }

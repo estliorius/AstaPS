@@ -145,6 +145,29 @@ def exercise(test, browser, guest_password):
     click(guest, "同步房间")
     expect(guest.locator("#content")).to_contain_text("房主 7002")
     click(guest, "离开房间")
+
+    host.get_by_label("房间可见性", exact=True).select_option("approval")
+    click(host, "创建房间")
+    expect(host.locator("#room-status")).to_contain_text("公开申请")
+    click(guest, "同步大厅")
+    expect(guest.get_by_role("button", name=re.compile(r"^加入 #"))).to_have_count(0)
+    guest.get_by_role("button", name=re.compile(r"^申请加入 #")).click()
+    expect(guest.locator("#room-list")).to_contain_text("等待房主审批")
+    expect(guest.get_by_role("button", name=re.compile(r"^撤回申请 #"))).to_be_enabled()
+    click(host, "同步房间")
+    expect(host.locator("#content")).to_contain_text("加入申请")
+    expect(guest.locator("#content")).not_to_contain_text("同意 7002")
+    check_page(guest, "dungeon-application-mobile")
+    click(host, "同意 7002")
+    expect(host.locator("#content")).not_to_contain_text("队员 7002")
+    click(guest, "同步大厅")
+    expect(guest.locator("#room-list")).to_contain_text("收到邀请")
+    join(guest)
+    click(host, "同步房间")
+    expect(host.locator("#content")).to_contain_text("队员 7002")
+    click(guest, "离开房间")
+    click(host, "同步房间")
+    click(host, "离开房间")
     for page in [host, guest]:
         click(page, "退出登录")
         expect(page.locator("#content")).to_be_empty()
@@ -171,7 +194,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified private and public lobbies, conditional polling, stale versions, drafts, turns, shared loot and host transfer.")
+    print("Verified private, public and approval lobbies, conditional polling, stale versions, drafts, turns, shared loot and host transfer.")
 
 
 if __name__ == "__main__":

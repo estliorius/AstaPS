@@ -156,6 +156,38 @@ void run() {
     f.send(41, "BackMyWorldReq");
     require(f.rooms.current(41).is_null() && f.rooms.current(42).is_null() && f.db.healthy());
 
+    constexpr auto apply = "PlayerApplyEnterMpReq", respond = "PlayerApplyEnterMpResultReq";
+    const Json target{{"target_uid", 41}}, accept{{"apply_uid", 42}, {"is_agreed", true}};
+    const Json review{{"action", "create"}, {"args", {{"public", true}, {"approval", true},
+                                                       {"dungeonId", 1}, {"avatarId", 7}}}};
+    f.rooms.execute(41, review);
+    const auto version = f.version(41);
+    f.denied(42, apply, target, {}, "REVISION_REQUIRED");
+    f.denied(42, apply, target, old, "CONFLICT");
+    f.denied(42, apply, empty, version, "MISSING_FIELD");
+    f.denied(42, apply, {{"target_uid", 100}}, version, "APPROVAL_REQUIRED");
+    f.denied(41, respond, accept, version, "APPLICATION_NOT_FOUND");
+    const auto submission = f.execute(42, apply, target, version);
+    require(submission.revision == f.version(41) && submission.revision != version && !f.version(42));
+    const auto reply = protocol::Frame::parse(submission.frame.serialize());
+    require(f.registry.name(reply.opcode) == "PlayerApplyEnterMpRsp");
+    require(f.registry.decode("PlayerApplyEnterMpRsp", reply.body) == target);
+    require(f.registry.decode("PacketHead", reply.header).at("client_sequence_id") == 7);
+    f.exercised.insert(apply);
+    f.denied(42, apply, target, f.version(41), "APPLICATION_PENDING");
+    f.denied(41, respond, accept, version, "CONFLICT");
+    f.denied(42, respond, accept, f.version(41), "NOT_IN_ROOM");
+    require(f.send(41, respond, accept) == accept);
+    require(!f.version(42) && f.rooms.current(41).at("members").size() == 1);
+    require(f.rooms.view(42).at("lobbies").front().at("invited") == true);
+    f.denied(41, respond, accept, f.version(41), "APPLICATION_NOT_FOUND");
+    f.send(41, "BackMyWorldReq");
+    f.rooms.execute(41, review);
+    f.execute(42, apply, target, f.version(41));
+    require(f.send(41, respond, {{"apply_uid", 42}}) == Json{{"apply_uid", 42}});
+    require(f.rooms.current(41).at("invites").empty() && f.rooms.current(41).at("applications").empty());
+    require(f.db.healthy());
+
     for (const auto& route : protocol::room_routes()) require(f.exercised.erase(route.request) == 1);
     for (auto name : protocol::handlers::entry_requests) require(f.exercised.erase(name) == 1);
     require(f.exercised.empty());

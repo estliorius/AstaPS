@@ -34,6 +34,7 @@ inline const Json& batch(const Json& data, string_view key) {
 }
 
 struct Context {
+    const Registry& registry;
     domain::Players& players;
     std::int32_t uid;
     std::optional<std::int64_t> expected;

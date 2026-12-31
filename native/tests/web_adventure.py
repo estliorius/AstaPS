@@ -15,7 +15,15 @@ def exercise(test, browser):
     page.set_default_timeout(10000)
     failures = []
     page.on("pageerror", lambda error: failures.append(str(error)))
-    page.on("console", lambda msg: failures.append(msg.text) if msg.type == "error" else None)
+    def console_message(msg):
+        if msg.type != "error":
+            return
+        # Chromium reports the intentional, version-conflicting tick below.
+        if msg.location.get("url") == origin + "/api/v1/actions" and "409" in msg.text:
+            return
+        failures.append(msg.text)
+
+    page.on("console", console_message)
 
     def restrict(route):
         if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
@@ -111,6 +119,34 @@ def exercise(test, browser):
     test.assertIn("claimedAt", won["stories"]["1"])
     test.assertEqual(won["inventory"]["101"], saved["inventory"]["101"] + 3)
 
+    # Deliver only at the configured region. Map guidance must not move the player.
+    page.get_by_label("选择故事", exact=True).select_option("3")
+    click("开始故事")
+    expect(control("交付物品")).to_be_disabled()
+    expect(page.locator("#story-book")).to_contain_text("持有 / 需要")
+    click("定位交付地点")
+    expect(page.locator("#pick-scene")).to_have_value("1")
+    expect(page.locator("#pick-point")).to_have_value("e13")
+    test.assertEqual(state()["scene"]["sceneId"], 2)
+    click("进入场景")
+    click("靠近堤顶升降梯")
+    expect(control("交付物品")).to_be_disabled()
+    click("靠近堤顶升降梯")
+    expect(control("交付物品")).to_be_enabled()
+    check_widths()
+    snapshot("adventure-delivery")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    click("交付物品")
+    test.assertEqual(state()["inventory"], won["inventory"])
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("交付物品")
+    click("领取故事奖励")
+    delivered = state()
+    test.assertEqual(delivered["inventory"]["101"], won["inventory"]["101"] - 2)
+    test.assertEqual(delivered["inventory"]["102"], won["inventory"]["102"] - 1)
+    test.assertEqual(delivered["inventory"]["109"], 2)
+    test.assertIn("claimedAt", delivered["stories"]["3"])
+
     click("任务")
     page.get_by_label("调查章节", exact=True).select_option("2")
     expect(page.locator("#content")).to_contain_text("击败 1 次")
@@ -169,6 +205,81 @@ def exercise(test, browser):
     click("挑战本层")
     page.once("dialog", lambda dialog: dialog.accept())
     click("退出本层")
+
+    click("实时遭遇")
+    page.get_by_label("遭遇地点", exact=True).select_option("1")
+    click("开始遭遇")
+    expect(page.locator(".field-map td")).to_have_count(49)
+    click("向上")
+    test.assertEqual(state()["field"]["active"]["position"], [0, 0, -1])
+    click("向下")
+    check_widths()
+    snapshot("field")
+    # Another writer changes the revision. A conditional tick may be rejected,
+    # but it must never replay on top of the newer snapshot.
+    with page.expect_response(lambda r: r.status == 409 and r.url == origin + "/api/v1/actions") as conflict:
+        test.cli("give", "7001", "106", "1")
+        expect(page.locator("#field-status")).to_contain_text("自动同步已暂停", timeout=12000)
+    test.assertEqual(conflict.value.request.post_data_json["action"], "field.tick")
+    click("刷新")
+    expect(page.locator("#field-status")).to_have_text("自动同步中")
+    click("同步战况")
+    page.locator("#field-target-111").click()
+    expect(page.locator("#field-target-111")).to_have_attribute("aria-pressed", "true")
+    before = state()["inventory"]["102"]
+    click("爆发 射程 4 格")
+    expect(page.locator(".battle-result")).to_contain_text("遭遇胜利")
+    test.assertEqual(state()["inventory"]["102"], before + 2)
+    page.get_by_label("遭遇地点", exact=True).select_option("2")
+    page.set_viewport_size({"width": 320, "height": 840})
+    click("开始遭遇")
+    click("防御 减免伤害")
+    expect(page.locator("#field-guard")).to_be_disabled()
+    expect(page.locator(".field-map .enemy-cell")).to_have_count(2)
+    test.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+    snapshot("field-mobile")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("撤离遭遇")
+    test.assertEqual(state()["field"]["last"]["result"], "retreat")
+
+    click("连战")
+    page.get_by_label("连战难度", exact=True).select_option("1")
+    member = page.get_by_label("第 2 轮队员 1", exact=True)
+    member.select_option("7")
+    click("保存连战阵容")
+    expect(page.locator("#notice")).to_contain_text("每名角色只能出战一次")
+    member.select_option("8")
+    click("保存连战阵容")
+    test.assertEqual(state()["challenge"]["draft"]["teams"], [[7], [8]])
+    click("进入连战")
+    page.get_by_text("调整第 2 轮阵容", exact=True).click()
+    page.get_by_label("第 2 轮队员 2", exact=True).select_option("9")
+    click("更新第 2 轮阵容")
+    test.assertEqual(state()["challenge"]["active"]["teams"], [[7], [8, 9]])
+    check_widths()
+    click("开始第 1 轮")
+    click("普攻 单体攻击")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("重试本轮")
+    test.assertEqual(state()["challenge"]["active"]["retries"], 1)
+    click("火花 强化攻击 · 灼烧")
+    click("开始第 2 轮")
+    snapshot("challenge")
+    for _ in range(16):
+        if not page.locator("#skill-flare").count():
+            break
+        if page.locator("#skill-flare").is_enabled():
+            click("火花 强化攻击 · 灼烧")
+        else:
+            click("普攻 单体攻击")
+    expect(page.locator("#journey-view")).to_contain_text("连战通关")
+    before = state()["inventory"].get("110", 0)
+    click("领取连战奖励")
+    test.assertEqual(state()["inventory"]["110"], before + 2)
+    click("进入连战")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("终止连战")
+    test.assertEqual(state()["challenge"]["last"]["result"], "terminated")
     click("退出登录")
     expect(page.locator("#content")).to_be_empty()
     test.assertFalse(failures, failures)
@@ -189,7 +300,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified maps, scene choices, regions, branching story, combat, tower and settlement across five widths.")
+    print("Verified maps, scene choices, regions, stories, deliveries, combat, tower, multi-round challenges, timed field encounters and settlement across five widths.")
 
 
 if __name__ == "__main__":

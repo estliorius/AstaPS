@@ -69,6 +69,8 @@ Entry entry(const Json& state, const Json& catalog, std::int32_t dungeon, const 
 
 constexpr RoomRoute routes[] = {
     {"GetWorldMpInfoReq", "GetWorldMpInfoRsp", false},
+    {"PlayerApplyEnterMpReq", "PlayerApplyEnterMpRsp", true},
+    {"PlayerApplyEnterMpResultReq", "PlayerApplyEnterMpResultRsp", true},
     {"PlayerStartMatchReq", "PlayerStartMatchRsp", false},
     {"PlayerCancelMatchReq", "PlayerCancelMatchRsp", true},
     {"PlayerConfirmMatchReq", "PlayerConfirmMatchRsp", true},
@@ -159,6 +161,13 @@ Reply dispatch_room(const Registry& registry, domain::Players& players, domain::
                     std::optional<std::int64_t> revision, std::string header) {
     const auto name = route.request;
     if (route.needs_revision && !revision) throw Error("REVISION_REQUIRED");
+    if (name == "PlayerApplyEnterMpReq") {
+        fields(in, {"target_uid"});
+        const auto target = id(in, "target_uid");
+        // The guest has no seat. Compare the host's public lobby revision instead.
+        Frame frame{registry.id(route.response).value(), std::move(header), registry.encode(route.response, in)};
+        return {std::move(frame), rooms.apply(uid, target, revision.value())};
+    }
     const auto room = rooms.current(uid);
     if (route.needs_revision) {
         if (room.is_null()) throw Error("NOT_IN_ROOM");
@@ -185,7 +194,13 @@ Reply dispatch_room(const Registry& registry, domain::Players& players, domain::
     } else {
         const auto dungeon = positive(room.at("dungeonId"));
         const bool host = room.at("hostUid") == uid;
-        if (name == "PlayerCancelMatchReq") {
+        if (name == "PlayerApplyEnterMpResultReq") {
+            fields(in, {"apply_uid"}, {"is_agreed"});
+            action = "respond";
+            // Proto3 omits false. An absent decision can never create an invitation.
+            args = {{"uid", id(in, "apply_uid")}, {"accept", in.value("is_agreed", false)}};
+            reply = in;
+        } else if (name == "PlayerCancelMatchReq") {
             fields(in, {"match_type"});
             require_match(in);
             if (room.at("phase") != "lobby") throw Error("INVALID_ROOM_PHASE");

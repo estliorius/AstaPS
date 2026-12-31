@@ -14,10 +14,14 @@ def exercise(test, browser, *, empty_rules=False):
     url = f"http://{system.HOST}:{test.web}"
     page = browser.new_page(viewport={"width": 1366, "height": 825}, locale="zh-CN", service_workers="block")
     failures = []
+    connection_requests = []
     page.on("pageerror", lambda error: failures.append(str(error)))
 
     def local_only(route):
-        if urlsplit(route.request.url).netloc == urlsplit(url).netloc:
+        target = urlsplit(route.request.url)
+        if target.scheme == "http" and target.netloc == urlsplit(url).netloc:
+            if target.path.startswith("/api/v1/connect"):
+                connection_requests.append(target.path)
             route.continue_()
         else:
             failures.append("unexpected external request")
@@ -162,7 +166,55 @@ def exercise(test, browser, *, empty_rules=False):
     click("领取附件")
     expect(page.locator("#content")).to_contain_text("已领取")
     click("好友")
-    page.get_by_label("输入玩家 UID").fill("7002")
+    # Opening this section never publishes a profile. Both test accounts
+    # must opt in explicitly before they can be found by other players.
+    opts = {"edition": "CN", "region": "local", "version": "7.3.0"}
+    online = "/api/v1/connect/online"
+
+    def other_players():
+        code, _, result = test.call(online, token=test.other)
+        test.assertEqual(code, 200)
+        for entry in result["data"]["players"]:
+            test.assertEqual(set(entry), {"uid", "nickname", "level", "avatarId"})
+        return [entry["uid"] for entry in result["data"]["players"]]
+
+    test.assertEqual(test.call("/api/v1/connect/web", opts, token=test.other)[0], 200)
+    click("查找在线队友")
+    test.assertEqual(connection_requests, [])
+    click("连接并查看")
+    expect(page.locator("#online")).to_contain_text("我的资料已隐藏")
+    expect(page.locator("#online")).not_to_contain_text("UID 7002")
+    test.assertNotIn(7001, other_players())
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    click("公开我的资料")
+    test.assertNotIn(7001, other_players())
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("公开我的资料")
+    test.assertIn(7001, other_players())
+    click("隐藏我的资料")
+    test.assertNotIn(7001, other_players())
+    test.assertEqual(test.call(online, {"visible": True}, token=test.other)[0], 200)
+    click("刷新在线列表")
+    expect(page.locator("#online")).to_contain_text("UID 7002")
+    visible_text = page.locator("#workspace").inner_text()
+    for private in (test.account["username"], test.password, test.other, "second"):
+        test.assertFalse(private in visible_text, "private account data appeared on screen")
+    page.set_viewport_size({"width": 320, "height": 840})
+    no_overflow()
+    screenshot("online-mobile")
+    page.get_by_label("分区和地区").select_option(label="OS · local")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("切换分区")
+    expect(page.locator("#online")).not_to_contain_text("UID 7002")
+    expect(page.locator("#online")).to_contain_text("我的资料已隐藏")
+    page.get_by_label("分区和地区").select_option(label="CN · local")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("切换分区")
+    click("填入 UID 7002")
+    expect(page.get_by_label("输入玩家 UID")).to_have_value("7002")
+    click("断开并隐藏")
+    page.set_viewport_size({"width": 1366, "height": 825})
+    expect(page.get_by_label("输入玩家 UID")).to_have_value("7002")
     click("发出申请")
     expect(page.locator("#content")).to_contain_text("等待对方确认")
     test.assertEqual(test.call("/api/v1/social", {"action":"friend.accept", "args":{"targetUid":7001}},
@@ -260,7 +312,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified login, starter selection, tutorials, preferences, stale edits, inventory, packs, offline processing, training, gear previews, quests, expeditions, mail, chat, logout and five viewport widths.")
+    print("Verified login, starter selection, tutorials, preferences, stale edits, inventory, packs, offline processing, training, gear previews, quests, expeditions, mail, online privacy, chat, logout and five viewport widths.")
 
 
 if __name__ == "__main__":

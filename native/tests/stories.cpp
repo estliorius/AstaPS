@@ -93,6 +93,12 @@ void validation() {
     invalid("/stories/2/requires", {1, 1}, "INVALID_PREREQUISITES");
     invalid("/stories/2/requires", {9}, "INVALID_PREREQUISITES");
     invalid("/stories/2/stages/1/id", 999, "UNKNOWN_STORY_SOURCE");
+    invalid("/stories/3/stages/1/cost", empty, "INVALID_ITEMS");
+    invalid("/stories/3/stages/1/cost/101", 1.5, "INVALID_NUMBER");
+    invalid("/stories/3/stages/1/regionId", 72, "UNKNOWN_STORY_REGION");
+    invalid("/stories/3/stages/1/next", 9, "UNKNOWN_STORY_STAGE");
+    invalid("/stories/3/stages/2", original.at("stories").at("3").at("stages").at("1"),
+            "DUPLICATE_STORY_DELIVERY");
     invalid("/dungeons/1/requiresStory", 2, "CYCLIC_STORY_DUNGEON");
     invalid("/stories/2/stages/2", original.at("stories").at("2").at("stages").at("1"), "CYCLIC_STORY");
 
@@ -217,6 +223,57 @@ void dialogue_chain() {
     p.denied("REWARD_ALREADY_CLAIMED", "story.claim", first);
 }
 
+void delivery() {
+    Player p;
+    const Json third{{"storyId", 3}};
+    const Json offer{{"storyId", 3}, {"stageId", 1}, {"items", {{"101", 2}, {"102", 1}}}};
+    p.denied("STORY_NOT_STARTED", "story.deliver", offer);
+    p.denied("PREREQUISITE_NOT_MET", "story.start", third);
+    p.run("story.start", first);
+    p.denied("NOT_STORY_DELIVERY", "story.deliver", {{"storyId", 1}, {"stageId", 1}, {"items", {{"101", 2}}}});
+    p.emit({{"scene.enter", 1}});
+    p.emit({{"scene.interact", 11}});
+    p.run("story.choose", ferry);
+    p.emit({{"combat.win", 1}});
+    p.run("story.start", third);
+    p.denied("REWARD_NOT_READY", "story.claim", third);
+    p.denied("MISSING_FIELD", "story.deliver", {{"storyId", 3}, {"stageId", 1}});
+    p.denied("STALE_STORY_STAGE", "story.deliver", {{"storyId", 3}, {"stageId", 2}, {"items", offer.at("items")}});
+    p.denied("STORY_REGION_REQUIRED", "story.deliver", offer);
+    p.state["scene"] = {{"sceneId", 1}, {"position", {4, 0, 0}}, {"regions", {{"71", {{"inside", true}}}}}};
+    p.denied("STORY_REGION_REQUIRED", "story.deliver", offer);
+    p.state["scene"]["position"] = {7, 0, 0};
+    p.state["inventory"] = {{"101", 2}};
+    p.denied("INSUFFICIENT_ITEMS", "story.deliver", offer);
+    p.state["inventory"]["102"] = 2;
+    auto bad = offer;
+    bad["items"]["101"] = 2.0;
+    p.denied("INVALID_NUMBER", "story.deliver", bad);
+    bad["items"]["101"] = 1;
+    p.denied("STORY_COST_MISMATCH", "story.deliver", bad);
+    p.rules["stories"]["3"]["stages"]["1"]["cost"]["101"] = 1;
+    p.state = Json::parse(p.state.dump());
+    p.denied("STORY_COST_MISMATCH", "story.deliver", bad);
+    p.run("story.deliver", offer);
+    require(p.state.at("inventory") == Json{{"102", 1}});
+    p.denied("STALE_STORY_STAGE", "story.deliver", offer);
+    p.run("story.claim", third);
+    require(p.state.at("inventory") == Json{{"102", 1}, {"109", 2}});
+    p.denied("REWARD_ALREADY_CLAIMED", "story.claim", third);
+
+    // A delivery without a location can be settled from its saved script anywhere.
+    Player q;
+    auto& script = q.rules["stories"]["3"];
+    script.erase("requires");
+    script["stages"]["1"].erase("regionId");
+    stories::validate(q.rules);
+    q.state["inventory"] = offer.at("items");
+    q.run("story.start", third);
+    q.rules.erase("stories");
+    q.run("story.deliver", offer);
+    require(q.state.at("inventory").empty() && q.state.at("stories").at("3").contains("completedAt"));
+}
+
 void counters() {
     Player p;
     auto& stages = p.rules["stories"]["1"]["stages"];
@@ -245,6 +302,7 @@ int main() {
         branching();
         history();
         dialogue_chain();
+        delivery();
         counters();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

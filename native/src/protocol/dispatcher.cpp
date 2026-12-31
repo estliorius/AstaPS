@@ -4,6 +4,10 @@
 #include <io/xiaohua/protocol/connection.hpp>
 #include "handlers.hpp"
 #include "areas.hpp"
+#include "field.hpp"
+#include "challenge.hpp"
+#include "story.hpp"
+#include "supplies.hpp"
 #include "onboarding.hpp"
 #include "investigation.hpp"
 #include "coop.hpp"
@@ -444,6 +448,40 @@ constexpr Route routes[] = {
     {"SetPlayerBornDataReq", "SetPlayerBornDataRsp", onboarding_packet, true},
     {"_UiSettingInputTypeNotify", "_UiSettingInputTypeNotify", onboarding_packet, true},
     {"PushTipsReadFinishReq", "PushTipsReadFinishRsp", onboarding_packet, true},
+    {"PlayerCookArgsReq", "PlayerCookArgsRsp", supplies_packet, false},
+    {"PlayerCookReq", "PlayerCookRsp", supplies_packet, true},
+    {"GetWidgetSlotReq", "GetWidgetSlotRsp", supplies_packet, false},
+    {"_GetWidgetQuickSlotListReq", "_GetWidgetQuickSlotListRsp", supplies_packet, false},
+    {"_SetWidgetQuickSlotListReq", "_SetWidgetQuickSlotListRsp", supplies_packet, true},
+    {"SetWidgetSlotReq", "SetWidgetSlotRsp", supplies_packet, true},
+    {"SetUpLunchBoxWidgetReq", "SetUpLunchBoxWidgetRsp", supplies_packet, true},
+    {"QuickUseWidgetReq", "QuickUseWidgetRsp", supplies_packet, true},
+    {"WidgetDoBagReq", "WidgetDoBagRsp", supplies_packet, true},
+    {"PersonalLineAllDataReq", "PersonalLineAllDataRsp", story_packet, false},
+    {"UnlockPersonalLineReq", "UnlockPersonalLineRsp", story_packet, true},
+    {"GetQuestLackingResourceReq", "GetQuestLackingResourceRsp", story_packet, false},
+    {"_AnecdoteGetDataReq", "_AnecdoteGetDataRsp", story_packet, false},
+    {"_AnecdoteFinishReq", "_AnecdoteFinishRsp", story_packet, true},
+    {"QuestUpdateQuestVarReq", "QuestUpdateQuestVarRsp", story_packet, true},
+    {"ItemGivingReq", "ItemGivingRsp", story_packet, true},
+    {"LeyLineChallengeGetDataReq", "LeyLineChallengeGetDataRsp", challenge_packet, false},
+    {"LeyLineChallengeGetAvatarListReq", "LeyLineChallengeGetAvatarListRsp", challenge_packet, false},
+    {"LeyLineChallengeSetTeamReq", "LeyLineChallengeSetTeamRsp", challenge_packet, true},
+    {"LeyLineChallengeEnterReq", "LeyLineChallengeEnterRsp", challenge_packet, true},
+    {"LeyLineChallengeSetRoundTeamReq", "LeyLineChallengeSetRoundTeamRsp", challenge_packet, true},
+    {"LeyLineChallengeStartReq", "LeyLineChallengeStartRsp", challenge_packet, true},
+    {"LeyLineChallengeRetryReq", "LeyLineChallengeRetryRsp", challenge_packet, true},
+    {"LeyLineChallengeTerminateReq", "LeyLineChallengeTerminateRsp", challenge_packet, true},
+    {"LeyLineChallengeTakeRewardReq", "LeyLineChallengeTakeRewardRsp", challenge_packet, true},
+    {"EntityForceSyncReq", "EntityForceSyncRsp", field_packet, true},
+    {"EvtDoSkillSuccNotify", "EvtDoSkillSuccNotify", field_packet, true},
+    {"EvtAvatarEnterFocusNotify", "EvtAvatarEnterFocusNotify", field_packet, true},
+    {"EvtAvatarUpdateFocusNotify", "EvtAvatarUpdateFocusNotify", field_packet, true},
+    {"EvtAvatarExitFocusNotify", "EvtAvatarExitFocusNotify", field_packet, true},
+    {"EvtSetAttackTargetNotify", "EvtSetAttackTargetNotify", field_packet, true},
+    {"SeeMonsterReq", "SeeMonsterRsp", field_packet, true},
+    {"MonsterAlertChangeNotify", "MonsterAlertChangeNotify", field_packet, true},
+    {"CombatInvocationsNotify", "CombatInvocationsNotify", field_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},
@@ -548,19 +586,20 @@ Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional
     if (head.contains("_fragment_count") || head.contains("_fragment_index") || head.contains("_raw_length"))
         throw std::invalid_argument("expected complete uncompressed packet");
     const auto input = registry_.decode(name, request.body);
+    if (connections_ && access && access->uid == uid) connections_->touch(*access);
     auto header = registry_.encode("PacketHead", {{"client_sequence_id", head.value("client_sequence_id", 0U)},
                                                  {"sent_ms", std::to_string(milliseconds_now())}});
     if (room != parties.end())
         return dispatch_room(registry_, players_, *rooms_, *room, uid, input, revision, std::move(header));
     if (step != opening.end()) {
         if (!access || access->uid != uid) throw Error("SESSION_REQUIRED");
-        return {connections_->answer(registry_, *access, *step, input, std::move(header)), {}};
+        return {connections_->answer(registry_, *access, *step, input, std::move(header), social_), {}};
     }
     const bool write = !is_social && route->mutates && (!route->read_only || !route->read_only(input));
     if (write && !revision) throw Error("REVISION_REQUIRED");
     const auto response_name = is_social ? extra->response : route->response;
     const auto opcode = registry_.id(response_name).value();
-    Context ctx{players_, uid, revision, name, input, {}, {}, {}};
+    Context ctx{registry_, players_, uid, revision, name, input, {}, {}, {}};
     if (write) {
         ctx.transaction.emplace(players_, uid, revision.value());
         ctx.version = revision;

@@ -1,6 +1,10 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 
 #include "../src/protocol/areas.hpp"
+#include "../src/protocol/field.hpp"
+#include "../src/protocol/challenge.hpp"
+#include "../src/protocol/story.hpp"
+#include "../src/protocol/supplies.hpp"
 #include "../src/protocol/onboarding.hpp"
 #include "../src/protocol/investigation.hpp"
 #include "../src/protocol/coop.hpp"
@@ -584,6 +588,10 @@ int main() {
     for (auto request : protocol::handlers::tower_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::investigation_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::onboarding_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::supplies_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::story_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::challenge_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::field_requests) require(fixture.tested.emplace(request).second);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

@@ -63,14 +63,13 @@ const Json basic{{"skill", "basic"}};
 const Json ready{{"ready", true}};
 const Json avatar{{"avatarId", 7}};
 
-void damage_index(const fs::path& path) {
+void edit_backup(const fs::path& path, const char* sql) {
     sqlite3* db = nullptr;
     const auto name = path.u8string();
     const auto result = sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()), &db, SQLITE_OPEN_READWRITE, nullptr);
     std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> close(db, sqlite3_close_v2);
     require(result == SQLITE_OK);
-    require(sqlite3_exec(db, "DELETE FROM party_members WHERE uid=42", nullptr, nullptr, nullptr) == SQLITE_OK);
-    require(sqlite3_changes(db) == 1);
+    require(sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK);
 }
 
 void run(const fs::path& root) {
@@ -162,6 +161,8 @@ void run(const fs::path& root) {
 
     const auto copy = root / "backup.sqlite";
     db.backup(copy);
+    // A pre-approval backup has the same room/seat layout but no application table.
+    edit_backup(copy, "DROP TABLE party_applications");
     storage::Repository::verify_backup(copy);
     const auto restored = root / "restore.sqlite";
     storage::Repository::restore(copy, restored);
@@ -169,9 +170,11 @@ void run(const fs::path& root) {
         storage::Repository replay(restored, storage::Repository::Open::existing);
         domain::Players restored_players(replay, rules);
         domain::Rooms resumed(restored_players, clock);
-        require(resumed.view(42).at("room") == room);
+        require(resumed.view(42).at("room") == room && replay.healthy());
+        resumed.execute(42, command(room, "chat", {{"text", "restored"}}));
+        require(resumed.current(42).at("messages").back().at("text") == "restored");
     }
-    damage_index(copy);
+    edit_backup(copy, "DELETE FROM party_members WHERE uid=42");
     reject<std::runtime_error>([&] { storage::Repository::verify_backup(copy); });
 
     const auto before = std::vector{players.get(41), players.get(42)};
@@ -275,6 +278,127 @@ void run(const fs::path& root) {
     auto merged = node.execute(43, match).at("room");
     require(merged.at("id") == two.at("id") && merged.at("members").size() == 3);
     require(merged.at("version") > separate.at("version") && db.healthy());
+
+    now = merged.at("expiresAt").get<std::int64_t>();
+    rooms.purge();
+    const Json approval = command({}, "create",
+        {{"dungeonId", 1}, {"avatarId", 7}, {"public", true}, {"approval", true}});
+    const Json host{{"targetUid", 41}}, accept{{"uid", 42}, {"accept", true}};
+    auto invalid = approval;
+    invalid["args"]["public"] = false;
+    reject<domain::Error>([&] { rooms.execute(41, invalid); }, "APPROVAL_REQUIRED");
+    room = rooms.execute(41, approval).at("room");
+    require(room.at("applications").empty());
+    auto skipped = node.execute(42, match).at("room");
+    require(skipped.at("id") != room.at("id"));
+    reject<domain::Error>([&] { act(42, "apply", host); }, "ALREADY_IN_ROOM");
+    node.execute(42, command(skipped, "leave"));
+    reject<domain::Error>([&] { act(42, "join", avatar); }, "INVITATION_REQUIRED");
+    reject<domain::Error>([&] { act(42, "apply", {{"targetUid", 43}}); }, "APPROVAL_REQUIRED");
+    act(41, "chat", {{"text", "host only"}});
+    const auto expires = room.at("expiresAt");
+    const auto apply = command(room, "apply", host);
+    now += 5;
+    const auto submitted = node.execute(42, apply);
+    require(submitted.at("room").is_null() && submitted.at("lobbies").front().at("applied") == true);
+    require(!submitted.at("lobbies").front().contains("messages"));
+    require(!submitted.at("lobbies").front().contains("members"));
+    require(rooms.view(43).at("lobbies").front().at("applied") == false);
+    require(!rooms.view(43).at("lobbies").front().contains("applications"));
+    room = rooms.current(41);
+    require(room.at("version") == submitted.at("applicationVersion") && room.at("expiresAt") == expires);
+    require(room.at("applications").front() == Json{{"uid", 42}, {"expiresAt", now + 90}});
+    reject<storage::Conflict>([&] { rooms.execute(42, apply); });
+    reject<domain::Error>([&] { act(42, "apply", host); }, "APPLICATION_PENDING");
+    reject<domain::Error>([&] { act(43, "withdraw"); }, "APPLICATION_NOT_FOUND");
+    reject<domain::Error>([&] { act(41, "respond", {{"uid", 42}}); }, "MISSING_FIELD");
+    reject<domain::Error>([&] { act(41, "respond", {{"uid", 42}, {"accept", 1}}); }, "INVALID_FIELDS");
+    const auto stale_response = command(room, "respond", accept);
+    const auto withdrawn = node.execute(42, command(room, "withdraw"));
+    require(withdrawn.at("lobbies").front().at("applied") == false);
+    reject<storage::Conflict>([&] { rooms.execute(41, stale_response); });
+    room = rooms.current(41);
+    require(room.at("applications").empty() && room.at("expiresAt") == expires);
+    reject<domain::Error>([&] { act(42, "apply", host); }, "APPLICATION_COOLDOWN");
+    now += 15;
+    node.execute(42, command(room, "apply", host));
+    room = rooms.current(41);
+    db.set_disabled(42, true);
+    require(rooms.current(41).at("applications").empty());
+    reject<domain::Error>([&] { act(41, "respond", accept); }, "APPLICATION_NOT_FOUND");
+    db.set_disabled(42, false);
+    social.execute(42, "friend.block", host);
+    require(rooms.current(41).at("applications").empty() && rooms.view(42).at("lobbies").empty());
+    reject<domain::Error>([&] { act(41, "respond", accept); }, "APPLICATION_NOT_FOUND");
+    auto pending = store.current(41, now).value();
+    pending.state.at("invites").push_back(42);
+    reject<storage::Conflict>([&] { store.publish(pending, 41, now, {}, false, 0, 42); });
+    social.execute(42, "friend.unblock", host);
+    now += 90;
+    require(node.current(41).at("applications").empty());
+    reject<domain::Error>([&] { act(41, "respond", accept); }, "APPLICATION_NOT_FOUND");
+    node.execute(42, command(room, "apply", host));
+    room = rooms.current(41);
+    act(41, "respond", {{"uid", 42}, {"accept", false}});
+    require(room.at("invites").empty());
+    reject<domain::Error>([&] { act(42, "apply", host); }, "APPLICATION_COOLDOWN");
+    now += 15;
+    node.execute(42, command(room, "apply", host));
+    room = rooms.current(41);
+    act(41, "respond", accept);
+    require(room.at("applications").empty() && room.at("invites") == Json::array({42}));
+    require(rooms.current(42).is_null() && rooms.view(42).at("lobbies").front().at("invited") == true);
+    reject<domain::Error>([&] { act(43, "join", avatar); }, "INVITATION_REQUIRED");
+    act(42, "join", avatar);
+    require(room.at("messages").empty());
+    node.execute(43, command(room, "apply", host));
+    room = rooms.current(41);
+    require(!node.current(42).contains("applications"));
+    reject<domain::Error>([&] { act(42, "respond", {{"uid", 43}, {"accept", true}}); }, "HOST_REQUIRED");
+    require(room.at("applications").size() == 1 && db.healthy());
+    act(41, "leave");
+    room = node.current(42);
+    require(room.at("applications").empty() && room.at("hostUid") == 42);
+    const Json next_host{{"targetUid", 42}};
+    node.execute(43, command(room, "apply", next_host));
+    const auto elsewhere = rooms.execute(43, match).at("room");
+    require(elsewhere.at("id") != room.at("id") && rooms.current(42).at("applications").empty());
+    rooms.execute(43, command(elsewhere, "leave"));
+    room = rooms.current(42);
+    reject<domain::Error>([&] { act(42, "respond", {{"uid", 43}, {"accept", true}}); }, "APPLICATION_NOT_FOUND");
+    rooms.execute(43, command(room, "apply", next_host));
+    room = rooms.current(42);
+    const auto review_copy = root / "review.sqlite";
+    db.backup(review_copy);
+    storage::Repository::verify_backup(review_copy);
+    {
+        storage::Repository recovered(review_copy, storage::Repository::Open::existing);
+        domain::Players restored_players(recovered, rules);
+        domain::Rooms resumed(restored_players, clock);
+        require(resumed.current(42) == room && resumed.view(43).at("lobbies").front().at("applied") == true);
+    }
+    edit_backup(review_copy, "DROP TABLE party_applications");
+    reject<std::runtime_error>([&] { storage::Repository::verify_backup(review_copy); });
+
+    // Race approval against withdrawal on different game nodes. Neither can force a seat.
+    auto change = [&](domain::Rooms& service, int actor, Json cmd) {
+        gate.arrive_and_wait();
+        try {
+            service.execute(actor, cmd);
+            return true;
+        } catch (const storage::Conflict&) {
+            return false;
+        } catch (const domain::Error& error) {
+            require(std::string_view(error.what()) == "APPLICATION_NOT_FOUND");
+            return false;
+        }
+    };
+    auto retract = std::async(std::launch::async, change, std::ref(node), 43, command(room, "withdraw"));
+    const bool approved = change(rooms, 42, command(room, "respond", {{"uid", 43}, {"accept", true}}));
+    require(approved != retract.get());
+    require(rooms.current(42).at("applications").empty() && rooms.current(43).is_null());
+    require(node.view(43).at("lobbies").front().at("invited") == approved);
+    require(db.healthy());
 }
 } // namespace
 

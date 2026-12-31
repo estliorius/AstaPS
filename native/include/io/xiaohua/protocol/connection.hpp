@@ -33,13 +33,18 @@ public:
     Connections& operator=(const Connections&) = delete;
 
     Json begin(Access session, const Json& options, Clock::time_point now = Clock::now());
+    Json web(Access session, const Json& options, Clock::time_point now = Clock::now());
+    Json visibility(Access session, const Json& options, Clock::time_point now = Clock::now());
+    Json online(Access session, const social::Service& social, std::int32_t after = 0,
+                Clock::time_point now = Clock::now());
+    void touch(Access session, Clock::time_point now = Clock::now());
     Json status(Access session, Clock::time_point now = Clock::now());
     void close(Access session);
     void purge(Clock::time_point now = Clock::now());
 
     // Commit a transition only after encoding its response.
     Frame answer(const Registry& schema, Access session, const ConnectionRoute& route, const Json& input,
-                 std::string header, Clock::time_point now = Clock::now());
+                 std::string header, const social::Service* social = nullptr, Clock::time_point now = Clock::now());
 
     // Build all pushes from one immutable player revision. No other player's
     // data, credentials, configuration secrets or login metadata is emitted.
@@ -47,6 +52,7 @@ public:
                          const Json& catalog, Clock::time_point now = Clock::now());
 
 private:
+    Json open(Access session, const Json& options, Clock::time_point now, bool web);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

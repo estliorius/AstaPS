@@ -13,12 +13,14 @@ public:
     explicit Rooms(Players& players, TimeSource clock = {});
     Json view(std::int32_t uid, std::int64_t after = 0) const;
     Json current(std::int32_t uid) const;
+    // The binary request identifies a host, not a room ID. Revisions are global.
+    std::int64_t apply(std::int32_t uid, std::int32_t host, std::int64_t version);
     Json execute(std::int32_t uid, const Json& command);
     void purge();
 
 private:
     Json update(std::int32_t uid, const Json& command, std::int32_t match_capacity = 0);
-    Json describe(const storage::Room& room, std::int32_t uid) const;
+    Json describe(const storage::Room& room, std::int32_t uid, std::int64_t now) const;
     const Json& definition(std::int32_t id) const;
     const Json& encounter(const Json& definition) const;
     storage::Player inspect(std::int32_t uid, std::int32_t avatar_id, const Json& state,

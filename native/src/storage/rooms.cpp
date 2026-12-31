@@ -44,6 +44,8 @@ Seats seats(const Json& state) {
     if (phase != "lobby" && phase != "active" && phase != "cleared" && phase != "defeat" && phase != "abandoned")
         throw std::invalid_argument("Invalid room phase");
     result.listed = phase == "lobby" && state.at("public").get<bool>();
+    if (state.value("approval", false) && !state.at("public").get<bool>())
+        throw std::invalid_argument("Approval requires a public room");
     return result;
 }
 
@@ -56,6 +58,9 @@ void expire(sqlite3* db, std::int64_t now) {
     Statement query(db, "DELETE FROM party_rooms WHERE expires_at<=?");
     query.bind(1, now);
     query.run();
+    Statement cleanup(db, "DELETE FROM party_applications WHERE expires_at<=?");
+    cleanup.bind(1, now);
+    cleanup.run();
 }
 
 bool has_blocks(sqlite3* db) {
@@ -86,6 +91,33 @@ void ensure_user(sqlite3* db, std::int32_t uid) {
     query.bind(1, uid);
     if (!query.row()) throw Conflict("Unavailable participant");
 }
+
+void ensure_available(sqlite3* db, std::int32_t candidate, const Seats& indexed) {
+    ensure_user(db, candidate);
+    const bool social = has_blocks(db);
+    for (const auto peer : indexed.present) {
+        if (peer == candidate) continue;
+        ensure_user(db, peer);
+        if (social && blocked(db, candidate, peer)) throw Conflict("Unavailable participant");
+    }
+}
+
+std::int64_t next_revision(sqlite3* db) {
+    execute(db, "UPDATE party_clock SET revision=revision+1 WHERE id=1 AND revision<9007199254740991");
+    if (sqlite3_changes(db) != 1) throw CapacityReached("Room revision limit reached");
+    return scalar(db, "SELECT revision FROM party_clock WHERE id=1");
+}
+
+bool finish_application(sqlite3* db, std::int64_t room, std::int32_t uid, std::int64_t now) {
+    Statement done(db, R"(UPDATE party_applications SET pending=0,expires_at=?1
+                          WHERE room_id=?2 AND uid=?3 AND pending=1 AND expires_at>?4)");
+    done.bind(1, now + 15);
+    done.bind(2, room);
+    done.bind(3, uid);
+    done.bind(4, now);
+    done.run();
+    return sqlite3_changes(db) == 1;
+}
 } // namespace
 
 bool internal::verify_rooms(sqlite3* db) {
@@ -93,15 +125,33 @@ bool internal::verify_rooms(sqlite3* db) {
     // Check both indexes even when the room table is empty. A partial backup
     // or divergent seat index must not be published as a working database.
     Statement index(db, "SELECT uid,room_id FROM party_members UNION ALL SELECT uid,room_id FROM party_invites LIMIT 0");
+    const bool applications = scalar(db,
+        "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='party_applications'") != 0;
+    if (applications) {
+        Statement check(db, R"(SELECT uid,host_uid,room_id,expires_at,pending FROM party_applications LIMIT 0)");
+        if (scalar(db, R"(SELECT count(*) FROM party_applications a WHERE a.pending=1 AND
+                (EXISTS (SELECT 1 FROM party_members m WHERE m.uid=a.uid) OR
+                 EXISTS (SELECT 1 FROM party_invites i WHERE i.uid=a.uid AND i.room_id=a.room_id)))")) return false;
+    }
     const auto latest = scalar(db, "SELECT revision FROM party_clock WHERE id=1");
     Statement rooms(db, "SELECT id,version,expires_at,state,listed,dungeon FROM party_rooms");
     while (rooms.row()) {
         auto room = extract(rooms);
         auto indexed = seats(room.state);
+        if (!applications && room.state.value("approval", false)) return false;
         if (room.version > latest || participant(room.state.at("dungeonId")) != rooms.integer(5)) return false;
         if (indexed.present.empty() || static_cast<int>(indexed.listed) != rooms.integer(4)) return false;
         const auto stored = indices(db, room.id);
         if (stored.present != indexed.present || stored.invited != indexed.invited) return false;
+        if (applications) {
+            Statement pending(db, "SELECT host_uid FROM party_applications WHERE room_id=? AND pending=1");
+            pending.bind(1, room.id);
+            int count = 0;
+            while (pending.row()) {
+                if (++count > 16 || !indexed.listed || !room.state.value("approval", false) ||
+                    pending.integer(0) != participant(room.state.at("hostUid"))) return false;
+            }
+        }
     }
     return true;
 }
@@ -144,6 +194,18 @@ RoomStore::RoomStore(Repository& repo) : repo_(repo) {
     } else if (!internal::verify_rooms(db)) {
         throw std::runtime_error("Inconsistent room data");
     }
+    // Older rooms have no approval flag. Keep their records, versions, and invite indexes intact.
+    execute(db, R"(
+        CREATE TABLE IF NOT EXISTS party_applications(
+            uid INTEGER PRIMARY KEY REFERENCES accounts(uid),
+            room_id INTEGER NOT NULL REFERENCES party_rooms(id) ON DELETE CASCADE,
+            host_uid INTEGER NOT NULL REFERENCES accounts(uid) CHECK(host_uid<>uid),
+            expires_at INTEGER NOT NULL CHECK(expires_at>0),
+            pending INTEGER NOT NULL CHECK(pending IN (0,1))
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS party_requests ON party_applications(room_id,pending);
+        CREATE INDEX IF NOT EXISTS party_request_expiry ON party_applications(expires_at);
+    )");
     tx.commit();
 }
 
@@ -191,7 +253,7 @@ std::vector<Room> find_lobbies(sqlite3* db, std::int32_t uid, std::int64_t now, 
             (b.owner=m.uid AND b.peer=?3) OR (b.owner=?3 AND b.peer=m.uid)
             WHERE m.room_id=r.id)
     )";
-    sql += dungeon ? " ORDER BY r.id LIMIT 1" : " ORDER BY r.id LIMIT 51";
+    sql += dungeon ? " ORDER BY r.id" : " ORDER BY r.id LIMIT 51";
     Statement query(db, sql.c_str());
     query.bind(1, after);
     query.bind(2, now);
@@ -201,7 +263,12 @@ std::vector<Room> find_lobbies(sqlite3* db, std::int32_t uid, std::int64_t now, 
         query.bind(5, capacity);
     }
     std::vector<Room> result;
-    while (query.row()) result.push_back(extract(query));
+    while (query.row()) {
+        auto room = extract(query);
+        if (dungeon && room.state.value("approval", false)) continue;
+        result.push_back(std::move(room));
+        if (dungeon) break;
+    }
     return result;
 }
 } // namespace
@@ -228,6 +295,80 @@ bool RoomStore::can_share(std::int32_t uid, std::int32_t peer) const {
     return !has_blocks(db) || !blocked(db, uid, peer);
 }
 
+std::vector<Application> RoomStore::applications(const Room& room, std::int64_t now, std::int32_t applicant) const {
+    std::lock_guard lock(repo_.impl_->mutex);
+    auto* db = repo_.impl_->handle.get();
+    std::string sql = R"(
+        SELECT a.uid,a.expires_at FROM party_applications a
+        JOIN party_rooms r ON r.id=a.room_id
+        JOIN accounts u ON u.uid=a.uid
+        WHERE r.id=?1 AND r.version=?2 AND r.expires_at>?3 AND a.expires_at>?3
+          AND a.pending=1 AND u.disabled=0 AND (?4=0 OR a.uid=?4)
+    )";
+    if (has_blocks(db)) sql += R"(
+        AND NOT EXISTS (SELECT 1 FROM party_members m JOIN social_blocks b ON
+            (b.owner=m.uid AND b.peer=a.uid) OR (b.owner=a.uid AND b.peer=m.uid)
+            WHERE m.room_id=r.id)
+    )";
+    sql += " ORDER BY a.expires_at,a.uid";
+    Statement query(db, sql.c_str());
+    query.bind(1, room.id);
+    query.bind(2, room.version);
+    query.bind(3, now);
+    query.bind(4, applicant);
+    std::vector<Application> result;
+    while (query.row()) result.push_back({static_cast<std::int32_t>(query.integer(0)), query.integer(1)});
+    return result;
+}
+
+ApplicationResult RoomStore::apply(Room& room, std::int32_t actor, std::int64_t now, bool withdraw) {
+    std::lock_guard lock(repo_.impl_->mutex);
+    auto* db = repo_.impl_->handle.get();
+    Transaction tx(db);
+    expire(db, now);
+    ensure_user(db, actor);
+    Statement live(db, R"(SELECT id,version,expires_at,state FROM party_rooms
+                          WHERE id=? AND version=? AND listed=1)");
+    live.bind(1, room.id);
+    live.bind(2, room.version);
+    if (!live.row()) throw Conflict("Stale room version");
+    const auto current = extract(live);
+    if (!current.state.value("approval", false)) throw Conflict("Room does not accept applications");
+    if (withdraw) {
+        if (!finish_application(db, room.id, actor, now)) return ApplicationResult::missing;
+    } else {
+        const auto indexed = seats(current.state);
+        ensure_available(db, actor, indexed);
+        Statement seat(db, "SELECT 1 FROM party_members WHERE uid=?");
+        seat.bind(1, actor);
+        if (seat.row() || indexed.invited.contains(actor)) throw Conflict("Admission changed");
+        Statement previous(db, "SELECT pending FROM party_applications WHERE uid=?");
+        previous.bind(1, actor);
+        if (previous.row()) return previous.integer(0) ? ApplicationResult::pending : ApplicationResult::cooldown;
+        Statement count(db, "SELECT count(*) FROM party_applications WHERE room_id=? AND pending=1");
+        count.bind(1, room.id);
+        if (!count.row() || count.integer(0) >= 16) return ApplicationResult::limited;
+        Statement insert(db, R"(INSERT INTO party_applications(uid,room_id,host_uid,expires_at,pending)
+                                 VALUES(?,?,?,?,1))");
+        insert.bind(1, actor);
+        insert.bind(2, room.id);
+        insert.bind(3, participant(current.state.at("hostUid")));
+        insert.bind(4, std::min(now + 90, current.expires));
+        insert.run();
+    }
+    const auto next = next_revision(db);
+    // Outsiders never receive write access to the room state or extend its lifetime.
+    Statement update(db, "UPDATE party_rooms SET version=? WHERE id=? AND version=?");
+    update.bind(1, next);
+    update.bind(2, room.id);
+    update.bind(3, room.version);
+    update.run();
+    if (sqlite3_changes(db) != 1) throw Conflict("Stale room version");
+    tx.commit();
+    room.version = next;
+    return ApplicationResult::saved;
+}
+
 void RoomStore::expect_revision(const Room& room, std::int64_t now) const {
     std::lock_guard lock(repo_.impl_->mutex);
     Statement query(repo_.impl_->handle.get(),
@@ -244,7 +385,8 @@ void RoomStore::purge(std::int64_t now) {
 }
 
 void RoomStore::publish(Room& room, std::int32_t actor, std::int64_t now,
-                        std::span<const Player> players, bool persist, std::int32_t match_capacity) {
+                        std::span<const Player> players, bool persist, std::int32_t match_capacity,
+                        std::int32_t responding_to) {
     const bool create = room.id == 0;
     if (room.version < 0 || room.version >= max_js_integer || room.id < 0 || create != (room.version == 0) ||
         room.expires <= now || now < 0 || room.expires - now > 86400)
@@ -281,24 +423,21 @@ void RoomStore::publish(Room& room, std::int32_t actor, std::int64_t now,
     const auto previous = create ? Seats{} : indices(db, room.id);
     if (!previous.present.contains(actor) && !indexed.present.contains(actor))
         throw Conflict("Room membership changed");
-    if (indexed.present != previous.present || indexed.invited != previous.invited) {
-        const bool social = has_blocks(db);
-        auto admit = [&](std::int32_t candidate) {
-            ensure_user(db, candidate);
-            for (const auto peer : indexed.present) {
-                if (peer == candidate) continue;
-                ensure_user(db, peer);
-                if (social && blocked(db, candidate, peer)) throw Conflict("Unavailable participant");
-            }
-        };
-        for (auto uid : indexed.present)
-            if (!previous.present.contains(uid)) admit(uid);
-        for (auto uid : indexed.invited)
-            if (!previous.invited.contains(uid)) admit(uid);
+    if (responding_to) {
+        if (!indexed.listed || !room.state.value("approval", false) || room.state.at("hostUid") != actor ||
+            !finish_application(db, room.id, responding_to, now)) throw Conflict("Application changed");
+        ensure_available(db, responding_to, indexed);
     }
-    execute(db, "UPDATE party_clock SET revision=revision+1 WHERE id=1 AND revision<9007199254740991");
-    if (sqlite3_changes(db) != 1) throw CapacityReached("Room revision limit reached");
-    const auto next = scalar(db, "SELECT revision FROM party_clock WHERE id=1");
+    if (indexed.present != previous.present || indexed.invited != previous.invited) {
+        for (auto uid : indexed.present)
+            if (!previous.present.contains(uid)) ensure_available(db, uid, indexed);
+        for (auto uid : indexed.invited) {
+            if (previous.invited.contains(uid)) continue;
+            ensure_available(db, uid, indexed);
+            if (uid != responding_to) finish_application(db, room.id, uid, now);
+        }
+    }
+    const auto next = next_revision(db);
     auto id = room.id;
     if (close) {
         Statement remove(db, "DELETE FROM party_rooms WHERE id=? AND version=?");
@@ -322,11 +461,24 @@ void RoomStore::publish(Room& room, std::int32_t actor, std::int64_t now,
         if (create) id = sqlite3_last_insert_rowid(db);
     }
     if (sqlite3_changes(db) != 1) throw Conflict("Stale room version");
+    if (!close && room.state.value("approval", false)) {
+        Statement clear(db, "DELETE FROM party_applications WHERE room_id=? AND (host_uid<>? OR ?=0)");
+        clear.bind(1, id);
+        clear.bind(2, participant(room.state.at("hostUid")));
+        clear.bind(3, indexed.listed);
+        clear.run();
+    }
     if (!close && indexed.present != previous.present) {
         Statement clear(db, "DELETE FROM party_members WHERE room_id=?");
         clear.bind(1, id);
         clear.run();
         for (auto uid : indexed.present) {
+            if (!previous.present.contains(uid)) {
+                // A seat in any room cancels an outstanding request elsewhere.
+                Statement cancel(db, "DELETE FROM party_applications WHERE uid=? AND pending=1");
+                cancel.bind(1, uid);
+                cancel.run();
+            }
             Statement join(db, "INSERT INTO party_members(room_id,uid) VALUES(?,?) ON CONFLICT(uid) DO NOTHING");
             join.bind(1, id);
             join.bind(2, uid);

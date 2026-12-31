@@ -33,6 +33,7 @@ public:
         add("story.claim", section(rules, "stories"));
         add("quest.claim", section(world, "quests"));
         add("achievement.claim", section(world, "achievements"));
+        add("field.clear", section(rules, "field"));
         add("combat.win", section(section(rules, "combat"), "encounters"));
         add("dungeon.clear", section(rules, "dungeons"));
         add("tower.clear", section(section(rules, "tower"), "floors"));
@@ -52,7 +53,7 @@ public:
                 for (const auto& zone : scene.at("zones")) if (zone.contains("onEnter")) flags(zone.at("onEnter"));
             }
             for (const auto& timer : section(scene, "timers")) if (timer.contains("steps")) flags(timer.at("steps"));
-            for (auto event : {"onWin", "onClear"}) {
+            for (auto event : {"onWin", "onClear", "onFieldClear"}) {
                 for (const auto& steps : section(scene, event)) flags(steps);
             }
         }
