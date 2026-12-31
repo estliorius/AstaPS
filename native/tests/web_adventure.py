@@ -649,6 +649,43 @@ def exercise(test, browser):
         test.assertEqual(record["inventory"][item], stock.get(item, 0) + count)
     click("刷新")
     expect(control("领取全部教程奖励")).to_have_count(0)
+    # Take the solo branch. The announced phase can change only between
+    # turns. The first round is a parry, the second a targeted interrupt.
+    click("冒险")
+    page.locator("#pick-story").select_option("11")
+    click("开始故事")
+    click("我看得清锤子的方向，让我一个人去。")
+    click("前往返潮的铸钟场")
+    expect(page.locator("#pick-encounter")).to_have_value("71")
+    click("开始战斗")
+    intent = page.locator("#intent-1")
+    expect(intent).to_contain_text("阶段 1 · 第 1 回合 · 重砸")
+    expect(intent).to_have_attribute("data-answer", "guard")
+    check_widths()
+    snapshot("boss")
+    click("格挡 本回合减伤")
+    expect(page.locator(".battle-log")).to_contain_text("格挡反伤")
+    expect(intent).to_contain_text("横扫")
+    click("火花 强化攻击 · 灼烧")
+    expect(page.locator(".battle-log")).to_contain_text("打断")
+    late_phase = False
+    for _ in range(22):
+        if not intent.count():
+            break
+        late_phase |= "阶段 2" in intent.inner_text()
+        answer = intent.get_attribute("data-answer") or "basic"
+        skill = page.locator("#skill-" + answer)
+        (skill if skill.is_enabled() else page.locator("#skill-basic")).click()
+        expect(page.locator('[aria-busy="true"]')).to_have_count(0)
+    test.assertTrue(late_phase)
+    expect(page.locator(".battle-result")).to_contain_text("战斗胜利")
+    expect(page.locator("#story-book")).to_contain_text("冷却的铜水")
+    click("继续故事")
+    stock = state()["inventory"].get("109", 0)
+    click("领取故事奖励")
+    record = state()
+    test.assertIn("claimedAt", record["stories"]["11"])
+    test.assertEqual(record["inventory"]["109"], stock + 3)
     click("退出登录")
     expect(page.locator("#content")).to_be_empty()
     test.assertFalse(failures, failures)

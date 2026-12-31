@@ -1,5 +1,7 @@
 #include "perception.hpp"
 #include <io/xiaohua/domain/bargains.hpp>
+#include <io/xiaohua/domain/fireworks.hpp>
+#include <io/xiaohua/domain/sculpture.hpp>
 #include <io/xiaohua/domain/transit.hpp>
 #include <io/xiaohua/domain/devices.hpp>
 #include <io/xiaohua/protocol/connection.hpp>
@@ -185,6 +187,8 @@ Json Connections::map_snapshot(Access session, const storage::Player& player, co
             {"entities", domain::scenes::visible(state, adjusted ? *adjusted : catalog)},
             {"devices", domain::devices::visible(state, catalog, at)},
             {"offers", domain::bargains::available(state, catalog, at)},
+            {"fireworks", domain::fireworks::visible(state, catalog, at)},
+            {"sculptures", domain::sculpture::visible(state, catalog, at)},
             {"transit", domain::transit::visible(state, catalog, at)}};
 }
 } // namespace io::xiaohua::protocol

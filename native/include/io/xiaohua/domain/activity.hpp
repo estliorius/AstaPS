@@ -17,7 +17,9 @@ inline bool starts_battle(std::string_view action) {
 // An action batch retains this requirement even if a later step releases
 // the avatar. Recheck the room inside the same database write transaction.
 inline bool needs_free_room(std::string_view action) {
-    return starts_battle(action) || action.starts_with("transit.") || action.starts_with("hazards.") || action.starts_with("devices.") ||
+    return starts_battle(action) || action == "advisor.wear" ||
+           action.starts_with("fireworks.") || action.starts_with("sculpture.") ||
+           action.starts_with("transit.") || action.starts_with("hazards.") || action.starts_with("devices.") ||
            action == "resonance.attune" || action.starts_with("estates.") ||
            action == "bargains.offer" || action == "scene.move" ||
            action == "scene.tick" || action == "facilities.reserve" || action == "facilities.create" ||

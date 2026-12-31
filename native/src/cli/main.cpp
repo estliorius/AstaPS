@@ -48,6 +48,8 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
                                 Pass --config to use an equipment type mapping
                                 Pass --include-mail to include mail.jsonl
                                 Pass --include-progress with --config for mapped world goals
+  join CN|OS USER [REGION]      Play on the running local --root instance, using its ports
+                                Choose a local region if ambiguous. HTTPS accepts --ca-file PEM.
   probe CN|OS REGION HOST DISPATCH_PORT GAME_PORT USER [http|https|kcp]
                                 Test login and scene loading, read password from stdin
   play CN|OS REGION HOST DISPATCH_PORT GAME_PORT USER [http|https|kcp]
@@ -123,6 +125,10 @@ int command(const Options& options) {
     const auto& w = options.words;
     if (w[0] == "demo") {
         print(create_demo(options), options.json);
+    } else if (w[0] == "join") {
+        const auto result = client_command(join_options(options));
+        print(result, true);
+        return result.at("ok").get<bool>() ? 0 : 1;
     } else if (w[0] == "probe" || w[0] == "play") {
         const auto result = client_command(options);
         print(result, options.json || w[0] == "play");

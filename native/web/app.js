@@ -140,12 +140,14 @@
     EXCHANGE_MISSION: "回归任务已变更或过期。", EXCHANGE_NOT_READY: "购买数量未达到回归任务要求。",
     EXCHANGE_CLAIMED: "回归奖励已领取。", UNKNOWN_OFFER: "商品已变更，请刷新。",
     UNKNOWN_SHOP: "当前摊位不存在或暂不可用。",
+    ADVISOR_STALE: "建议已过期，请刷新后重新查看。", ADVISOR_LIMIT: "推荐整套至多支持 32 个槽位。",
+    ADVISOR_UNCHANGED: "当前穿戴已符合建议。", ADVISOR_CAP: "本次升级不会增加战斗属性。",
     RECLAMATION_DISABLED: "本服暂未开放饰品回收。", RECLAMATION_LIMIT: "本期回收操作次数不足。",
     RECLAMATION_SCHEDULE: "活动已更新，请刷新。", RECLAMATION_CREDIT_LIMIT: "可用积分将超出上限。",
     INSUFFICIENT_CREDIT: "积分不足，请先供货。", UNKNOWN_RECLAMATION_RECIPE: "定制配方已变更，请刷新。",
     INVALID_RECLAMATION_PROPS: "请选择不同的主属性和附加属性。", RECLAMATION_UNCHANGED: "请改为不同的附加属性。",
     RECLAMATION_PENDING: "请先确认待选属性。", RECLAMATION_NOT_PENDING: "待选属性已变更，请刷新。",
-    EQUIPMENT_REFERENCED: "装备被换装方案引用，请先调整方案。", NO_RECOMMENDATION: "未找到符合筛选条件的饰品。",
+    EQUIPMENT_REFERENCED: "装备被换装方案引用，请先调整方案。", NO_RECOMMENDATION: "未找到可推荐的装备。",
     ESTATES_DISABLED: "本服暂未开放庭院方案。", UNKNOWN_HOME_MODULE: "该庭院方案已变更，请同步家园。",
     HOME_MODULE_LOCKED: "请先解锁庭院方案。", HOME_MODULE_UNLOCKED: "该方案已解锁。",
     HOME_MODULE_ACTIVE: "当前已使用该方案。", HOME_MODULE_LIMIT: "已达到庭院方案上限。",
@@ -194,6 +196,18 @@
     CODEX_LOCKED: "请先满足图鉴条目的解锁条件。", CODEX_READ_REQUIRED: "请先阅读指定图鉴。",
     UNKNOWN_TUTORIAL_REWARD: "教程奖励已变更，请刷新。", UNKNOWN_JOURNAL_OPTION: "该图鉴选项已变更，请刷新。",
     JOURNAL_LIMIT: "已达到图鉴记录上限。",
+    FIREWORKS_DISABLED: "本服暂未开放信号烟花。", UNKNOWN_SCHEME: "信号方案不存在。",
+    UNKNOWN_EFFECT: "此段信号不存在。", FIREWORKS_STALE: "方案版本已变化，请刷新后核对。",
+    FIREWORKS_LOCKED: "请先激活发射台所需的场景标记。", FIREWORKS_ACTIVE: "请等待当前信号结束。",
+    FIREWORKS_COOLDOWN: "发射台还在冷却中。", FIREWORKS_INCOMPLETE: "请先保存所有信号段。",
+    FIREWORKS_PATTERN: "相邻信号颜色必须不同，高度必须逐段升高。", FIREWORKS_ORDER: "信号顺序已变化，请刷新。",
+    FIREWORKS_UNCHANGED: "此段信号没有改动。", INVALID_EFFECT: "信号参数不可用，请刷新。",
+    SCULPTURE_DISABLED: "本服暂无冰灯工坊。", SCULPTURE_STALE: "作品或规则已变化，请刷新。",
+    SCULPTURE_LOCKED: "请先解锁该造型。", SCULPTURE_SITE: "当前灯座不可用。",
+    SCULPTURE_LAYER: "请先切换至灯座所在图层。", SCULPTURE_UNCHANGED: "造型未变更。",
+    SCULPTURE_NOT_SELECTED: "请先选定冰灯造型。", SCULPTURE_OCCUPIED: "此灯座已有作品。",
+    SCULPTURE_COOLDOWN: "冰灯工坊尚在冷却。", SCULPTURE_LIKED: "已经点亮此作品。",
+    UNKNOWN_MODEL: "未找到该造型。", UNKNOWN_SCULPTURE: "未找到该作品。", INVALID_SCULPTURE: "图案或方向不符合造型要求。",
     BARGAIN_LIMIT: "已达到议价记录上限。", UNKNOWN_BARGAIN: "该交易已下架，请刷新。", BARGAIN_LOCKED: "请先满足商贩的交易条件。",
     BARGAIN_COMPLETED: "该交易已完成。", BARGAIN_COOLDOWN: "请等商贩休息完再出价。",
     BARGAIN_RAISE_REQUIRED: "本次出价必须高于上一次。", BARGAIN_TERMS_CHANGED: "商贩已变更交易条件，请刷新后重新确认。",
@@ -1329,6 +1343,28 @@
         return button("进入" + layout.name, () => enterScene(patch));
       return button("查看线路所在场景", () => navigateAdventure(patch));
     }
+    if (stage.signal === "fireworks.launch") {
+      const spec = catalog.fireworks?.schemes?.[id];
+      if (!spec) return small("此信号方案暂不可用，请刷新。");
+      const scene = String(spec.sceneId), patch = {mode: "map", scene, showSignal: true, signal: id};
+      if (state.scene?.sceneId === spec.sceneId)
+        return button("查看" + spec.name, () => navigateAdventure(patch, "signals"));
+      const layout = scenes[scene];
+      if (layout && !layout.gateOnly && unlocked(state, layout))
+        return button("进入" + layout.name, () => enterScene(patch));
+      return button("查看发射台所在场景", () => navigateAdventure(patch));
+    }
+    if (stage.signal === "sculpture.build") {
+      const spec = catalog.sculpture?.models?.[id];
+      if (!spec) return small("此冰灯造型暂不可用，请刷新。");
+      const scene = String(spec.sceneId), patch = {mode: "map", scene, showIce: true, sculpture: id};
+      if (state.scene?.sceneId === spec.sceneId)
+        return button("查看" + spec.name, () => navigateAdventure(patch, "sculpture"));
+      const layout = scenes[scene];
+      if (layout && !layout.gateOnly && unlocked(state, layout))
+        return button("进入" + layout.name, () => enterScene(patch));
+      return button("查看冰灯所在场景", () => navigateAdventure(patch));
+    }
     if (stage.signal === "device.activate" || stage.signal === "bargain.complete") {
       const trade = stage.signal === "bargain.complete";
       const spec = trade ? catalog.bargains?.[id] : catalog.devices?.[id];
@@ -2003,6 +2039,254 @@
     return box;
   }
 
+  const signalColors = {
+    1: ["琥珀", "#ffca72"], 2: ["青碧", "#6de2c4"], 3: ["紫罗兰", "#d8b1ff"],
+    4: ["朱红", "#ff9170"], 5: ["月白", "#e7f0ea"], 6: ["天蓝", "#8bd4ff"]
+  };
+
+  function signalView(show, updates) {
+    const svg = (tag, attrs) => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [key, value] of entries(attrs)) node.setAttribute(key, value);
+      return node;
+    };
+    const sky = svg("svg", {viewBox: "0 0 380 174", width: "100%", "aria-hidden": "true"});
+    sky.append(svg("rect", {width: 380, height: 174, rx: 12, fill: "#103b39"}),
+      svg("path", {d: "M0 135 Q42 111 68 129 T127 137 L168 148 H228 Q256 135 283 137 T380 116 V151 H0Z", fill: "#215452"}),
+      svg("path", {d: "M0 149 H380 M19 158 H113 M142 154 H218 M205 164 H270 M290 158 H354",
+        fill: "none", stroke: "#467676", "stroke-width": 1.5}));
+    const trails = svg("g", {"stroke-linecap": "round", fill: "none"});
+    sky.append(trails);
+    const description = text("");
+    const view = div("signal-view", sky, description);
+    view.id = "signal-view";
+    view.tabIndex = -1;
+    view.hidden = true;
+    let last = -1;
+    updates.push(() => {
+      const t = now();
+      view.hidden = t < show.startedAt || t >= show.endsAt;
+      if (view.hidden) return;
+      const step = Math.floor((t - show.startedAt) / show.interval);
+      if (step === last) return;
+      last = step;
+      const index = step % show.frames.length, frame = show.frames[index];
+      const [color, ink] = signalColors[frame.color] || ["#" + frame.color, "#e7f0ea"];
+      description.textContent = "第 " + (1 + Math.floor(step / show.frames.length)) + " / " + show.repeat +
+        " 轮 · 信号 " + (index + 1) + " / " + show.frames.length + " · " + color +
+        " · 高度 " + frame.height + " · 大小 " + frame.size;
+      const x = 190 + (index % 2 ? 44 : -44), y = 113 - frame.height * 11;
+      trails.replaceChildren(svg("path", {d: "M190 148 Q" + x + " 111 " + x + " " + y,
+        stroke: ink, opacity: .35, "stroke-dasharray": "2 6"}));
+      // Each quadratic arc traces a spark with constant downward acceleration.
+      const motion = matchMedia("(prefers-reduced-motion: no-preference)").matches;
+      const rays = 10 + Math.min(4, frame.size) * 4;
+      for (let i = 0; i < rays; i++) {
+        const angle = i / rays * 2 * Math.PI;
+        const speed = Math.min(40, 13 + 9 * frame.size) * (i % 2 ? .64 : 1);
+        const vx = Math.cos(angle) * speed, vy = Math.sin(angle) * speed - 6;
+        const arc = svg("path", {d: "M" + x + " " + y + " q" + vx / 2 + " " + vy / 2 + " " + vx + " " + (vy + 12),
+          stroke: ink, "stroke-width": i % 2 ? 1.5 : 2.25, pathLength: 1, opacity: i % 2 ? .65 : .9});
+        trails.append(arc);
+        if (motion)
+          arc.animate([{strokeDasharray: "0 1"}, {strokeDasharray: "1 1"}], {duration: 850, easing: "ease-out"});
+      }
+    });
+    return view;
+  }
+
+  function signals(state, layout, updates) {
+    const {sceneId, position, flags} = state.scene;
+    const {show, records} = state.fireworks || {};
+    const links = entries(catalog.fireworks?.schemes).filter(([, spec]) => spec.sceneId === sceneId);
+    const playing = show?.sceneId === sceneId && show.startedAt <= now() && now() < show.endsAt &&
+      now() >= state.fireworks.lastAt && now() >= (state.scene.lastAt || 0) &&
+      records?.[show.schemeId]?.definition && JSON.stringify(records[show.schemeId].definition) ===
+        JSON.stringify(catalog.fireworks?.schemes?.[show.schemeId]);
+    if (!links.length && !playing) return null;
+    const box = make("details", "route-planner", make("summary", "", "信号烟花"));
+    box.id = "signals";
+    box.tabIndex = -1;
+    box.open = !!$(box.id)?.open || !!journey.showSignal || (playing && !$(box.id));
+    delete journey.showSignal;
+    if (playing) box.append(signalView(show, updates));
+    if (!links.length) return box;
+    const pick = adventurePicker("signal", "信号方案", links.map(([id, def]) => [id, def.name]));
+    const id = pick.value, def = catalog.fireworks.schemes[id];
+    const old = records?.[id] || {}, slots = old.version === def.version ? old.slots : {};
+    const stale = old.version > def.version || (old.version === def.version &&
+      JSON.stringify(old.definition) !== JSON.stringify(def));
+    const summary = info(def.name, "发射台 " + def.position.join(" / ") + " · 操作范围 " + def.range + " 格");
+    if (old.firstAt != null) summary.append(small("首次发射 " + when(old.firstAt) + " · 累计 " + old.total + " 次"));
+    if (old.version && old.version < def.version) summary.append(small("此方案已更新，请重新保存各段参数。"));
+    const near = distance(position, def.position) <= def.range;
+    const gate = stale ? "方案版本不符，请刷新。" : def.requiresFlag && !flags?.[def.requiresFlag] ?
+      "请先激活场景标记 #" + def.requiresFlag + "。" : seated(state) ? "请先起身或离车。" : !near ? "请靠近发射台。" : "";
+    if (gate) summary.append(small(gate));
+    const controls = [pick];
+    if (!near && !seated(state)) {
+      const step = nextPoint(layout, position, def.position);
+      if (step) controls.push(button("靠近发射台", () => explore("scene.move", {position: step}, "已向发射台移动", box.id)));
+    }
+    box.append(row(summary, ...controls), small("逐段保存后才能发射。相邻颜色必须不同，高度必须逐段升高。"));
+    const edits = [];
+    for (const [i, slot] of def.slots.entries()) {
+      const {effectId, name} = slot, saved = slots[effectId];
+      const choose = (kind, values, current, paint = v => v) => {
+        const control = select(name + kind, values.map(n => [n, kind + " · " + paint(n)]));
+        if (current) control.value = String(current);
+        return control;
+      };
+      const color = choose("颜色", slot.colors, saved?.color, i => signalColors[i]?.[0] || "#" + i);
+      const height = choose("高度", slot.heights, saved?.height);
+      const size = choose("大小", slot.sizes, saved?.size);
+      const save = button("保存" + name, () => explore("fireworks.reform",
+        {effectId, color: +color.value, height: +height.value, size: +size.value, version: def.version}, "已保存" + name, box.id));
+      const note = info((i + 1) + " · " + name, "");
+      const dirty = () => saved?.color !== +color.value || saved.height !== +height.value || saved.size !== +size.value;
+      edits.push({color, height, size, save, note, dirty});
+      box.append(row(note, color, height, size, save));
+    }
+    const repeat = integerField("信号发射轮数", 1, 1, def.maxRepeat);
+    const interval = select("信号发射间隔", def.intervals.map(n => [n, n + " 秒"]));
+    const bundle = () => entries(def.cost).map(([id, qty]) => [id, qty * repeat.valueAsNumber]);
+    const price = () => items(Object.fromEntries(bundle()));
+    const status = info("", "");
+    const launch = button("发射信号", () => {
+      update();
+      if (launch.disabled || !repeat.reportValidity()) return;
+      if (confirm("消耗 " + price() + " 发射「" + def.name + "」" + repeat.value + " 轮吗？"))
+        return explore("fireworks.launch", {schemeId: +id, effectIds: def.slots.map(s => s.effectId),
+          repeat: repeat.valueAsNumber, interval: +interval.value, version: def.version}, "信号已发射", "signal-view");
+    }, "primary");
+    function update() {
+      const t = now(), running = show?.endsAt > t;
+      const spent = old.daily?.period === Math.floor((t + 14400) / 86400) ? old.daily.count : 0;
+      const left = Math.max(0, def.dailyLimit - spent);
+      let trouble = "";
+      for (const [i, edit] of edits.entries()) {
+        const prior = edits[i - 1], dirty = edit.dirty();
+        const warning = prior && prior.color.value === edit.color.value ? "颜色与上一段重复" :
+          prior && +prior.height.value >= +edit.height.value ? "高度须高于上一段" : "";
+        edit.note.lastElementChild.textContent = (dirty ? "待保存" : "已保存") + (warning ? " · " + warning : "");
+        edit.save.disabled = !!gate || running || !dirty;
+        if (!trouble && warning) trouble = "第 " + (i + 1) + " 段" + warning;
+      }
+      status.firstElementChild.textContent = "今日剩余 " + left + " 次" + (repeat.validity.valid ? " · 需 " + price() : "");
+      const problem = running ? "信号发射中，剩余 " + (show.endsAt - t) + " 秒" : gate ||
+        (old.readyAt > t ? "冷却剩余 " + (old.readyAt - t) + " 秒" : !left ? "今日次数已用完" : trouble ||
+          (edits.some(e => e.dirty()) ? "请先保存各段参数" : !repeat.validity.valid ? "每次可发射 1 至 " + def.maxRepeat + " 轮" :
+            bundle().some(([key, qty]) => (state.inventory[key] || 0) < qty) ? "材料不足" : ""));
+      status.lastElementChild.textContent = problem ||
+        "共 " + (+interval.value * def.slots.length * repeat.valueAsNumber) + " 秒 · 结束后冷却 " + def.cooldownSeconds + " 秒";
+      launch.disabled = !!problem;
+    }
+    for (const {color, height, size} of edits)
+      for (const field of [color, height, size]) field.addEventListener("change", update);
+    repeat.addEventListener("input", update);
+    interval.addEventListener("change", update);
+    updates.push(update);
+    box.append(row(status, label("轮数", repeat), label("间隔", interval), launch));
+    return box;
+  }
+
+  function iceLanterns(state, layout, updates) {
+    const cfg = catalog.sculpture;
+    if (!cfg) return null;
+    const {sceneId, position, flags} = state.scene;
+    const here = specs => entries(specs).filter(([, def]) => def.sceneId === sceneId);
+    const models = here(cfg.models), sites = here(cfg.sites);
+    if (!models.length || !sites.length) return null;
+    const box = make("details", "route-planner", make("summary", "", "冰灯工坊"));
+    box.id = "sculpture";
+    box.tabIndex = -1;
+    box.open = !!$(box.id)?.open || !!journey.showIce;
+    delete journey.showIce;
+    const old = state.sculpture || {}, version = cfg.version;
+    const archived = old.version && old.version < version;
+    const unavailable = old.version > version || (old.version === version &&
+      JSON.stringify(old.definition) !== JSON.stringify(cfg));
+    const selectModel = adventurePicker("sculpture", "冰灯造型", models.map(([id, def]) => [id, def.name]));
+    const modelId = +selectModel.value, model = cfg.models[modelId];
+    const type = model.type, active = !archived && old.selected?.[type];
+    const selectSite = adventurePicker("iceSite", "冰灯位置", sites.map(([id, def]) => [id, def.name]));
+    const site = cfg.sites[selectSite.value];
+    const near = distance(position, site.position) <= site.range;
+    const defaultLayer = here(catalog.transit?.layers).find(([, def]) => transitAvailable(state, def));
+    const selected = state.transit?.selected?.[sceneId];
+    const layerId = transitAvailable(state, catalog.transit?.layers?.[selected]) ? selected : Number(defaultLayer?.[0]);
+    const existing = !archived && !unavailable && layerId === site.layerId && old.works?.[selectSite.value];
+    const getLayer = id => catalog.transit?.layers?.[id]?.name || "图层 #" + id;
+    const act = (action, args, feedback) => explore("sculpture." + action, args, feedback, box.id);
+    const locked = seated(state) ? "请先起身或离车。" : unavailable ? "冰灯方案版本不符，请刷新。" :
+      model.requiresBuild && !old.built?.[model.requiresBuild] ? "请先制作" + cfg.models[model.requiresBuild].name + "。" :
+      model.requiresFlag && !flags?.[model.requiresFlag] ? "请先激活场景标记 #" + model.requiresFlag + "。" : "";
+    const summary = info(model.name, "每件消耗 " + items(model.cost));
+    if (locked) summary.append(small(locked));
+    if (archived) summary.append(small("造型已更新，选择新方案会清除旧作品和选择。"));
+    const replace = select("同位置已有作品", [["keep", "保留原作品"], ["replace", "允许替换原作品"]]);
+    if (active?.modelId === modelId && active.autoReplace) replace.value = "replace";
+    const save = button("选定冰灯造型", () => {
+      if (archived && !confirm("更新冰灯方案会移除旧作品和选择，确定继续吗？")) return;
+      return act("select", {type, modelId, autoReplace: (replace.value === "replace"), version}, "已选定冰灯造型");
+    });
+    box.append(row(summary, selectModel, replace, save));
+    const where = info(site.name, getLayer(site.layerId) + " · " + site.position.join(" / ") + " · 范围 " + site.range + " 格");
+    const actions = [selectSite];
+    if (site.layerId !== layerId) {
+      where.append(small("请先在轨车线路与换乘中切换图层。"));
+      actions.push(button("查看图层", () => navigateAdventure({showTransit: true}, "transit"), "quiet"));
+    } else if (!near && !seated(state)) {
+      const step = nextPoint(layout, position, site.position);
+      if (step) actions.push(button("靠近灯座", () => explore("scene.move", {position: step}, "已向灯座移动", box.id), "quiet"));
+    }
+    box.append(row(where, ...actions));
+    const motif = id => ({1: "雪花", 2: "星星", 3: "弯月"}[id] || "图案 #" + id);
+    if (existing) {
+      const {entityId, iconId, direction, liked} = existing;
+      const title = cfg.models[existing.modelId]?.name || "冰灯 #" + existing.modelId;
+      const work = info(title, motif(iconId) + " · 朝向 " + direction + "° · " + when(existing.createdAt));
+      const like = button(liked ? "已点亮" : "点亮冰灯", () => act("like", {entityId}, "已为作品点亮标记"));
+      const remove = button("移除冰灯", () => {
+        if (confirm("移除「" + title + "」不会返还材料。确定移除吗？"))
+          return act("remove", {entityId, sceneId}, "冰灯已移除");
+      }, "danger");
+      remove.disabled = !near || !!seated(state);
+      like.disabled = !!liked || remove.disabled;
+      box.append(row(work, like, remove));
+    }
+    const icon = select("冰灯图案", model.icons.map(id => [id, motif(id)]));
+    const turn = select("冰灯朝向", [0, 90, 180, 270].map(id => [id, id + "°"]));
+    const status = info("", "");
+    const build = button(existing ? "替换冰灯" : "制作冰灯", () => {
+      const message = existing ? "替换此处作品不会返还原材料。消耗 " : "消耗 ";
+      if (!confirm(message + items(model.cost) + " 在" + site.name + "制作「" + model.name + "」吗？")) return;
+      const args = {modelId, position: site.position, layerId: site.layerId, iconId: +icon.value, direction: +turn.value, version};
+      if (existing) args.replaceId = existing.entityId;
+      return act("build", args, "冰灯已完成");
+    }, "primary");
+    const enough = entries(model.cost).every(([id, qty]) => (state.inventory[id] || 0) >= qty);
+    const update = () => {
+      const t = now();
+      const today = old.daily?.period === Math.floor((t + 14400) / 86400) ? old.daily.count : 0;
+      const left = Math.max(0, cfg.dailyLimit - today);
+      const current = active?.modelId === modelId && active.autoReplace === (replace.value === "replace");
+      const same = existing && existing.modelId === modelId && existing.iconId === +icon.value &&
+        existing.direction === +turn.value;
+      const problem = locked || (!current ? "请先选定造型和替换设置" : layerId !== site.layerId ? "请先切换线路图层" :
+        !near ? "请靠近灯座" : seated(state) ? "请先起身或离车" : existing && !active.autoReplace ? "此处已有冰灯，请先允许替换" :
+          same ? "请换用不同造型、图案或朝向" : !left ? "今日次数已用完" : old.readyAt > t ? "冷却剩余 " + (old.readyAt - t) + " 秒" : !enough ? "材料不足" : "");
+      status.firstElementChild.textContent = "今日剩余 " + left + " 次";
+      status.lastElementChild.textContent = problem || "已选定" + model.name;
+      save.disabled = !!locked || current;
+      build.disabled = !!problem;
+    };
+    for (const field of [replace, icon, turn]) field.addEventListener("change", update);
+    updates.push(update);
+    box.append(row(status, icon, turn, build));
+    return box;
+  }
+
   function sceneDevices(state, layout, updates) {
     const {position, sceneId, flags} = state.scene;
     const records = state.devices?.instances || {};
@@ -2286,6 +2570,10 @@
     if (hazards) container.append(hazards);
     const devices = entered && sceneDevices(state, layout, updates);
     if (devices) container.append(devices);
+    const lanterns = entered && iceLanterns(state, layout, updates);
+    if (lanterns) container.append(lanterns);
+    const station = entered && signals(state, layout, updates);
+    if (station) container.append(station);
     const bargains = entered && sceneBargains(state, layout, updates);
     if (bargains) container.append(bargains);
     const timers = entries(live?.timers);
@@ -2380,6 +2668,24 @@
     mend: ["疗愈", "恢复全队生命"], guard: ["格挡", "本回合减伤"]
   };
 
+  const enemyMoves = {slam: "重砸", sweep: "横扫", siphon: "汲取", shell: "甲壳", strike: "普通攻击"};
+
+  function telegraph(intent, target) {
+    const {kind, turn, phase, answer} = intent;
+    const head = make("strong", "", "阶段 " + phase + " · 第 " + turn + " 回合 · " + enemyMoves[kind]);
+    const hint = {
+      slam: "将造成双倍伤害。使用格挡可反伤并化解重砸。",
+      sweep: "将攻击全队。对该目标使用火花可打断。",
+      siphon: "将汲取生命比例最低的成员。使用疗愈可阻止。",
+      shell: "甲壳会削弱强化攻击。对该目标使用普攻可破壳并阻止反击。",
+      strike: "将进行普通攻击。"
+    };
+    const note = div("enemy-intent", head, small(hint[kind]));
+    note.id = "intent-" + target;
+    if (answer) note.dataset.answer = answer;
+    return note;
+  }
+
   function battleUnits(fight, side, selected, choose, party) {
     const allies = side === "members";
     const group = div("formation " + side, make("h3", "", allies ? "我方队员" : "敌方目标"));
@@ -2396,9 +2702,12 @@
       if (unit.burn) notes.push("灼烧 " + unit.burn + " 回合");
       if (unit.chargeEvery && !((fight.turn + 1) % unit.chargeEvery)) notes.push("本回合蓄力");
       card.append(small(unit.hp ? notes.join(" · ") : "已倒下"));
+      const intent = !allies && unit.hp && unit.intent ? telegraph(unit.intent, key) : null;
+      if (intent) card.append(intent);
       if (choose) {
         const pick = button(card, () => choose(key), "unit");
         pick.setAttribute("aria-label", (allies ? "选择队员 " : "选择目标 ") + name);
+        if (intent) pick.setAttribute("aria-describedby", intent.id);
         pick.setAttribute("aria-pressed", String(key === selected));
         pick.disabled = !unit.hp;
         pick.id = side + "-" + key;
@@ -2417,6 +2726,10 @@
       if (kind === "mend") line = actor + " 恢复 " + amount;
       else if (kind === "guard") line = actor + " 格挡";
       else if (kind === "burn") line = foe + " 灼烧 −" + amount;
+      else if (kind === "parry") line = actor + " 格挡反伤 → " + foe + " −" + amount;
+      else if (kind === "stop") line = actor + " 打断 " + foe;
+      else if (kind === "restore") line = foe + " 汲取恢复 " + amount;
+      else if (enemyMoves[kind]) line = foe + " " + enemyMoves[kind] + " → " + actor + " −" + amount;
       else if (kind === "counter" || kind === "charge") line = foe + (kind === "charge" ? " 蓄力攻击 " : " 反击 ") + actor + " −" + amount;
       else line = actor + " " + skills[kind]?.[0] + " → " + foe + " −" + amount;
       log.append(text("第 " + event.turn + " 回合 · " + line));
@@ -3481,7 +3794,7 @@
     };
     tick();
     queueTimer = setInterval(tick, 1000);
-    pane.append(status, controls, resolve);
+    pane.append(div("stack", status, controls, resolve));
     return pane;
   }
 
@@ -4527,6 +4840,85 @@
     return pane;
   }
 
+  function equipmentAdvisor(state) {
+    const members = entries(state.world?.avatars), gear = state.equipment?.items || {};
+    if (!members.length) return null;
+    const box = make("details", "panel guide", make("summary", "", "装备与培养建议"));
+    box.id = "advisor";
+    box.open = !!$(box.id)?.open;
+    const options = members.map(([id, hero]) => [id, "角色 #" + id + " · 等级 " + (hero.level || 1)]);
+    const pick = adventurePicker("advisorMember", "建议角色", options);
+    const report = div("stack");
+    const reason = value => failures[value] || ({
+      LEVEL_REQUIRED: "角色等级不足", PROMOTION_REQUIRED: "突破阶数不足", INSUFFICIENT_ITEMS: "材料不足"
+    }[value] || "当前暂不可用");
+    const calculate = button("查看培养建议", async () => {
+      const avatarId = +pick.value, version = etag, owner = player.uid;
+      report.replaceChildren();
+      const response = await request("/api/v1/advisor?avatarId=" + avatarId);
+      const {data} = response, advice = data.advice;
+      const current = () => report.isConnected && etag === version && player.uid === owner &&
+        data.uid === owner && data.version === player.version && response.etag === version &&
+        +pick.value === avatarId && advice?.avatarId === avatarId;
+      const worn = new Map(entries(gear).filter(([, item]) => item.avatarId === avatarId)
+        .map(([id, item]) => [item.slot, +id]));
+      const valid = () => current() && Array.isArray(advice.ids) && Array.isArray(advice.changes) &&
+        advice.ids.length === advice.changes.length && new Set(advice.ids).size === advice.ids.length &&
+        advice.changes.every(part => {
+          const item = gear[part.id];
+          return advice.ids.includes(part.id) && item && (!item.avatarId || item.avatarId === avatarId) &&
+            part.before === (worn.get(part.slot) || 0) && part.itemId === item.itemId &&
+            part.slot === item.slot && part.level === item.level && part.locked === item.locked;
+        });
+      if (!valid()) return message("装备或角色已变化，请刷新后重新查看建议。", true);
+      const stats = (field, label) => {
+        const delta = advice.delta[field];
+        return label + " " + advice.current[field] + " → " + advice.projected[field] + "（" +
+          (delta > 0 ? "+" : "") + delta + "）";
+      };
+      const score = info("角色 #" + avatarId + " · 推荐整套装备", [
+        stats("attack", "攻击"), stats("defense", "防御"), stats("maxHp", "生命")
+      ].join(" · "));
+      const proposal = div("proposal", score);
+      for (const part of advice.changes) {
+        const desc = info("槽位 " + part.slot + " · " + (part.before ? "#" + part.before : "空") + " → #" + part.id,
+          "型号 " + part.itemId + " · 等级 " + part.level + " · 升阶 " + (part.promotion || 0) +
+          " · 精炼 " + (part.refinement || 0) + (part.locked ? " · 锁定" : "") + (part.favorite ? " · 收藏" : ""));
+        proposal.append(row(desc, tag(part.changed ? "更换" : "保持")));
+      }
+      if (advice.canWear && advice.ids.length) {
+        const wear = button("确认穿戴推荐整套", () => {
+          if (!valid()) return message("角色或装备已变化，请刷新后重新查看建议。", true);
+          return change("advisor.wear", {avatarId, ids: advice.ids}, "已穿戴建议中的整套装备");
+        }, "primary");
+        proposal.append(div("tools", wear, button("取消整套建议", () => report.replaceChildren(), "quiet")));
+      } else proposal.append(small(reason(advice.reason)));
+      report.append(proposal);
+      if (advice.weapons?.length) report.append(small("建议中的武器型号　" + advice.weapons.join("、")));
+      if (advice.skills?.length || advice.talent) report.append(small("各项培养建议按当前穿戴和背包分别计算。"));
+      const training = (title, step, effect) => {
+        const details = info(title, (step.ready ? effect + " · " : "") + "消耗 " + items(step.cost));
+        if (step.minLevel || step.minPromoteLevel) details.append(small("需等级 " + (step.minLevel || 1) +
+          " · 突破 " + (step.minPromoteLevel || 0) + " 阶"));
+        if (step.ready) {
+          const go = button("前往角色培养", () => {
+            trainedAvatar = String(avatarId);
+            render();
+            adventureFocus("training-actor");
+          }, "quiet");
+          report.append(row(details, go));
+        } else report.append(row(details, small(reason(step.reason))));
+      };
+      for (const skill of advice.skills || []) training("技能 #" + skill.skillId + " · " + skill.oldLevel +
+        " → " + skill.nextLevel, skill, "攻击 +" + skill.attackGain);
+      if (advice.talent) training("天赋 #" + advice.talent.talentId, advice.talent,
+        "生命 +" + advice.talent.hpGain + " · 防御 +" + advice.talent.defenseGain);
+    });
+    box.append(row(info("整套建议", "按攻击、防御、生命和替换件数推荐。保留锁定和收藏状态，不拆用其他角色的装备。培养需另行操作。"),
+      pick, calculate), report);
+    return box;
+  }
+
   function team(state) {
     const world = state.world || {};
     const rosters = list(panel("队伍"), entries(world.teams), ([id, t]) => {
@@ -4578,6 +4970,8 @@
     }
     const result = [div("grid", rosters, log)];
     const eligible = entries(world.avatars).filter(([id]) => catalog.training?.[id]);
+    const guide = equipmentAdvisor(state);
+    if (guide) result.push(guide);
     const gear = fittingRoom(world.avatars, state.equipment?.items);
     if (gear) result.push(gear);
     const growth = avatarGrowth(state);
@@ -4870,6 +5264,7 @@
   function training(eligible) {
     const pick = select("培养角色", eligible.map(([id, a]) => [id, "角色 #" + id + " · 等级 " + (a.level || 1)]));
     const details = div("");
+    pick.id = "training-actor";
     if (eligible.some(([id]) => id === trainedAvatar)) pick.value = trainedAvatar;
     function fill() {
       trainedAvatar = pick.value;

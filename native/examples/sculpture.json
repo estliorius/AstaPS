@@ -1,0 +1,15 @@
+{
+  "sculpture": {
+    "version": 1,
+    "dailyLimit": 6,
+    "cooldownSeconds": 3,
+    "models": {
+      "961": {"name": "棱镜小舟", "type": 96, "sceneId": 1, "requiresFlag": 101, "icons": [1, 2], "cost": {"101": 1}},
+      "962": {"name": "回湾月台", "type": 96, "sceneId": 1, "requiresFlag": 101, "requiresBuild": 961, "icons": [2, 3], "cost": {"101": 2}}
+    },
+    "sites": {
+      "9611": {"name": "东侧灯座", "sceneId": 1, "layerId": 91, "position": [2, 0, -1], "range": 3},
+      "9612": {"name": "西侧灯座", "sceneId": 1, "layerId": 91, "position": [-2, 0, 1], "range": 4}
+    }
+  }
+}

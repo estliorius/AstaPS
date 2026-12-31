@@ -184,7 +184,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     const auto& scene = scenes.at(id);
     fields(scene, {"name", "spawn", "radius", "maxStep", "entities"},
            {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear", "onFieldClear",
-            "onReaction", "onCoop", "onRaid", "onDeal", "onDevice", "onArrive", "obstacles", "navVersion"});
+            "onReaction", "onCoop", "onRaid", "onDeal", "onDevice", "onArrive", "onSculpture", "onFireworks", "obstacles", "navVersion"});
     text(scene.at("name"), 64);
     const collision::Obstacles obstacles(scene);
     obstacles.require_free(scene.at("spawn"));
@@ -265,7 +265,8 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
                 if (!found) throw Error("WRONG_EVENT_SCENE");
             }
             const bool local = hook.signal == "field.react" || hook.signal == "bargain.complete" ||
-                               hook.signal == "device.activate";
+                               hook.signal == "device.activate" || hook.signal == "sculpture.build" ||
+                               hook.signal == "fireworks.launch";
             if (local && (!spec.contains("sceneId") || key(spec.at("sceneId")) != id))
                 throw Error("WRONG_EVENT_SCENE");
             refs.script(scene, steps);

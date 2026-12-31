@@ -67,6 +67,11 @@
       },
       "rewards": {"101": 3},
       "firstRewards": {"102": 1}
+    },
+    "71": {
+      "name": "合围铸钟场", "encounterId": 71,
+      "minPlayers": 1, "maxPlayers": 4, "turnSeconds": 45,
+      "rewards": {"101": 3}, "firstRewards": {"104": 1}
     }
   }
 }

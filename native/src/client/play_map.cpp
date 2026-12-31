@@ -115,10 +115,12 @@ Json map_view(std::uint32_t uid, const kcp::Response& reply, std::int64_t revisi
         Ids seen;
         auto actors = interactable(entities, false, seen);
         auto controls = interactable(devices, true, seen);
-        return {{"scene", id(data.at("sceneId"))}, {"at", timestamp(data.at("at"))}, {"position", position},
+        Json out{{"scene", id(data.at("sceneId"))}, {"at", timestamp(data.at("at"))}, {"position", position},
                 {"entityCount", entities.size()}, {"deviceCount", devices.size()},
                 {"interactions", std::move(actors)}, {"controls", std::move(controls)},
                 {"offers", offers(rows(data, "offers", 128))}, {"transit", network(data.at("transit"), position)}};
+        project_lights(out, data);
+        return out;
     } catch (const Failure& error) {
         throw Rejected{error.code};
     } catch (const Json::exception&) {

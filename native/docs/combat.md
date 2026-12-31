@@ -1,6 +1,6 @@
 # 回合战斗
 
-将 [combat.json](../examples/combat.json) 中的 `combat` 加入规则文件，重启服务后可从 `GET /api/v1/catalog` 查看 `combat.encounters`。示例包含三个原创关卡。晨雾练习场适合测试首胜，风车哨站可测试换波和蓄力攻击，石潮闸门要求玩家达到 3 级。
+将 [combat.json](../examples/combat.json) 中的 `combat` 加入规则文件，重启服务后可从 `GET /api/v1/catalog` 查看 `combat.encounters`。示例包含四个原创关卡。晨雾练习场适合测试首胜，风车哨站可测试换波和蓄力攻击，石潮闸门要求玩家达到 3 级。
 
 ## 两回合完成练习
 
@@ -15,6 +15,10 @@
 | `{"action":"combat.turn","args":{"skill":"basic"}}` | 最后一名敌人倒下，首胜应得 2 件物品 101 和 1 件物品 102 |
 
 每位玩家同一时间只能进行一场战斗。开战默认使用当前队伍，最多 4 人，也可以传 `{"encounterId":1,"avatarId":7}` 单独派出已拥有的角色。撤退时提交 `{"action":"combat.retreat","args":{}}`，不发奖励，也不增加败场。战斗结束后用 `combat.start` 重新挑战，队员以满生命和可用技能入场。
+
+## 首领战
+
+战斗 71「返潮的铸钟场」与副本 71「合围铸钟场」共用[首领招式与应对](boss.md)。玩家可通过剧情 11 选择单人或副本路线。
 
 ## 回合内的选择
 

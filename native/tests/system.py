@@ -207,6 +207,44 @@ class Native(unittest.TestCase):
             for url in ("/console/", "/console/style.css", "/console/app.js"):
                 self.assertEqual(self.call(url)[0], 404)
 
+    def test_advisor(self):
+        self.seed_demo()
+        with self.running():
+            path = "/api/v1/advisor"
+            self.assertIn(path, self.call("/api/help")[2]["data"]["endpoints"])
+            self.assertEqual(self.call(path + "?avatarId=7")[0], 401)
+            token = self.login()
+            for suffix in ["", "?avatarId=1&avatarId=7", "?avatarId=07", "?uid=7002&avatarId=7",
+                           "?avatarId=0", "?avatarId=9999", "?avatarId=2147483648"]:
+                self.assertEqual(self.call(path + suffix, token=token)[0], 422, suffix)
+
+            def player():
+                return self.call("/api/v1/player", token=token)[2]["data"]
+            def get():
+                status, headers, body = self.call(path + "?avatarId=7", token=token)
+                self.assertEqual(status, 200)
+                data = body["data"]
+                self.assertEqual(headers["ETag"], '"' + str(data["version"]) + '"')
+                self.assertEqual(data["uid"], 7001)
+                self.assertEqual(data["advice"]["avatarId"], 7)
+                return data
+            before = player()
+            first = get()
+            self.assertEqual(player(), before)
+            self.assertEqual(first["version"], before["version"])
+            self.assertEqual(first["advice"]["ids"], [2, 3])
+            self.assertTrue(first["advice"]["canWear"])
+            command = {"action": "advisor.wear", "version": first["version"],
+                       "args": {"avatarId": 7, "ids": [2, 3]}}
+            operation = "/api/v1/actions"
+            self.assertEqual(self.call(operation, command, token=token)[0], 200)
+            after = get()
+            self.assertEqual(after["version"], first["version"] + 1)
+            self.assertEqual(after["advice"]["current"], first["advice"]["projected"])
+            self.assertFalse(after["advice"]["canWear"])
+            self.assertEqual(self.call(operation, command, token=token)[0], 409)
+            self.assertEqual(get(), after)
+
     def test_draw_commit(self):
         self.seed_demo()
         with self.running():

@@ -21,7 +21,12 @@ Json lines(Context& ctx) {
     const auto& state = ctx.read();
     const auto& records = section(state, "stories");
     auto reply = Json::object();
-    for (const auto& [key, script] : ctx.players.catalog().at("stories").items()) {
+    const auto& scripts = ctx.players.catalog().at("stories");
+    std::set<std::int32_t> ordered;
+    for (const auto& [key, unused] : scripts.items()) ordered.insert(identifier(key));
+    for (auto id : ordered) {
+        const auto key = std::to_string(id);
+        const auto& script = scripts.at(key);
         if (records.contains(key)) continue;
         const auto missing = stories::missing_prerequisites(state, script);
         if (missing.empty()) continue;

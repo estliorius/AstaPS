@@ -1,4 +1,5 @@
 #include "responses.hpp"
+#include <io/xiaohua/domain/advisor.hpp>
 #include "console.hpp"
 #include <io/xiaohua/support/json.hpp>
 #include <charconv>
@@ -263,6 +264,15 @@ bool Node::player_route(const Request& request, Response& response) {
             connections_->close(session);
             success(response, {{"closed", true}});
         }
+    } else if (request.method == "GET" && request.path == "/api/v1/advisor") {
+        const auto user = authenticate(request);
+        if (request.params.size() != 1 || !request.has_param("avatarId"))
+            throw domain::Error("INVALID_PARAMETERS");
+        const auto id = domain::identifier(request.get_param_value("avatarId"));
+        const auto player = players_->get(user.uid);
+        auto advice = domain::advisor::recommend(player.state, players_->catalog(), id);
+        set_version(response, player.version);
+        success(response, {{"uid", user.uid}, {"version", player.version}, {"advice", std::move(advice)}});
     } else if (request.method == "GET" && request.path == "/api/v1/player") {
         send_record(response, players_->get(authenticate(request).uid));
     } else if (request.path == "/api/v1/dungeons" && request.method == "GET") {
@@ -330,7 +340,7 @@ void Node::handle(Role role, const Request& request, Response& response) {
         if (options_.has_game()) {
             for (auto route : {"/api/v1/connect", "/api/v1/connect/web", "/api/v1/connect/online",
                                "/api/v1/connect/snapshot", "/api/v1/connect/scene", "/api/v1/connect/map",
-                               "/api/v1/player", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
+                               "/api/v1/player", "/api/v1/advisor", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
                                "/api/v1/actions/batch", "/api/v1/actions/preview", "/api/v1/packet",
                                "/api/v1/protocol"}) endpoints.push_back(route);
         }

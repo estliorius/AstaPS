@@ -207,10 +207,13 @@ void project_state(Json& event, const Json& state, const Command& cmd) {
             const auto& fight = trial ? active.at("fight") : active;
             Json details{{"id", number(active, key)}, {"result", "active"}, {"enemies", Json::array()}};
             if (field) project_field(details, active);
-            else details["turn"] = number(fight, "turn", true);
-            if (trial) {
+            else {
+                details["turn"] = number(fight, "turn", true);
+                require(fight.at("enemies").is_array() && fight.at("enemies").size() <= 6);
                 details["hp"] = number(fight.at("members").at(0), "hp", true);
                 details["wave"] = number(fight, "wave", true);
+            }
+            if (trial) {
                 for (const auto* skill : {"basic", "flare", "guard", "mend"}) {
                     if (active.contains("requiredSkill") && active.at("requiredSkill") == skill)
                         details["requiredSkill"] = skill;
@@ -223,6 +226,7 @@ void project_state(Json& event, const Json& state, const Command& cmd) {
                 const auto target = field ? number(enemy, "entityId") : list.size() + 1;
                 list.push_back({{"target", target}, {"hp", number(enemy, "hp", true)}});
                 if (field) list.back()["position"] = position(enemy.at("position"));
+                else project_intent(list.back(), enemy, fight);
             }
             event[section] = std::move(details);
         } else if (battle.contains("last")) {
@@ -368,6 +372,15 @@ struct Packets {
                                    "WRONG_SCENE", "FACILITY_OCCUPIED", "WATER_ACTIVE", "RESONANCE_UNCHANGED",
                                    "NOT_IN_ACTIVE_TEAM", "FIELD_PARTY_SIZE", "NO_FIELD_PARTY", "SWITCH_COOLDOWN",
                                    "ALREADY_ON_FIELD", "NOT_IN_FIELD_PARTY", "MEMBER_DEFEATED", "ATTUNEMENT_REQUIRED",
+                                   "ADVISOR_STALE", "ADVISOR_UNCHANGED", "ADVISOR_LIMIT", "NO_RECOMMENDATION",
+                                   "UNKNOWN_EQUIPMENT_TYPE", "EQUIPMENT_SLOT_CHANGED",
+                                   "SCULPTURE_DISABLED", "SCULPTURE_LOCKED", "SCULPTURE_LAYER", "SCULPTURE_SITE",
+                                   "SCULPTURE_STALE", "SCULPTURE_LIKED", "SCULPTURE_UNCHANGED", "SCULPTURE_NOT_SELECTED",
+                                   "SCULPTURE_OCCUPIED", "SCULPTURE_COOLDOWN", "UNKNOWN_SCULPTURE", "UNKNOWN_MODEL",
+                                   "INVALID_SCULPTURE", "FIREWORKS_DISABLED", "FIREWORKS_PATTERN", "FIREWORKS_STALE",
+                                   "FIREWORKS_LOCKED", "FIREWORKS_ACTIVE", "FIREWORKS_COOLDOWN", "FIREWORKS_INCOMPLETE",
+                                   "FIREWORKS_ORDER", "FIREWORKS_UNCHANGED", "UNKNOWN_SCHEME", "UNKNOWN_EFFECT",
+                                   "INVALID_EFFECT",
                                    "DRAWS_DISABLED", "DRAW_WISH_CLOSED", "UNKNOWN_CARD", "DRAW_WISH_UNCHANGED",
                                    "DRAW_RULES_CHANGED", "DRAW_STALE", "DRAW_ALREADY_OPEN", "UNKNOWN_SCHEDULE",
                                    "DRAW_CLOSED", "CLOCK_ROLLBACK", "EXCHANGE_DISABLED", "EXCHANGE_STALE",
@@ -389,13 +402,15 @@ struct Packets {
 }
 
 void Console::run(const Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
-                  std::int64_t revision, const Post& post, const ReadView& read_view, const RoomRequest& request_room,
+                  std::int64_t revision, const Post& post, const ReadView& read_view, const AdvisorRead& advisor,
+                  const RoomRequest& request_room,
                   const std::function<void()>& check_connection, const Reconnect& reconnect,
                   Json& report) const {
     Packets packets{schema, token, kcp_port, post};
     std::size_t commands = 0, errors = 0;
     bool stale = false, disconnected = false;
     RoomConsole rooms;
+    Json offer;
     emit({{"event", "ready"}, {"version", revision}, {"edition", report.at("edition")},
           {"transport", report.at("transport")}, {"snapshotFrames", report.at("snapshotFrames")},
           {"hint", "help | status | quit"}});
@@ -423,6 +438,16 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
         try {
             const auto cmd = parse(words);
             event["command"] = cmd.name;
+            // One explicit confirmation for the last reviewed plan only.
+            // Any write, resync or reconnection requires another review.
+            if (cmd.name == "advisor.wear") {
+                const auto pending = std::exchange(offer, Json{});
+                if (disconnected) throw Rejected{"RECONNECT_REQUIRED"};
+                if (stale) throw Rejected{"SYNC_REQUIRED"};
+                if (pending.is_null() || pending.at("version") != revision || pending.at("args") != cmd.args)
+                    throw Rejected{"ADVISOR_REVIEW_REQUIRED"};
+            }
+            if (cmd.write || cmd.name == "advisor" || cmd.name == "sync" || cmd.name == "reconnect") offer = nullptr;
             if (cmd.name != "reconnect") {
                 if (disconnected) throw Rejected{"RECONNECT_REQUIRED"};
                 if (stale && cmd.write) throw Rejected{"SYNC_REQUIRED"};
@@ -452,6 +477,16 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
             } else if (cmd.name.starts_with("room.")) {
                 rooms.execute(cmd, request_room, uid, event, stale);
                 event["selfUid"] = uid;
+            } else if (cmd.name == "advisor") {
+                event["advice"] = commands::advice_view(cmd, uid, revision, advisor);
+                const auto& plan = event.at("advice");
+                if (!stale && plan.at("canWear") == true)
+                    offer = {{"version", revision}, {"args", {{"avatarId", plan.at("avatarId")}, {"ids", plan.at("ids")}}}};
+            } else if (cmd.name == "battle") {
+                auto state = commands::read_player(uid, revision, read_view);
+                if (!state.contains("combat") || !state.at("combat").contains("active"))
+                    throw Rejected{"NO_ACTIVE_COMBAT"};
+                project_state(event, {{"combat", std::move(state.at("combat"))}}, cmd);
             } else if (cmd.name == "draws.history" || cmd.name == "exchange.list") {
                 event.update(commands::collection_view(cmd, uid, revision, read_view));
             } else if (cmd.name == "map") {
@@ -474,6 +509,10 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
                 require(response.at("retcode") == 0 && data.at("version") == *reply.revision && data.at("uid") == uid);
                 if (cmd.name.starts_with("draws.") || cmd.name.starts_with("exchange."))
                     event.update(commands::collection_result(cmd, data.at("state")));
+                else if (cmd.name.starts_with("fireworks.") || cmd.name.starts_with("sculpture."))
+                    event.update(commands::lights_result(cmd, data.at("state")));
+                else if (cmd.name == "advisor.wear")
+                    event["worn"] = commands::verify_worn(cmd, data.at("state"));
                 else project_state(event, data.at("state"), cmd);
                 revision = *reply.revision;
             }

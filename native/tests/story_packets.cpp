@@ -6,7 +6,7 @@ using namespace io::xiaohua::testing;
 using domain::Json;
 
 void crossing(bool early) {
-    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "housing.json", "facilities.json", "transit.json", "stories.json"}));
+    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "housing.json", "facilities.json", "transit.json", "fireworks.json", "sculpture.json", "stories.json"}));
     const Json story{{"storyId", 6}};
     auto act = [&](string_view op, const Json& input) { f.players.execute(f.uid, op, input); };
     auto progress = [&]() { return f.players.get(f.uid).state.at("stories").at("6").at("stageId"); };
@@ -35,7 +35,7 @@ void crossing(bool early) {
 int main() {
     crossing(true);
     crossing(false);
-    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "housing.json", "facilities.json", "transit.json", "stories.json"}));
+    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "housing.json", "facilities.json", "transit.json", "fireworks.json", "sculpture.json", "stories.json"}));
     constexpr auto lines = "PersonalLineAllDataReq", start = "UnlockPersonalLineReq";
     constexpr auto gates = "GetQuestLackingResourceReq", data = "_AnecdoteGetDataReq", claim = "_AnecdoteFinishReq";
     constexpr auto choose = "QuestUpdateQuestVarReq", deliver = "ItemGivingReq";
@@ -50,14 +50,16 @@ int main() {
                       {"item_param_list", Json::array({item, Json{{"item_id", 102}, {"count", 1}}})}};
 
     const auto locked = f.send(lines).at("locked_personal_line_list");
-    require(locked.size() == 3 && locked.front().at("personal_line_id") == 2);
+    require(locked.size() == 4 && locked.front().at("personal_line_id") == 2);
     require(locked.at(1).at("personal_line_id") == 3 && locked.at(1).at("quest_param").at("quest_id") == 1);
-    require(locked.back().at("lock_reason") == "LockReason_QUEST" && locked.back().at("quest_param").at("quest_id") == 2);
+    require(locked.at(2).at("lock_reason") == "LockReason_QUEST" && locked.at(2).at("quest_param").at("quest_id") == 2);
+    require(locked.back().at("personal_line_id") == 12 && locked.back().at("quest_param").at("quest_id") == 11);
     require(f.send(gates, request).at("_lacking_resource_info").at("_focused_parent_quest_id_list") == Json::array({1}));
     const auto available = f.send(data).at("_anecdote_info_list");
     require(available.front().at("state") == 1 && available.at(1).value("state", 0) == 0);
-    require(available.size() == 9 && available.at(4).at("id") == 6 && available.at(4).at("state") == 1);
-    require(available.back().at("id") == 10 && available.back().at("state") == 1);
+    require(available.size() == 11 && available.at(4).at("id") == 6 && available.at(4).at("state") == 1);
+    require(available.at(9).at("id") == 11 && available.at(9).at("state") == 1);
+    require(available.back().at("id") == 12 && available.back().value("state", 0) == 0);
     f.denied(start, empty, "MISSING_FIELD");
     f.denied(start, third, "PREREQUISITE_NOT_MET");
     f.denied(gates, {{"quest_id", 404}}, "UNKNOWN_STORY");
@@ -86,7 +88,8 @@ int main() {
     f.players.execute(f.uid, "combat.start", {{"encounterId", 1}, {"avatarId", 7}});
     for (int i = 0; i < 2; ++i) f.players.execute(f.uid, "combat.turn", {{"skill", "basic"}});
     const auto remaining = f.send(lines).at("locked_personal_line_list");
-    require(remaining.size() == 1 && remaining.front().at("personal_line_id") == 5);
+    require(remaining.size() == 2 && remaining.front().at("personal_line_id") == 5 &&
+            remaining.back().at("personal_line_id") == 12);
     const auto status = [](const Json& response, int story) {
         for (const auto& row : response.at("_anecdote_info_list"))
             if (row.at("id") == story) return row.value("state", 0);

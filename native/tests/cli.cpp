@@ -9,6 +9,8 @@ int main() {
     check(parse({"probe", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp"}).words.size() == 8);
     check(parse({"play", "OS", "local", "127.0.0.1", "8088", "22101", "test"}).words.size() == 7);
     check(parse({"play", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp"}).words.size() == 8);
+    check(parse({"--root=demo", "join", "CN", "local-user"}).words.size() == 3);
+    check(parse({"join", "OS", "local-user", "west", "--root=demo", "--ca-file=test.pem"}).ca_file == "test.pem");
     const auto encrypted = parse({"probe", "OS", "remote", "example.test", "8088", "22101", "demo",
                                   "https", "--game-host", "game.example.test", "--ca-file=roots.pem"});
     check(encrypted.game_host == "game.example.test" && encrypted.ca_file == "roots.pem");
@@ -32,6 +34,10 @@ int main() {
             {"probe", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp", "--ca-file=x"},
             {"play", "CN", "local", "127.0.0.1", "8088", "22101", "test", "http", "--game-host=x"},
             {"--ca-file", "file.pem", "serve"}, {"--game-host", "example.test", "account", "list"},
+            {"join", "CN", "user"}, {"--root=demo", "join"}, {"--root=demo", "join", "OS"},
+            {"--root=demo", "join", "other", "user"}, {"--root=demo", "join", "CN", "user", "east", "extra"},
+            {"--root=demo", "join", "CN", "user", "--mode=HYBRID"},
+            {"--root=demo", "join", "CN", "user", "--game-host=127.0.0.1"},
             {"probe"}, {"probe", "CN", "local", "127.0.0.1", "8088", "22101"},
             {"probe", "OS", "local", "127.0.0.1", "8088", "22101", "test", "unknown"},
             {"play"}, {"play", "CN", "local", "127.0.0.1", "8088", "22101"},

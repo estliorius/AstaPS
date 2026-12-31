@@ -241,10 +241,94 @@ void collection_test() {
     state.at("draws").at("history").at(0)["items"]["private"] = 1;
     reject(77, 9, 9, "INVALID_RESPONSE");
 }
+void lights_test() {
+    using namespace client::detail;
+    auto enemy = Json::parse(R"({"hp":72,"intent":{"phase":2,"turn":6,"kind":"sweep","answer":"flare","name":"private"}})");
+    const Json fight{{"turn", 5U}};
+    Json target = Json::object();
+    project_intent(target, enemy, fight);
+    check(target.at("intent").at("answer") == "flare" && target.dump().find("private") == std::string::npos);
+    auto reject = [&](const auto& callback) {
+        try { callback(); check(false); } catch (const Failure&) {}
+    };
+    enemy["intent"]["turn"] = 5U;
+    reject([&] { project_intent(target, enemy, fight); });
+    enemy["intent"]["turn"] = 6U;
+    enemy["intent"]["kind"] = "strike";
+    reject([&] { project_intent(target, enemy, fight); });
+    enemy["intent"].erase("answer");
+    project_intent(target, enemy, fight);
+    check(!target.at("intent").contains("answer"));
+    enemy["intent"]["kind"] = "private";
+    reject([&] { project_intent(target, enemy, fight); });
+
+    auto map = Json::parse(R"({"at":10,"scene":1,"transit":{"layerId":91}})");
+    auto raw = Json::parse(R"({"sculptures":[{"id":1500000001,"entityId":1500000001,"modelId":961,
+        "direction":90,"liked":true,"siteId":9611,"sceneId":1,"layerId":91,"position":[2,0,-1],
+        "createdAt":8,"iconId":1,"name":"private"}],"fireworks":{"slot":1,"endsAt":15,"schemeId":951,
+        "position":[-2,0,0],"frame":{"effectId":9511,"color":1,"height":1,"size":1,"title":"private"}}})");
+    project_lights(map, raw);
+    check(map.at("sculptures").at(0).at("liked") && map.at("fireworks").at("slot") == 1);
+    check(map.dump().find("private") == std::string::npos);
+    auto invalid = [&](const char* path, unsigned n) {
+        auto changed = raw;
+        changed[Json::json_pointer(path)] = n;
+        reject([&] { project_lights(map, changed); });
+    };
+    invalid("/sculptures/0/layerId", 92);
+    invalid("/sculptures/0/id", 1500000002);
+    invalid("/sculptures/0/direction", 300);
+    invalid("/fireworks/endsAt", 10);
+    invalid("/fireworks/slot", 7);
+    invalid("/fireworks/frame/color", 0);
+}
+void advisor_test() {
+    using namespace client::detail;
+    const auto cmd = commands::parse({"advisor", "7"});
+    const auto data = Json::parse(R"({"uid":77,"version":5,"advice":{"avatarId":7,"level":2,"promoteLevel":0,
+        "current":{"attack":8,"defense":5,"maxHp":12,"gear":2},
+        "projected":{"attack":9,"defense":4,"maxHp":12,"gear":3},
+        "delta":{"attack":1,"defense":-1,"maxHp":0,"gear":1},
+        "ids":[3],"weapons":[501],"canWear":true,"reason":"","nickname":"private",
+        "changes":[{"slot":1,"before":2,"id":3,"itemId":501,"level":1,"promotion":0,"refinement":0,
+                    "locked":false,"favorite":false,"changed":true}],
+        "skills":[{"skillId":701,"oldLevel":1,"nextLevel":2,"minLevel":1,"minPromoteLevel":0,
+                   "ready":true,"reason":"","attackGain":1,"hpGain":0,"defenseGain":0,"cost":{"101":3}}]}})");
+    auto view = [&](const Json& source, std::int64_t tag = 5) {
+        return commands::advice_view(cmd, 77, 5, [&](std::int32_t avatar) {
+            check(avatar == 7);
+            return kcp::Response{200, tag, Json{{"retcode", 0}, {"data", source}}.dump()};
+        });
+    };
+    const auto offer = view(data);
+    check(offer.at("ids").front() == 3 && offer.at("delta").at("defense") == -1 &&
+          offer.dump().find("private") == std::string::npos);
+    auto reject = [&](const char* key, const Json& value, std::string_view code = "INVALID_ADVICE", int tag = 5) {
+        auto altered = data;
+        altered[Json::json_pointer(key)] = value;
+        try { (void)view(altered, tag); check(false); }
+        catch (const Rejected& error) { check(code == error.code); }
+    };
+    reject("/uid", 78, "PLAYER_UID_MISMATCH");
+    reject("/version", 6, "INVALID_REVISION");
+    reject("/version", 6, "VERSION_CHANGED", 6);
+    reject("/advice/avatarId", 8);
+    reject("/advice/ids/0", 2);
+    reject("/advice/delta/defense", 2);
+    reject("/advice/changes/0/favorite", true);
+    reject("/advice/reason", "private");
+    reject("/advice/skills/0/cost/private", 1);
+    reject("/advice/skills/0/nextLevel", 3);
+    const auto wear = commands::parse({"advisor.wear", "7", "3"});
+    auto state = Json::parse(R"({"equipment":{"items":{"2":{"avatarId":0},"3":{"avatarId":7}}}})");
+    check(commands::verify_worn(wear, state) == wear.args);
+    state["equipment"]["items"]["3"]["avatarId"] = 8U;
+    try { (void)commands::verify_worn(wear, state); check(false); } catch (const Failure&) {}
+}
 } // namespace
 
 int main() {
-    try { test(); map_test(); raid_test(); collection_test(); }
+    try { test(); map_test(); raid_test(); collection_test(); lights_test(); advisor_test(); }
     catch (const client::detail::Failure& e) { std::cerr << e.code << '\n'; return 1; }
     catch (const client::detail::Rejected& e) { std::cerr << e.code << '\n'; return 1; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

@@ -26,7 +26,7 @@ void reject(std::string_view expected, F&& run, std::source_location at = std::s
 Json example() {
     const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
     auto rules = Json::object();
-    for (auto name : {"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "facilities.json", "transit.json", "stories.json"}) {
+    for (auto name : {"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "facilities.json", "transit.json", "fireworks.json", "sculpture.json", "stories.json"}) {
         std::ifstream file(root / "examples" / name);
         require(file.good());
         rules.update(Json::parse(file));

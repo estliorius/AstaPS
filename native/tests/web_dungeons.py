@@ -315,6 +315,46 @@ def exercise(test, browser, guest_password):
     record = test.cli("player", "show", "7001")["state"]
     test.assertIn("claimedAt", record["stories"]["10"])
     test.assertEqual(record["inventory"]["103"], stock.get("103", 0) + 2)
+    # Use the co-op branch with two participants. Both clients see the
+    # current intent even when it is another participant's turn.
+    host.get_by_label("选择故事", exact=True).select_option("11")
+    click(host, "开始故事")
+    click(host, "一起去。有人看锤，有人护着炉子。")
+    click(host, "前往副本")
+    expect(host.get_by_label("选择副本", exact=True)).to_have_value("71")
+    host.get_by_label("房间可见性", exact=True).select_option("public")
+    click(host, "创建房间")
+    click(guest, "同步大厅")
+    join(guest)
+    click(guest, "准备就绪")
+    click(host, "同步房间")
+    click(host, "准备就绪")
+    click(host, "开始副本")
+    click(guest, "同步房间")
+    expect(guest.locator("#intent-1")).to_contain_text("重砸")
+    check_page(guest, "boss-mobile")
+    late_phase = False
+    for _ in range(24):
+        if "副本通关" in host.locator("#room-status").inner_text():
+            break
+        actor, other = (host, guest) if host.locator("#skill-basic").count() else (guest, host)
+        intent = actor.locator("#intent-1")
+        expect(other.locator("#intent-1")).to_have_text(intent.inner_text())
+        late_phase |= "阶段 2" in intent.inner_text()
+        answer = intent.get_attribute("data-answer") or "basic"
+        skill = actor.locator("#skill-" + answer)
+        (skill if skill.is_enabled() else actor.locator("#skill-basic")).click()
+        expect(actor.locator('[aria-busy="true"]')).to_have_count(0)
+        click(other, "同步房间")
+    test.assertTrue(late_phase)
+    expect(host.locator("#room-status")).to_contain_text("副本通关")
+    click(guest, "离开房间")
+    click(host, "同步房间")
+    click(host, "离开房间")
+    click(host, "冒险")
+    click(host, "继续故事")
+    click(host, "领取故事奖励")
+    test.assertIn("claimedAt", test.cli("player", "show", "7001")["state"]["stories"]["11"])
     # An early public departure restricts only the player who left.
     click(host, "副本")
     host.get_by_label("选择副本", exact=True).select_option("4")

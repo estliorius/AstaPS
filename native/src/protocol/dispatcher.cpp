@@ -7,6 +7,9 @@
 #include "binary.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
 #include "areas.hpp"
+#include "advisor.hpp"
+#include "sculpture.hpp"
+#include "fireworks.hpp"
 #include "draws.hpp"
 #include "exchange.hpp"
 #include "transit.hpp"
@@ -618,6 +621,14 @@ constexpr Route routes[] = {
     {"GachaOpenWishNotify", "GachaOpenWishNotify", draws_packet, true},
     {"GachaWishReq", "GachaWishRsp", draws_packet, true},
     {"DoGachaReq", "DoGachaRsp", draws_packet, true},
+    {"ReformFireworksReq", "FireworksReformDataNotify", fireworks_packet, true},
+    {"LaunchFireworksReq", "FireworksLaunchDataNotify", fireworks_packet, true},
+    {"IceCreatureSetTypeGadgetReq", "IceCreatureDataNotify", sculpture_packet, true},
+    {"IceCreatureBuildReq", "IceCreatureBuildRsp", sculpture_packet, true},
+    {"IceCreatureGadgetRemoveReq", "IceCreatureGadgetRemoveRsp", sculpture_packet, true},
+    {"IceCreatureLikeReq", "IceCreatureLikeRsp", sculpture_packet, true},
+    {"GetGameplayRecommendationReq", "GetGameplayRecommendationRsp", advisor_packet, false},
+    {"WearTpsEquipReq", "WearTpsEquipRsp", advisor_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},

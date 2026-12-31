@@ -1,8 +1,12 @@
 # 客户端连接与进场诊断
 
+本机已有演示目录时，可用 [join 快速加入](join.md)，自动读取本机端口和分区。
+
 `astaps probe` 用 AstaPS 自带的 C++ 客户端检查从选区、登录到加载场景的完整流程。它使用[本服连接接口](connections.md)和项目内置的 7.3.0 消息描述。`CN` 和 `OS` 是本服配置的分区标签。
 
 **请用独立的本地测试账号。** `probe` 和 `play` 登录成功都会让该账号原有的会话立即失效，包括已打开的玩家中心。即使后续进场失败，旧会话也不会恢复。`probe` 不执行存档写入操作，`play` 中的剧情和战斗动作会写入本服存档。
+
+退出时先关闭游戏连接，再向登录节点撤销会话。只有关闭连接时遇到网络中断，客户端才会向同一个已核验节点再试一次。明确拒绝、会话撤销、战斗和领奖操作都不会被自动重发。
 
 ## 运行一次诊断
 
@@ -127,6 +131,53 @@ scene.move 7 0 0
 story.deliver 3 1 101 2 102 1
 claim 3
 ```
+
+### 装备顾问
+
+使用 `advisor 7` 查看角色 7 的当前属性 `current`、整套装备的预计属性 `projected`、差值 `delta` 和各槽位变化 `changes`。技能和天赋建议会显示自己的材料成本、条件和可提升数值。查询不会自动换装或消耗材料，详见[装备顾问](advisor.md)。
+
+在新演示存档中，可先输入 `advisor 7`。若返回 `canWear=true` 且 `ids` 恰为 `[2,3]`，输入 `advisor.wear 7 2 3` 确认穿戴整套，再输入 `advisor 7` 验证结果。使用自己的存档时，请按刚才返回的顺序输入完整实例编号，保留无需更换的槽位。
+
+每次确认只允许提交一次。若编号、顺序或角色有误，出现 `ADVISOR_REVIEW_REQUIRED` 时先重新查询。执行写入、`sync` 或 `reconnect` 后也需重新查看。遇到存档冲突时客户端不会重试，请先同步再核对最新建议。每项材料成本最多显示 64 种，超出上限时整份建议不接受确认。
+
+### 查看首领下一招
+
+`battle` 读取当前单人回合战斗，重连后也可以使用。没有进行中的单人战斗时返回 `NO_ACTIVE_COMBAT`。副本用 `room.sync`。两个命令都只读，不会推进回合。若发现个人版本变化，先执行 `sync` 再查看。
+
+`fight 71 7` 与 `room.quick 71` 分别进入单人战斗与私密副本。首领招式在 `combat.enemies` 或 `room.fight.enemies` 中查看。每个存活敌人的 `intent` 可给出下一回合编号 `turn`、当前阶段 `phase`、招式 `kind` 和可选的应对技能 `answer`。示例中首领生命值降至一半后，下一招进入第二阶段。
+
+| 招式 | 单人操作 | 副本操作 |
+| --- | --- | --- |
+| `slam` 重击 | `turn guard` | `room.turn guard` |
+| `sweep` 横扫 | `turn flare 1` | `room.turn flare 1` |
+| `shell` 护壳 | `turn basic 1` | `room.turn basic 1` |
+| `siphon` 汲取 | `turn mend` | `room.turn mend` |
+| `strike` 普通攻击 | 可自行选择，如 `turn basic` | 可自行选择，如 `room.turn basic` |
+
+表里的目标 1 指第一名敌人，其他目标请用对应的 `target`。客户端只展示预告，玩家自行决定行动。体验剧情 11 时，先 `start 11`，再用 `choose 11 1 1 1` 选择单人路线或 `choose 11 1 1 2` 选择副本路线。获胜后若提示需同步，先完成同步，再执行 `story.continue 11 4` 和 `claim 11`。
+
+### 冰灯与信号焰火
+
+在场景 1 的出生点可按以下顺序放置冰灯并发射焰火。材料 101 至少需要两份，若已经领过当日补给，可以略过 `daily.claim`。
+
+```text
+daily.claim
+enter 1
+interact 11
+sculpture.select 96 961 off 1
+sculpture.build 961 91 2 0 -1 1 90 1
+map
+fireworks.reform 9511 1 1 1 1
+fireworks.reform 9512 3 3 2 1
+fireworks.launch 951 1 2 1 9511 9512
+map
+```
+
+- `sculpture.select 类型 模型 on/off 版本` 选择模型并指定是否允许替换。上例使用 961，关闭替换，规则版本为 1。
+- `sculpture.build 模型 图层 X Y Z 图标 朝向 版本 [原实体编号]` 在图层 91 的灯座上建造。朝向只接受 0、90、180、270。替换已有冰灯时，先选择 `on`，再附加原实体的 `entityId`。
+- `map` 的 `sculptures` 列出本层冰灯。使用实际的 `entityId` 执行 `sculpture.like 实体编号` 或 `sculpture.remove 实体编号 1`，移除命令最后的 1 是场景编号。
+- `fireworks.reform 效果 颜色 高度 尺寸 版本` 调整一个槽位，颜色和高度各有 6 档，尺寸有 3 档。具体可选值由每个槽位的配置决定。
+- `fireworks.launch 方案 重复次数 间隔秒数 版本 效果编号 效果编号 …` 按方案顺序提交 2 至 6 个不同效果。上例单轮播放两帧，每帧两秒。发射返回 `frames`、`endsAt` 和下次允许发射的时间 `readyAt`。播放过程中 `map` 的 `fireworks.frame` 显示当前帧，结束后不再显示。
 
 ### 本服免费收藏
 

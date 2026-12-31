@@ -1,4 +1,5 @@
 #include <io/xiaohua/domain/combat.hpp>
+#include "intent.hpp"
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/gear.hpp>
 #include <io/xiaohua/domain/training.hpp>
@@ -34,7 +35,8 @@ void check_waves(const Json& waves) {
     for (const auto& wave : waves) {
         check_list(wave, max_enemies);
         for (const auto& enemy : wave) {
-            fields(enemy, {"name", "hp", "attack"}, {"defense", "chargeEvery"});
+            fields(enemy, {"name", "hp", "attack"}, {"defense", "chargeEvery", "pattern"});
+            intent::validate(enemy);
             text(enemy.at("name"), 32);
             number(enemy.at("hp"), 1, 10000000);
             number(enemy.at("attack"), 1, 1000000);
@@ -215,12 +217,14 @@ void check_active(const Json& fight, std::int64_t now) {
     for (std::size_t i = 0; i < enemies.size(); ++i) {
         const auto& enemy = enemies.at(i);
         const auto& base = expected.at(i);
-        fields(enemy, {"name", "hp", "maxHp", "attack", "defense", "chargeEvery", "burn"});
+        fields(enemy, {"name", "hp", "maxHp", "attack", "defense", "chargeEvery", "burn"}, {"intent"});
+        intent::verify(fight, i);
         check_stats(enemy, base);
         number(enemy.at("burn"), 0, 1);
         if (enemy.at("name") != base.at("name") || number(enemy.at("chargeEvery")) != number(base.at("chargeEvery")))
             throw Error("INVALID_COMBAT_STATE");
-        if (turn == 0 && enemy != base) throw Error("INVALID_COMBAT_STATE");
+        if (turn == 0 && (number(enemy.at("burn")) || enemy.at("hp") != base.at("hp")))
+            throw Error("INVALID_COMBAT_STATE");
     }
     if (std::none_of(members.begin(), members.end(), alive) || std::none_of(enemies.begin(), enemies.end(), alive))
         throw Error("INVALID_COMBAT_STATE");
@@ -239,11 +243,13 @@ void check_active(const Json& fight, std::int64_t now) {
 
 Json make_fight(const Json& encounter, std::int32_t id, Json members, Json rewards, std::int64_t now) {
     const auto& waves = encounter.at("waves");
-    check_list(waves, max_waves);
-    return {{"encounterId", id}, {"turn", 0}, {"wave", 1}, {"turnLimit", encounter.at("turnLimit")},
+    check_waves(waves);
+    Json fight{{"encounterId", id}, {"turn", 0}, {"wave", 1}, {"turnLimit", encounter.at("turnLimit")},
             {"startedAt", now}, {"updatedAt", now}, {"members", std::move(members)},
             {"waves", waves}, {"enemies", enemies_for(waves.front())},
             {"rewards", std::move(rewards)}, {"log", Json::array()}};
+    intent::announce(fight);
+    return fight;
 }
 
 void start(Json& combat, const Json& state, const Json& args, const Json& rules, std::int64_t now) {
@@ -295,7 +301,7 @@ std::size_t choose_enemy(const Json& enemies, const Json& args) {
     return std::find_if(enemies.begin(), enemies.end(), alive) - enemies.begin();
 }
 
-void act(Json& fight, Json& actor, const Json& args, const std::string& skill, Tempo tempo) {
+void act(Json& fight, Json& actor, std::size_t target, const std::string& skill, Tempo tempo) {
     auto& members = fight.at("members");
     auto& enemies = fight.at("enemies");
     auto& cooldowns = actor.at("cooldowns");
@@ -309,6 +315,11 @@ void act(Json& fight, Json& actor, const Json& args, const std::string& skill, T
     const auto power = number(actor.at("attack"));
     if (skill == "guard") {
         log_event(fight, skill, avatar, 0, 0);
+        for (std::size_t i = 0; i < enemies.size(); ++i) {
+            auto& enemy = enemies.at(i);
+            if (alive(enemy) && intent::kind(enemy) == "slam")
+                log_event(fight, "parry", avatar, i + 1, damage(enemy, power / 2));
+        }
     } else if (skill == "mend") {
         for (auto& member : members) {
             if (!alive(member)) continue;
@@ -319,12 +330,12 @@ void act(Json& fight, Json& actor, const Json& args, const std::string& skill, T
         }
         cooldowns.at("mend") = 3;
     } else {
-        const auto index = choose_enemy(enemies, args);
-        auto& enemy = enemies.at(index);
+        auto& enemy = enemies.at(target);
         const auto hit = skill == "flare" ? power * 3 / 2 : power;
         const auto raw = hit - number(enemy.at("defense"));
-        const auto loss = damage(enemy, tempo == Tempo::exposed ? raw * 3 / 2 : raw);
-        log_event(fight, skill, avatar, index + 1, loss);
+        auto impact = tempo == Tempo::exposed ? raw * 3 / 2 : raw;
+        if (intent::kind(enemy) == "shell" && skill != "basic") impact /= 4;
+        log_event(fight, skill, avatar, target + 1, damage(enemy, impact));
         if (skill == "flare") {
             if (alive(enemy)) enemy.at("burn") = 2;
             cooldowns.at("flare") = 2;
@@ -344,25 +355,50 @@ void act(Json& fight, Json& actor, const Json& args, const std::string& skill, T
     }
 }
 
-// The acting member draws all attacks until knocked out. Remaining foes switch
-// to the first survivor. A guard protects only the member who chose it.
-void counterattack(Json& fight, Json& actor, bool guard, Tempo tempo) {
+// The intent announced before the player's action stays in force even when
+// the hit crosses an HP threshold. Only the next turn can use the new phase.
+void counterattack(Json& fight, Json& actor, std::size_t target, std::string_view skill, Tempo tempo) {
     auto& enemies = fight.at("enemies");
     auto& members = fight.at("members");
     const auto turn = positive(fight.at("turn"));
     for (std::size_t i = 0; i < enemies.size(); ++i) {
-        const auto& enemy = enemies.at(i);
+        auto& enemy = enemies.at(i);
         if (!alive(enemy)) continue;
         const auto first = std::find_if(members.begin(), members.end(), alive);
         if (first == members.end()) break;
-        auto& victim = alive(actor) ? actor : *first;
+        const auto move = intent::kind(enemy);
+        if (move == "slam" && skill == "guard") continue; // Parried during act().
+        if ((move == "sweep" && skill == "flare" && i == target) ||
+            (move == "shell" && skill == "basic" && i == target) ||
+            (move == "siphon" && skill == "mend")) {
+            log_event(fight, "stop", positive(actor.at("avatarId")), i + 1, 0);
+            continue;
+        }
+
         const auto every = number(enemy.at("chargeEvery"));
         const bool charge = every && turn % every == 0;
-        auto hit = number(enemy.at("attack")) * (charge ? 2 : 1) - number(victim.at("defense"));
-        if (guard && &victim == &actor) hit /= 2;
-        if (tempo == Tempo::pressure) hit = hit * 3 / 2;
-        if (tempo == Tempo::exposed) hit = hit * 3 / 4;
-        log_event(fight, charge ? "charge" : "counter", positive(victim.at("avatarId")), i + 1, damage(victim, hit));
+        const auto power = number(enemy.at("attack")) * ((charge || move == "slam") ? 2 : 1);
+        auto strike = [&](Json& victim) {
+            auto hit = power - number(victim.at("defense"));
+            if (skill == "guard" && &victim == &actor) hit /= 2;
+            if (tempo == Tempo::pressure) hit = hit * 3 / 2;
+            if (tempo == Tempo::exposed) hit = hit * 3 / 4;
+            const auto loss = damage(victim, hit);
+            const auto kind = !move.empty() ? move : (charge ? "charge" : "counter");
+            log_event(fight, kind, positive(victim.at("avatarId")), i + 1, loss);
+            return loss;
+        };
+        if (move == "sweep") {
+            for (auto& member : members) if (alive(member)) strike(member);
+        } else if (move == "siphon") {
+            const auto loss = strike(intent::weakest(members));
+            const auto hp = number(enemy.at("hp"));
+            const auto gain = std::min(loss, number(enemy.at("maxHp")) - hp);
+            enemy.at("hp") = hp + gain;
+            if (gain) log_event(fight, "restore", 0, i + 1, gain);
+        } else {
+            strike(alive(actor) ? actor : *first);
+        }
     }
 }
 
@@ -376,20 +412,26 @@ std::string_view advance(Json& fight, const Json& args, std::int64_t now, Tempo 
     auto& actor = choose_actor(members, args);
     fight.at("turn") = number(fight.at("turn")) + 1;
     fight.at("updatedAt") = now;
-    act(fight, actor, args, skill, tempo);
     auto& enemies = fight.at("enemies");
+    const auto target = skill == "basic" || skill == "flare" ? choose_enemy(enemies, args) : enemies.size();
+    act(fight, actor, target, skill, tempo);
+    auto terminal = [&](std::string_view result) {
+        for (auto& enemy : enemies) enemy.erase("intent");
+        return result;
+    };
     if (std::none_of(enemies.begin(), enemies.end(), alive)) {
         const auto wave = static_cast<std::size_t>(positive(fight.at("wave")));
         const auto& waves = fight.at("waves");
-        if (wave == waves.size()) return "win";
-        if (fight.at("turn") == fight.at("turnLimit")) return "defeat";
+        if (wave == waves.size()) return terminal("win");
+        if (fight.at("turn") == fight.at("turnLimit")) return terminal("defeat");
         enemies = enemies_for(waves.at(wave));
         fight.at("wave") = wave + 1;
     } else {
-        counterattack(fight, actor, skill == "guard", tempo);
+        counterattack(fight, actor, target, skill, tempo);
         if (std::none_of(members.begin(), members.end(), alive) || fight.at("turn") == fight.at("turnLimit"))
-            return "defeat";
+            return terminal("defeat");
     }
+    intent::announce(fight);
     return {};
 }
 

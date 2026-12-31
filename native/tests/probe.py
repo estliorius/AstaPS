@@ -395,6 +395,123 @@ class Probe(unittest.TestCase):
             self.assertEqual(app.cli("player", "show", "7001"), before)
         self.assert_no_sessions()
 
+    def test_advisor_review_required(self):
+        app = self.app
+        app.seed_demo()
+        app.config["native"]["localKcp"] = True
+        app.save()
+        with app.running():
+            events = self.script(
+                "advisor.wear 7 2 3\nadvisor 7\nadvisor.wear 7 3 2\nadvisor.wear 7 2 3\n"
+                "advisor 7\nreconnect\nadvisor.wear 7 2 3\nadvisor 7\nadvisor.wear 7 2 3\n"
+                "advisor 7\nadvisor 8\nadvisor.wear 7 2 3\n", edition="OS", transport="kcp")
+            for n in (1, 3, 4, 7, 12):
+                self.assertEqual(events[n]["error"], "ADVISOR_REVIEW_REQUIRED")
+            plan = events[2]["advice"]
+            self.assertEqual(plan["ids"], [2, 3])
+            self.assertTrue(plan["canWear"])
+            self.assertTrue(any(row["skillId"] == 701 and row["ready"] for row in plan["skills"]))
+            self.assertEqual(plan, events[8]["advice"])
+            self.assertEqual(events[8]["version"], events[0]["version"])
+            self.assertEqual(events[9]["worn"], {"avatarId": 7, "ids": [2, 3]})
+            self.assertEqual(events[9]["version"], events[8]["version"] + 1)
+            self.assertEqual(events[10]["advice"]["current"], plan["projected"])
+            self.assertEqual(events[10]["advice"]["reason"], "ADVISOR_UNCHANGED")
+            self.assertEqual(events[11]["advice"]["weapons"], [501])
+            self.assertEqual(events[12]["version"], events[9]["version"])
+        with app.running():
+            after = self.script("advisor 7\nfight 1 7\nadvisor 7\n")
+            self.assertEqual(after[1]["advice"], events[10]["advice"])
+            self.assertEqual(after[3]["advice"]["reason"], "BATTLE_IN_PROGRESS")
+            self.assertFalse(after[3]["advice"]["canWear"])
+        self.assert_no_sessions()
+
+    def test_intent_solo_and_room(self):
+        app = self.app
+        app.seed_demo()
+        app.config["native"]["localKcp"] = True
+        app.save()
+        path = app.root / "rules.json"
+        rules = json.loads(path.read_bytes())
+        rules["dungeons"]["71"]["turnSeconds"] = 180
+        path.write_text(json.dumps(rules), encoding="utf-8")
+        skills = ("guard", "flare", "basic", "mend", "basic", "flare", "guard", "mend", "basic", "basic")
+        answers = {"slam": "guard", "sweep": "flare", "shell": "basic", "siphon": "mend"}
+        with app.running():
+            first = self.script("battle\nstart 11\nchoose 11 1 1 1\nfight 71 7\nbattle\nturn guard\n",
+                                edition="OS", transport="kcp")
+        self.assertEqual(first[1]["error"], "NO_ACTIVE_COMBAT")
+        self.assertEqual(first[4]["version"], first[5]["version"])
+        self.assertEqual(first[4]["combat"], first[5]["combat"])
+        with app.running():
+            resumed = self.script("battle\n" + "".join(f"turn {skill}\n" for skill in skills[1:]) +
+                                  "story.continue 11 4\nclaim 11\nbattle\n")
+            self.assertEqual(resumed[1]["combat"], first[6]["combat"])
+            fights = [first[4]["combat"]] + [step["combat"] for step in resumed[1:10]]
+            for turn, (skill, fight) in enumerate(zip(skills, fights), 1):
+                intent = fight["enemies"][0]["intent"]
+                self.assertEqual(intent["turn"], turn)
+                self.assertEqual(intent.get("answer"), answers.get(intent["kind"]))
+                self.assertEqual(intent.get("answer", "basic"), skill)
+            self.assertEqual(fights[0]["enemies"][0]["intent"], {"kind": "slam", "phase": 1, "turn": 1,
+                                                                  "answer": "guard"})
+            self.assertEqual(fights[5]["enemies"][0]["intent"]["phase"], 2)
+            self.assertEqual(resumed[10]["combat"]["result"], "win")
+            self.assertEqual(resumed[12]["stories"]["11"], "claimed")
+            self.assertEqual(resumed[13]["error"], "NO_ACTIVE_COMBAT")
+            room = self.script("room.quick 71\nroom.turn guard\nroom.sync\nroom.turn flare\nroom.leave\n")
+            self.assertEqual(room[1]["room"]["fight"]["enemies"][0]["intent"], fights[0]["enemies"][0]["intent"])
+            self.assertEqual(room[2]["room"], room[3]["room"])
+            self.assertEqual(room[3]["room"]["fight"]["enemies"][0]["intent"], fights[1]["enemies"][0]["intent"])
+            self.assertEqual(room[4]["room"]["fight"]["turn"], 2)
+            self.assertIsNone(room[5]["room"])
+        self.assert_no_sessions()
+
+    def test_sculpture_and_fireworks(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            first = self.script(
+                "daily.claim\nenter 1\nsculpture.select 96 961 off 1\nfireworks.reform 9511 1 1 1 1\n"
+                "interact 11\nsculpture.select 96 961 off 1\nsculpture.build 961 91 2 0 -1 1 90 1\nmap\n"
+                "sculpture.build 961 91 2 0 -1 2 90 1\n")
+            self.assertEqual(first[3]["error"], "SCULPTURE_LOCKED")
+            self.assertEqual(first[4]["error"], "FIREWORKS_LOCKED")
+            self.assertFalse(first[6]["sculpture"]["autoReplace"])
+            work = first[7]["sculpture"]["work"]
+            self.assertEqual(first[8]["sculptures"], [work])
+            self.assertEqual(first[8]["version"], first[7]["version"])
+            self.assertEqual((work["siteId"], work["layerId"], work["position"]), (9611, 91, [2, 0, -1]))
+            self.assertEqual(first[9]["error"], "SCULPTURE_OCCUPIED")
+            entity = work["entityId"]
+        with app.running():
+            second = self.script(
+                f"map\nsculpture.like {entity}\nsculpture.like {entity}\nsculpture.remove {entity} 1\n"
+                f"map\nsculpture.like {entity}\nfireworks.reform 9511 1 1 1 2\nfireworks.reform 9511 1 1 1 1\n"
+                "fireworks.launch 951 2 3 1 9511 9512\nfireworks.reform 9512 3 3 2 1\n"
+                "fireworks.launch 951 2 3 1 9512 9511\nfireworks.launch 951 2 3 1 9511 9512\nmap\n")
+            self.assertEqual(second[1]["sculptures"], [work])
+            self.assertTrue(second[2]["sculpture"]["work"]["liked"])
+            self.assertEqual(second[3]["error"], "SCULPTURE_LIKED")
+            self.assertEqual(second[4]["sculpture"]["removed"], entity)
+            self.assertEqual(second[5]["sculptures"], [])
+            self.assertEqual(second[6]["error"], "UNKNOWN_SCULPTURE")
+            self.assertEqual(second[7]["error"], "FIREWORKS_STALE")
+            self.assertEqual(second[9]["error"], "FIREWORKS_INCOMPLETE")
+            self.assertEqual(second[11]["error"], "FIREWORKS_ORDER")
+            show = second[12]["fireworks"]
+            self.assertEqual(show["frames"], [second[i]["fireworks"]["effect"] for i in (8, 10)])
+            self.assertEqual((show["total"], show["endsAt"] - show["startedAt"]), (1, 12))
+            view = second[13]
+            self.assertEqual(view["version"], second[12]["version"])
+            if view["at"] < show["endsAt"]:
+                slot = ((view["at"] - show["startedAt"]) // 3) % 2
+                self.assertEqual(view["fireworks"]["frame"], show["frames"][slot])
+                self.assertEqual(view["fireworks"]["slot"], slot + 1)
+            else:
+                self.assertNotIn("fireworks", view)
+        self.assert_no_sessions()
+
     def test_free_draws(self):
         app = self.app
         app.seed_demo()
@@ -642,7 +759,12 @@ class Probe(unittest.TestCase):
             events = self.script(f"give 7001 101 999\nstart 1 extra\nclaim -1\nfield.skill burst 111 123\n"
                                  f"{app.password}\nquit\n")
             self.assertEqual([event["error"] for event in events[1:-1]], ["INVALID_COMMAND"] * 5)
-            denied = ["draws.open 93", "draws.pull 93 931 0 1", "draws.pull 93 931 11 1", "draws.pull 93 931 1",
+            denied = ["advisor", "advisor 7 7002", "advisor -1", "advisor.wear 7", "advisor.wear 7 2 2",
+                      "advisor.wear 7 3 0", "advisor.wear 7 " + " ".join(map(str, range(1, 34))), "battle 7001", "sculpture.select 96 961 yes 1", "sculpture.build 961 91 2 0 -1 1 91 1",
+                      "sculpture.like 1 2", "sculpture.remove 1", "sculpture.build 961 91 2 0 -1 4 90 1",
+                      "fireworks.reform 9511 7 1 1 1", "fireworks.launch 951 1 2 1 9511",
+                      "fireworks.launch 951 1 2 1 9511 9511", "fireworks.launch 951 1 6 1 9511 9512",
+                      "draws.open 93", "draws.pull 93 931 0 1", "draws.pull 93 931 11 1", "draws.pull 93 931 1",
                       "draws.pull 93 931 1 1 9301", "draws.history 0", "draws.list 7001", "draws.wish 93 931 -1",
                       "exchange.list -1", "exchange.buy 911 1 1", "exchange.buy 911 1 1 -1", "exchange.refill 99",
                       "exchange.claim 91 4294967296", "exchange.claim 91 1 7001", "quest.progress 1 99", "objective.submit 301 0", "story.spawn 4 1",

@@ -21,6 +21,8 @@ inline constexpr Hook hooks[]{
     {"raid.perfect", "onRaid", "dungeons"},
     {"bargain.complete", "onDeal", "bargains"},
     {"device.activate", "onDevice", "devices"},
+    {"sculpture.build", "onSculpture", "sculpture", "models"},
+    {"fireworks.launch", "onFireworks", "fireworks", "schemes"},
     {"transit.arrive", "onArrive", "transit", "stations"}
 };
 } // namespace io::xiaohua::domain::scenes

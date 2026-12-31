@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **316** 个请求处理器，其中 292 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **324** 个请求处理器，其中 300 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（292）
+## 原生版已注册同名处理器（300）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -127,6 +127,7 @@
 | `GetFriendShowAvatarInfoReq` | 21472 | `HandlerGetFriendShowAvatarInfoReq` | `GetFriendShowAvatarInfoRsp` |
 | `GetFurnitureCurModuleArrangeCountReq` | 25828 | `HandlerGetFurnitureCurModuleArrangeCountReq` | `FurnitureCurModuleArrangeCountNotify` |
 | `GetGachaInfoReq` | 27996 | `HandlerGetGachaInfoReq` | `GetGachaInfoRsp` |
+| `GetGameplayRecommendationReq` | 20404 | `HandlerReliquaryRequests` | `GetGameplayRecommendationRsp` |
 | `GetHomeExchangeWoodInfoReq` | 25064 | `HandlerGetHomeExchangeWoodInfoReq` | `GetHomeExchangeWoodInfoRsp` |
 | `GetHomeLevelUpRewardReq` | 6674 | `HandlerGetHomeLevelUpRewardReq` | `GetHomeLevelUpRewardRsp` |
 | `GetInvestigationMonsterReq` | 2563 | `HandlerGetInvestigationMonsterReq` | `GetInvestigationMonsterRsp` |
@@ -177,7 +178,12 @@
 | `HomeSceneJumpReq` | 1686 | `HandlerHomeSceneJumpReq` | `ScenePlayerLocationNotify` |
 | `HomeTransferReq` | 3587 | `HandlerHomeTransferReq` | `ScenePlayerLocationNotify` |
 | `HomeUpdateArrangementInfoReq` | 26204 | `HandlerHomeUpdateArrangementInfoReq` | `HomeUpdateArrangementInfoRsp` |
+| `IceCreatureBuildReq` | 26840 | `HandlerIceCreatureBuildReq` | `IceCreatureBuildRsp` |
+| `IceCreatureGadgetRemoveReq` | 8221 | `HandlerIceCreatureGadgetRemoveReq` | `IceCreatureGadgetRemoveRsp` |
+| `IceCreatureLikeReq` | 27442 | `HandlerIceCreatureLikeReq` | `IceCreatureLikeRsp` |
+| `IceCreatureSetTypeGadgetReq` | 29930 | `HandlerIceCreatureSetTypeGadgetReq` | `IceCreatureDataNotify` |
 | `ItemGivingReq` | 28329 | `HandlerItemGivingReq` | `ItemGivingRsp` |
+| `LaunchFireworksReq` | 28398 | `HandlerLaunchFireworksReq` | `FireworksLaunchDataNotify` |
 | `LevelupCityReq` | 3066 | `HandlerLevelupCityReq` | `LevelupCityRsp` |
 | `LeyLineChallengeEnterReq` | 27148 | `HandlerStygianStartChallengeReq` | `LeyLineChallengeEnterRsp` |
 | `LeyLineChallengeGetDataReq` | 5368 | `HandlerStygianGetDataReq` | `LeyLineChallengeGetDataRsp` |
@@ -229,6 +235,7 @@
 | `ReadMailNotify` | 8844 | `HandlerReadMailNotify` | `MailChangeNotify` |
 | `ReadPrivateChatReq` | 5257 | `HandlerReadPrivateChatReq` | `ReadPrivateChatRsp` |
 | `ReceivedTrialAvatarActivityRewardReq` | 20887 | `HandlerReceivedTrialAvatarActivityRewardReq` | `ReceivedTrialAvatarActivityRewardRsp` |
+| `ReformFireworksReq` | 21494 | `HandlerReformFireworksReq` | `FireworksReformDataNotify` |
 | `ReliquaryDecomposeReq` | 26606 | `HandlerReliquaryDecomposeReq` | `ReliquaryDecomposeRsp` |
 | `ReliquaryFilterStateSaveNotify` | 8956 | `HandlerReliquaryRequests` | `ReliquaryFilterStateNotify` |
 | `ReliquaryUpgradeReq` | 6313 | `HandlerReliquaryUpgradeReq` | `ReliquaryUpgradeRsp` |
@@ -301,6 +308,7 @@
 | `WeaponPromoteReq` | 21366 | `HandlerWeaponPromoteReq` | `WeaponPromoteRsp` |
 | `WeaponUpgradeReq` | 26435 | `HandlerWeaponUpgradeReq` | `WeaponUpgradeRsp` |
 | `WearEquipReq` | 2171 | `HandlerWearEquipReq` | `WearEquipRsp` |
+| `WearTpsEquipReq` | 21692 | `HandlerWearTpsEquipReq` | `WearTpsEquipRsp` |
 | `WidgetDoBagReq` | 26758 | `HandlerWidgetDoBagReq` | `WidgetDoBagRsp` |
 | `WorldPlayerReviveReq` | 343 | `HandlerWorldPlayerReviveReq` | `ScenePlayerLocationNotify` |
 
@@ -333,7 +341,7 @@
 | `TakeCityReputationParentQuestReq` | 9816 | — | `TakeCityReputationParentQuestRsp` |
 | `ToTheMoonQueryPathReq` | 6114 | — | `ToTheMoonQueryPathRsp` |
 
-## 原生版仅有编解码（36）
+## 原生版仅有编解码（28）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -353,26 +361,18 @@
 | `GetAuthkeyReq` | 23536 | `HandlerGetAuthkeyReq` | — |
 | `GetBattlePassProductReq` | 5719 | `HandlerGetBattlePassProductReq` | — |
 | `GetBeyondGachaInfoReq` | 26042 | `HandlerGetBeyondGachaInfoReq` | — |
-| `GetGameplayRecommendationReq` | 20404 | `HandlerReliquaryRequests` | — |
 | `GetParentQuestVideoKeyReq` | 24281 | `HandlerGetParentQuestVideoKeyReq` | — |
 | `GetUgcBriefInfoReq` | 25620 | `HandlerGetUgcBriefInfoReq` | — |
 | `GetUgcReq` | 22262 | `HandlerGetUgcReq` | — |
 | `HomeChangeBgmReq` | 21916 | `HandlerHomeChangeBgmReq` | — |
-| `IceCreatureBuildReq` | 26840 | `HandlerIceCreatureBuildReq` | — |
-| `IceCreatureGadgetRemoveReq` | 8221 | `HandlerIceCreatureGadgetRemoveReq` | — |
-| `IceCreatureLikeReq` | 27442 | `HandlerIceCreatureLikeReq` | — |
-| `IceCreatureSetTypeGadgetReq` | 29930 | `HandlerIceCreatureSetTypeGadgetReq` | — |
-| `LaunchFireworksReq` | 28398 | `HandlerLaunchFireworksReq` | — |
 | `McoinExchangeHcoinReq` | 25128 | `HandlerMcoinExchangeHcoinReq` | — |
 | `MonsterAIConfigHashNotify` | 5848 | `HandlerMonsterAIConfigHashNotify` | — |
 | `MusicGameStartReq` | 6275 | `HandlerMusicGameStartReq` | — |
-| `ReformFireworksReq` | 21494 | `HandlerReformFireworksReq` | — |
 | `SceneAudioNotify` | 4834 | `HandlerSceneAudioNotify` | — |
 | `SetBeyondProfilePictureReq` | 1687 | `HandlerSetBeyondProfilePictureReq` | — |
 | `SetEntityClientDataNotify` | 5398 | `HandlerSetEntityClientDataNotify` | — |
 | `SetPlayerPropReq` | 4527 | `HandlerSetPlayerPropReq` | — |
 | `TakeMaterialDeleteReturnReq` | 28970 | `HandlerTakeMaterialDeleteReturnReq` | — |
-| `WearTpsEquipReq` | 21692 | `HandlerWearTpsEquipReq` | — |
 
 ## 旧版因缺少应答号而禁用（1）
 

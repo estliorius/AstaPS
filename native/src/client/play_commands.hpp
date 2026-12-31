@@ -16,11 +16,15 @@ inline constexpr auto help =
     "claim STORY | story.spawn STORY STAGE ENTITY | story.despawn STORY STAGE ENTITY | "
     "story.review STORY STAGE | story.continue STORY STAGE | story.deliver STORY STAGE ITEM COUNT [ITEM COUNT ...] | "
     "enter SCENE | scene.move X Y Z | interact ENTITY | daily.claim | shop.buy ID COUNT | craft ID COUNT | "
+    "advisor AVATAR | advisor.wear AVATAR INSTANCE [INSTANCE ...] | "
     "draws.list (free local collection) | draws.open TYPE SCHEDULE | draws.wish TYPE SCHEDULE ITEM_OR_0 | "
     "draws.pull TYPE SCHEDULE COUNT SEQUENCE | draws.history SCHEDULE | "
     "exchange.list [AFTER] | exchange.buy GOODS COUNT VERSION PURCHASED | exchange.refill | exchange.claim MISSION START_AT | "
     "quest.accept QUEST | quest.claim QUEST | objective.submit WATCHER COUNT [STAGE] | objective.cancel QUEST | "
-    "fight ENCOUNTER AVATAR | turn basic/flare/guard/mend [TARGET] | "
+    "sculpture.select TYPE MODEL on/off VERSION | sculpture.build MODEL LAYER X Y Z ICON DIRECTION VERSION [REPLACE_ID] | "
+    "sculpture.like ENTITY | sculpture.remove ENTITY SCENE | fireworks.reform EFFECT COLOR HEIGHT SIZE VERSION | "
+    "fireworks.launch SCHEME REPEAT INTERVAL VERSION EFFECT EFFECT [EFFECT ...] | "
+    "battle | fight ENCOUNTER AVATAR | turn basic/flare/guard/mend [TARGET] | "
     "trials.enter TRIAL | trials.turn basic/flare/guard/mend [TARGET] | trials.exit | trials.claim TRIAL | "
     "team.switch AVATAR | resonance.attune SCENE AREA | bargains.offer ID PRICE TERMS_VERSION | "
     "field.start FIELD AVATAR [party] | field.switch AVATAR | field.pulse | field.move X Z | field.focus enter/update X Z | field.focus exit | "
@@ -114,6 +118,12 @@ inline Command field(const std::vector<std::string>& words) {
 }
 
 Command room(const std::vector<std::string>& words);
+Command equipment(const std::vector<std::string>& words);
+Json advice_view(const Command& cmd, std::uint32_t uid, std::int64_t revision, const AdvisorRead& read);
+Json verify_worn(const Command& cmd, const Json& state);
+Command lights(const std::vector<std::string>& words);
+Json lights_result(const Command& cmd, const Json& state);
+Json read_player(std::uint32_t uid, std::int64_t revision, const ReadView& read);
 Command collection(const std::vector<std::string>& words);
 Json draw_listing(const Json& primary);
 Json collection_view(const Command& cmd, std::uint32_t uid, std::int64_t revision, const ReadView& read);
@@ -141,6 +151,9 @@ inline Command parse(const std::vector<std::string>& words) {
         return {name, "resonance.attune", {{"sceneId", id(1)}, {"areaId", id(2)}}};
     if (n == 4 && name == "bargains.offer")
         return {name, "bargains.offer", {{"bargainId", id(1)}, {"price", id(2)}, {"version", id(3)}}};
+    if (name == "advisor" || name == "advisor.wear") return equipment(words);
+    if (name.starts_with("fireworks.") || name.starts_with("sculpture.")) return lights(words);
+    if (name == "battle" && n == 1) return {name, "player", Json::object(), false, false};
     if (name.starts_with("draws.") || name.starts_with("exchange.")) return collection(words);
     if (name.starts_with("room.")) return room(words);
     if (n == 2 && name == "dungeon.claim") return {name, "dungeon.claim", {{"dungeonId", id(1)}}};

@@ -249,6 +249,8 @@ class Connections(unittest.TestCase):
                     self.assertTrue(view["entities"])
                     self.assertFalse(view["devices"])
                     self.assertEqual(view["offers"][0]["bargainId"], 81)
+                    self.assertEqual(view["sculptures"], [])
+                    self.assertEqual(view["fireworks"], {})
                     self.assertEqual([entry["id"] for entry in view["transit"]["layers"]], [91])
                     for key in ("inventory", "reserve", "onInteract", "pendingRewards", "token"):
                         self.assertNotIn(key, json.dumps(view))

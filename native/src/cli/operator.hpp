@@ -3,6 +3,7 @@
 #include <io/xiaohua/server/settings.hpp>
 
 namespace io::xiaohua::cli {
+Options join_options(const Options& options);
 nlohmann::json client_command(const Options& options);
 nlohmann::json create_demo(const Options& options);
 nlohmann::json operate(const Options& options, const server::Settings& settings);

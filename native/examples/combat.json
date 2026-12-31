@@ -36,6 +36,24 @@
           [{"name": "玄武岩巨像", "hp": 172, "attack": 22, "defense": 8, "chargeEvery": 3}]
         ],
         "firstRewards": {"104": 1}
+      },
+      "71": {
+        "name": "返潮的铸钟场",
+        "turnLimit": 24,
+        "waves": [
+          [
+            {
+              "name": "拾浪铸钟师", "hp": 144, "attack": 14, "defense": 1,
+              "pattern": {
+                "opening": ["slam", "sweep", "strike", "siphon", "shell"],
+                "below": 50,
+                "final": ["sweep", "slam", "siphon", "shell", "strike"]
+              }
+            }
+          ]
+        ],
+        "rewards": {"101": 3},
+        "firstRewards": {"104": 1}
       }
     }
   }

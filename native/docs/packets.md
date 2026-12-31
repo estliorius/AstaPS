@@ -573,6 +573,35 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `GachaWishReq` | 是 | 在已开启的心愿栏中选取或取消目标 |
 | `DoGachaReq` | 是 | 提交最新序号，领取藏品、重复件材料并结算保底 |
 
+## 场景信号焰火
+
+[规则与示例](fireworks.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `ReformFireworksReq` | 是 | 在信号台保存本服用的色彩、高度和大小方案 |
+| `LaunchFireworksReq` | 是 | 按队列消耗物品并启动限时信号展示 |
+
+## 冰灯工坊
+
+[规则与示例](sculpture.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `IceCreatureSetTypeGadgetReq` | 是 | 选择已经解锁的工坊模型和替换选项 |
+| `IceCreatureBuildReq` | 是 | 核验图层、位置、已选模型和旧作品，再建造或替换冰灯 |
+| `IceCreatureGadgetRemoveReq` | 是 | 移除对应场景的一件作品 |
+| `IceCreatureLikeReq` | 是 | 将自己的作品设为个人心选，每件至多一次 |
+
+## 培养与装备顾问
+
+[确认和角色战斗加成](advisor.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `GetGameplayRecommendationReq` | 否 | 读取本服账号实际持有的武器推荐或技能培养建议 |
+| `WearTpsEquipReq` | 是 | 按角色和完整装备实例清单确认当前整套穿戴 |
+
 ## 已认证连接与进场
 
 以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。

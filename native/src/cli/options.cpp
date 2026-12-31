@@ -72,7 +72,9 @@ Options parse(const std::vector<std::string>& args) {
     if ((options.include_mail || options.include_progress) &&
         (options.words.empty() || options.words.front() != "migrate")) throw UsageError{};
     if (options.include_progress && !options.explicit_config) throw UsageError{};
-    if ((!options.ca_file.empty() || !options.game_host.empty()) &&
+    const bool joining = !options.words.empty() && options.words.front() == "join";
+    if (joining && !options.game_host.empty()) throw UsageError{};
+    if (!joining && (!options.ca_file.empty() || !options.game_host.empty()) &&
         (options.words.size() != 8 || (options.words[0] != "play" && options.words[0] != "probe") ||
          options.words[7] != "https")) throw UsageError{};
     if (options.action == Action::command) {
@@ -82,6 +84,9 @@ Options parse(const std::vector<std::string>& args) {
         if (w[0] == "account" && n >= 2) {
             valid = (w[1] == "list" && n <= 4) || (w[1] == "create" && (n == 3 || n == 4)) ||
                     ((w[1] == "show" || w[1] == "enable" || w[1] == "disable" || w[1] == "resetpassword") && n == 3);
+        } else if (joining) {
+            valid = used.contains("--root") && !options.mode && (n == 3 || n == 4) &&
+                    (w[1] == "CN" || w[1] == "OS");
         } else if (w[0] == "demo") {
             valid = n == 2 && used.contains("--root") && !options.explicit_config && !options.mode;
         } else if (w[0] == "player" && n >= 2) {

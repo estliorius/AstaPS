@@ -247,6 +247,24 @@
           [{"name": "玄武岩巨像", "hp": 172, "attack": 22, "defense": 8, "chargeEvery": 3}]
         ],
         "firstRewards": {"104": 1}
+      },
+      "71": {
+        "name": "返潮的铸钟场",
+        "turnLimit": 24,
+        "waves": [
+          [
+            {
+              "name": "拾浪铸钟师", "hp": 144, "attack": 14, "defense": 1,
+              "pattern": {
+                "opening": ["slam", "sweep", "strike", "siphon", "shell"],
+                "below": 50,
+                "final": ["sweep", "slam", "siphon", "shell", "strike"]
+              }
+            }
+          ]
+        ],
+        "rewards": {"101": 3},
+        "firstRewards": {"104": 1}
       }
     }
   },
@@ -318,6 +336,11 @@
       },
       "rewards": {"101": 3},
       "firstRewards": {"102": 1}
+    },
+    "71": {
+      "name": "合围铸钟场", "encounterId": 71,
+      "minPlayers": 1, "maxPlayers": 4, "turnSeconds": 45,
+      "rewards": {"101": 3}, "firstRewards": {"104": 1}
     }
   },
   "stories": {
@@ -509,6 +532,59 @@
         "2": {
           "type": "ending", "text": "风声一停，灯塔的玻璃窗上映出了同一艘归船。",
           "rewards": {"103": 2}
+        }
+      }
+    },
+    "11": {
+      "title": "归港钟的最后一响",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "dialogue", "speaker": "巡堤工",
+          "text": "铸钟师听不见我喊停。你看那把锤，落下前总要停一停。要我去叫帮手吗？",
+          "choices": {
+            "1": {"text": "我看得清锤子的方向，让我一个人去。", "next": 2},
+            "2": {"text": "一起去。有人看锤，有人护着炉子。", "next": 3}
+          }
+        },
+        "2": {
+          "type": "objective", "text": "在回合战斗「返潮的铸钟场」击败铸钟师。",
+          "signal": "combat.win", "id": 71, "target": 1, "next": 4
+        },
+        "3": {
+          "type": "objective", "text": "在副本「合围铸钟场」击败铸钟师。可组队或单人挑战。",
+          "signal": "dungeon.clear", "id": 71, "target": 1, "next": 4
+        },
+        "4": {
+          "type": "interlude", "text": "冷却的铜水", "cutsceneId": 711,
+          "lines": [
+            {"speaker": "铸钟师", "text": "我以为再敲一次，裂缝就能合上。"},
+            {"speaker": "巡堤工", "text": "你听，船上有人在回你。那边听得见。"}
+          ],
+          "minSeconds": 0, "next": 5
+        },
+        "5": {
+          "type": "ending", "text": "你把裂开的铜片装进新钟。第一声钟响时，堤外的船一齐亮了灯。",
+          "rewards": {"109": 3}
+        }
+      }
+    },
+    "12": {
+      "title": "冰灯照见的航道",
+      "requires": [11],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站转动引水轮，再用冰灯工坊点亮一艘棱镜小舟。",
+          "signal": "sculpture.build", "id": 961, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "在观测站按近岸到远帆的顺序发出归航信号。",
+          "signal": "fireworks.launch", "id": 951, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "回港的小船靠在冰灯旁。天快亮时，船主把最后一盏灯留给了下一班值守。",
+          "rewards": {"103": 2, "110": 1}
         }
       }
     }
@@ -1078,6 +1154,40 @@
           "9303": {"name": "星砂脚印", "weight": 3}
         }
       }
+    }
+  },
+  "fireworks": {
+    "schemes": {
+      "951": {
+        "name": "潮堤归航信号",
+        "version": 1,
+        "sceneId": 1,
+        "position": [-2, 0, 0],
+        "range": 4,
+        "requiresFlag": 101,
+        "cost": {"101": 1},
+        "maxRepeat": 2,
+        "intervals": [1, 2, 3],
+        "dailyLimit": 3,
+        "cooldownSeconds": 15,
+        "slots": [
+          {"effectId": 9511, "name": "近岸闪光", "colors": [1, 2], "heights": [1, 2], "sizes": [1, 2]},
+          {"effectId": 9512, "name": "远帆回音", "colors": [3, 2], "heights": [3, 2], "sizes": [1, 2]}
+        ]
+      }
+    }
+  },
+  "sculpture": {
+    "version": 1,
+    "dailyLimit": 6,
+    "cooldownSeconds": 3,
+    "models": {
+      "961": {"name": "棱镜小舟", "type": 96, "sceneId": 1, "requiresFlag": 101, "icons": [1, 2], "cost": {"101": 1}},
+      "962": {"name": "回湾月台", "type": 96, "sceneId": 1, "requiresFlag": 101, "requiresBuild": 961, "icons": [2, 3], "cost": {"101": 2}}
+    },
+    "sites": {
+      "9611": {"name": "东侧灯座", "sceneId": 1, "layerId": 91, "position": [2, 0, -1], "range": 3},
+      "9612": {"name": "西侧灯座", "sceneId": 1, "layerId": 91, "position": [-2, 0, 1], "range": 4}
     }
   }
 }

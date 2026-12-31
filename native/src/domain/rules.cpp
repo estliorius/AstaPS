@@ -1,4 +1,7 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/advisor.hpp>
+#include <io/xiaohua/domain/sculpture.hpp>
+#include <io/xiaohua/domain/fireworks.hpp>
 #include <io/xiaohua/domain/draws.hpp>
 #include <io/xiaohua/domain/exchange.hpp>
 #include <io/xiaohua/domain/transit.hpp>
@@ -86,6 +89,8 @@ constexpr Section sections[] = {
     {"transit", transit::validate, transit::catalog},
     {"exchange", exchange::validate, exchange::catalog},
     {"draws", draws::validate, draws::catalog},
+    {"fireworks", fireworks::validate, fireworks::catalog},
+    {"sculpture", sculpture::validate, sculpture::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -131,6 +136,7 @@ struct Route {
 // verb, exact arguments, authorization and limits before changing anything.
 constexpr Route routes[] = {
     {"achievement", apply<world::apply>},
+    {"advisor", apply<advisor::apply>},
     {"avatar", avatar_action},
     {"bargains", emit<bargains::apply>},
     {"challenge", apply<challenge::apply>},
@@ -149,6 +155,7 @@ constexpr Route routes[] = {
     {"expedition", [](const Action& a) { return expeditions::apply(a.state, a.name, a.args, a.rules, a.now); }},
     {"facilities", emit<facilities::apply>},
     {"field", emit<field::apply>},
+    {"fireworks", emit<fireworks::apply>},
     {"forge", apply<production::apply>},
     {"gear", apply<gear::apply>},
     {"hazards", emit<hazards::apply>},
@@ -169,6 +176,7 @@ constexpr Route routes[] = {
     {"residents", apply<residents::apply>},
     {"resonance", apply<resonance::apply>},
     {"scene", emit<scenes::apply>},
+    {"sculpture", emit<sculpture::apply>},
     {"season", apply<seasons::apply>},
     {"shop", apply<economy::apply>},
     {"story", apply<stories::apply>},

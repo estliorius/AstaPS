@@ -58,6 +58,7 @@ void project_fight(Json& out, const Json& source) {
         const auto hp = number(enemy.at("maxHp"));
         summary["enemies"].push_back({{"target", summary.at("enemies").size() + 1},
                                       {"hp", number(enemy.at("hp"), 0, hp)}, {"maxHp", hp}});
+        project_intent(summary["enemies"].back(), enemy, fight);
     }
     out["fight"] = std::move(summary);
     // The combat snapshot keys fighters by player UID, even when several

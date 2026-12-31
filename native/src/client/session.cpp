@@ -131,8 +131,9 @@ public:
                 support::document(bytes, 4096).value("error", "") == "CONNECTION_REQUIRED")
                 throw Failure{"CONNECTION_REQUIRED"};
         }
-        if (result->status != 200 && (room_tag ||
-            (returned && (req.method == "POST" || route == "connect/scene" || route == "connect/map")))) {
+        const bool operation = returned && (req.method == "POST" || route == "connect/scene" ||
+                                            route == "connect/map" || route.starts_with("advisor?avatarId="));
+        if (result->status != 200 && (room_tag || operation)) {
             if (room_tag && result->status == 409) throw detail::Rejected{"ROOM_CONFLICT"};
             std::string code;
             if (result->status == 422 && bytes.size() <= 4096) {
@@ -175,11 +176,20 @@ public:
     }
 
     bool close(const char* path, const char* field, const std::string& token) noexcept {
-        try {
-            return api("DELETE", path, token).at(field) == true;
-        } catch (...) {
-            return false;
+        // Closing an already-closed connection with the same session is
+        // idempotent. A lost response can therefore be retried once at the
+        // same verified node. Do not retry a rejection or token revocation.
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            try {
+                return api("DELETE", path, token).at(field) == true;
+            } catch (const Failure& failure) {
+                if (std::string_view(path) != "connect" || std::string_view(failure.code) != "TRANSPORT_FAILED")
+                    return false;
+            } catch (...) {
+                return false;
+            }
         }
+        return false;
     }
 };
 
@@ -421,6 +431,13 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                     throw detail::Rejected{problem.code};
                 }
             };
+            auto advisor = [&](std::int32_t avatar) {
+                require(avatar > 0);
+                const auto path = "advisor?avatarId=" + std::to_string(avatar);
+                std::int64_t current{};
+                auto bytes = game->request("GET", path.c_str(), token, {}, json_type, snapshot_limit, &current);
+                return kcp::Response{200, current, std::move(bytes)};
+            };
             auto request_room = [&](std::int64_t after, const Json& command) {
                 // Rooms use their own CAS fields in the body. Never substitute
                 // a player's revision or send an arbitrary URL from the console.
@@ -495,7 +512,7 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                 return {current, std::move(room), rebuild};
             };
             console->run(handshake.schema, handshake.uid, token, local_kcp ? game_port : 0, revision,
-                         post, read_view, request_room, check_connection, reconnect, result);
+                         post, read_view, advisor, request_room, check_connection, reconnect, result);
         }
     } catch (const Failure& failure) {
         error = failure.code;

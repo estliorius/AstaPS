@@ -190,6 +190,59 @@
           "rewards": {"103": 2}
         }
       }
+    },
+    "11": {
+      "title": "归港钟的最后一响",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "dialogue", "speaker": "巡堤工",
+          "text": "铸钟师听不见我喊停。你看那把锤，落下前总要停一停。要我去叫帮手吗？",
+          "choices": {
+            "1": {"text": "我看得清锤子的方向，让我一个人去。", "next": 2},
+            "2": {"text": "一起去。有人看锤，有人护着炉子。", "next": 3}
+          }
+        },
+        "2": {
+          "type": "objective", "text": "在回合战斗「返潮的铸钟场」击败铸钟师。",
+          "signal": "combat.win", "id": 71, "target": 1, "next": 4
+        },
+        "3": {
+          "type": "objective", "text": "在副本「合围铸钟场」击败铸钟师。可组队或单人挑战。",
+          "signal": "dungeon.clear", "id": 71, "target": 1, "next": 4
+        },
+        "4": {
+          "type": "interlude", "text": "冷却的铜水", "cutsceneId": 711,
+          "lines": [
+            {"speaker": "铸钟师", "text": "我以为再敲一次，裂缝就能合上。"},
+            {"speaker": "巡堤工", "text": "你听，船上有人在回你。那边听得见。"}
+          ],
+          "minSeconds": 0, "next": 5
+        },
+        "5": {
+          "type": "ending", "text": "你把裂开的铜片装进新钟。第一声钟响时，堤外的船一齐亮了灯。",
+          "rewards": {"109": 3}
+        }
+      }
+    },
+    "12": {
+      "title": "冰灯照见的航道",
+      "requires": [11],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站转动引水轮，再用冰灯工坊点亮一艘棱镜小舟。",
+          "signal": "sculpture.build", "id": 961, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "在观测站按近岸到远帆的顺序发出归航信号。",
+          "signal": "fireworks.launch", "id": 951, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "回港的小船靠在冰灯旁。天快亮时，船主把最后一盏灯留给了下一班值守。",
+          "rewards": {"103": 2, "110": 1}
+        }
+      }
     }
   }
 }

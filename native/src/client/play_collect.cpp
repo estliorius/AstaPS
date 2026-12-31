@@ -234,16 +234,20 @@ Json collection_result(const Command& cmd, const Json& state) {
     return {{"exchange", std::move(result)}};
 }
 
+Json read_player(std::uint32_t uid, std::int64_t revision, const ReadView& read) {
+    const auto reply = read(ViewKind::player);
+    auto player = read_data(reply);
+    require(value(player.at("uid")) == uid, "PLAYER_UID_MISMATCH");
+    require(reply.revision && *reply.revision >= 0 && player.at("version").is_number_unsigned() &&
+            player.at("version") == *reply.revision, "INVALID_REVISION");
+    if (*reply.revision != revision) throw Rejected{"VERSION_CHANGED", true};
+    require(player.at("state").is_object());
+    return std::move(player.at("state"));
+}
+
 Json collection_view(const Command& cmd, std::uint32_t uid, std::int64_t revision, const ReadView& read) {
     try {
-        const auto reply = read(ViewKind::player);
-        const auto player = read_data(reply);
-        require(value(player.at("uid")) == uid, "PLAYER_UID_MISMATCH");
-        require(reply.revision && *reply.revision >= 0 && player.at("version").is_number_unsigned() &&
-                player.at("version") == *reply.revision, "INVALID_REVISION");
-        if (*reply.revision != revision) throw Rejected{"VERSION_CHANGED", true};
-        const auto& state = player.at("state");
-        require(state.is_object());
+        const auto state = read_player(uid, revision, read);
         if (cmd.name == "draws.history") {
             const auto id = cmd.args.at("scheduleId").get<Num>();
             if (!state.contains("draws") || !state.at("draws").at("albums").contains(std::to_string(id)))
