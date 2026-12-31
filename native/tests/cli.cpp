@@ -13,12 +13,16 @@ int main() {
     check(custom.json && custom.config == std::filesystem::path(u8"用户名.json") && custom.root == "/srv/asta");
     check(!parse({"migrate", "export"}).explicit_config);
     check(parse({"migrate", "export", "--config=config.json"}).explicit_config);
+    check(!parse({"migrate", "export"}).include_mail);
+    check(parse({"--include-mail", "migrate", "export", "new.db"}).include_mail);
     auto convert = parse({"--import-config=old.json","--config=new.json"});
     check(convert.source == "old.json" && convert.action == Action::convert);
     auto cmd = parse({"--root","some path","account","create","student","7000","--json"});
     check(cmd.words.size() == 4 && cmd.words[1] == "create" && cmd.json);
     for (const auto& bad : std::vector<std::vector<std::string>>{
             {"--init-config","--plan"},{"--doctr"},{"--config"},{"--mode=console"},{"-game","-dispatch"},
+            {"--include-mail"}, {"--include-mail","serve"}, {"--include-mail","account","list"},
+            {"--include-mail","migrate","--include-mail","export"},{"migrate","export","--include-mail=true"},
             {"--root=first","--root=second"},{"--json"},{"--doctor","--metrics"},{"--help","serve"},
             {"--mode=HYBRID","--mode=DISPATCH_ONLY"},{"--root","--doctor"},{"--config="},
             {"--doctor=help"},{"--init-config","--version"},{"account","create"},{"protocol","verify","ignored"},

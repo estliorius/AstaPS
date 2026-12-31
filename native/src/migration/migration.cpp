@@ -1,4 +1,6 @@
 #include "fields.hpp"
+#include "mail.hpp"
+#include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/migration/migration.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/domain/profile.hpp>
@@ -43,6 +45,8 @@ using detail::field;
 using detail::integer;
 
 struct Report {
+    bool include_mail = false;
+    std::size_t messages = 0, unclaimed = 0, expired = 0, gifts = 0;
     const char* collection = "input";
     std::size_t line = 0, bytes = 0, rows = 0;
     std::size_t accounts = 0, players = 0, avatars = 0, items = 0, stacks = 0;
@@ -66,10 +70,19 @@ struct Report {
                     {"skipped", {{"equipmentRows", skipped_equipment}, {"trialAvatars", trial},
                                  {"emptyTeams", empty_teams}, {"otherProperties", other_properties},
                                  {"extraFields", extra_fields}}},
-                    {"excludedCategories", {"credentials", "sessions", "permissions", "bans", "mail",
+                    {"excludedCategories", {"credentials", "sessions", "permissions", "bans",
                                             "social", "quests", "achievements", "combat", "otherRewardHistory",
                                             "shopLimits", "otherCollections"}},
                     {"accountsRequireResetAndEnable", true}};
+        if (include_mail) {
+            out["counts"]["mail"] = messages;
+            out["counts"]["unclaimedMail"] = unclaimed;
+            out["skipped"]["expiredMail"] = expired;
+            out["skipped"]["giftMail"] = gifts;
+            out["excludedCategories"].push_back("giftMail");
+        } else {
+            out["excludedCategories"].push_back("mail");
+        }
         if (markers) out["counts"]["mapMarks"] = markers;
         if (emojis) out["counts"]["emojiIds"] = emojis;
         if (unlocks) out["counts"]["cosmeticUnlocks"] = unlocks;
@@ -157,6 +170,7 @@ struct Player {
     std::map<Id, Id> items;
     std::set<Id> virtual_items;
     std::vector<Equipment> equipment;
+    std::vector<std::string> mail;
     std::set<std::pair<Id, Id>> occupied;
 };
 
@@ -333,12 +347,13 @@ void avatar(const Json& row, Player& player, Report& report) {
 // One legacy itemId denotes one kind of item across all owners, even when the
 // operator hasn't mapped its slot. Reject mixed stack/gear evidence in either order.
 struct ItemTypes {
+    bool track_mail = false;
     std::size_t capacity = 0;
     std::map<Id, Id> slots;
     std::map<Id, bool> observed;
 
     void observe(Id id, bool equipment) {
-        if (!capacity) return;
+        if (!capacity && !track_mail) return;
         check(observed.emplace(id, equipment).first->second == equipment, "AMBIGUOUS_ITEM_TYPE");
     }
 };
@@ -346,6 +361,10 @@ struct ItemTypes {
 ItemTypes item_types(const Json& rules, Report& report) {
     report.collection = "rules";
     ItemTypes types;
+    types.track_mail = report.include_mail;
+    if (types.track_mail) {
+        for (const auto& currency : currencies) types.observe(currency.second, false);
+    }
     try {
         domain::equipment::validate(rules);
         if (rules.contains("equipment") && rules.at("equipment").contains("types")) {
@@ -473,6 +492,12 @@ void complete(Player& player, Report& report, std::size_t& bytes) {
                 {"avatarId", gear.avatar}, {"locked", gear.locked}};
         }
     }
+    for (const auto& message : player.mail) {
+        state["mail"].push_back(Json::parse(message));
+        bytes -= message.size();
+    }
+    if (!player.mail.empty()) state["lastMailId"] = player.mail.size();
+    player.mail.clear();
     project(player, state, bytes);
     player.avatars.clear();
     player.items.clear();
@@ -483,10 +508,42 @@ void complete(Player& player, Report& report, std::size_t& bytes) {
 
 using Accounts = std::map<std::string, Account>;
 
-Accounts read_export(const fs::path& directory, Report& report, ItemTypes types) {
+void read_mail(const fs::path& directory, Report& report, const std::map<Id, Player*>& players,
+               const ItemTypes& types, const Json& rules, std::size_t& bytes) {
+    using Status = detail::Delivery::Status;
+    std::set<std::string> ids;
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    read_rows(directory, "mail", report, [&](const Json& row) {
+        report.fields(row, {"_id", "ownerUid", "mailContent", "itemList", "sendTime", "expireTime",
+                            "importance", "isRead", "isAttachmentGot", "stateValue"});
+        check(ids.insert(reference(row.at("_id"))).second, "DUPLICATE_DOCUMENT");
+        auto owner = players.find(integer(row.at("ownerUid"), 1));
+        check(owner != players.end(), "UNKNOWN_PLAYER");
+        auto delivery = detail::delivery(row, types.observed, rules, now);
+        if (delivery.status == Status::expired) { ++report.expired; return; }
+        if (delivery.status == Status::gift) { ++report.gifts; return; }
+        auto& mailbox = owner->second->mail;
+        check(mailbox.size() < domain::economy::max_mail, "MAIL_LIMIT");
+        auto& data = delivery.message;
+        data["id"] = mailbox.size() + 1;
+        mailbox.push_back(data.dump());
+        bytes += mailbox.back().size();
+        check(bytes <= state_limit, "STATE_LIMIT");
+        if (!data.at("claimed").get<bool>() && !data.at("items").empty()) ++report.unclaimed;
+        ++report.messages;
+    });
+}
+
+Accounts read_export(const fs::path& directory, Report& report, const Json& rules) {
+    auto types = item_types(rules, report);
     check(!directory.empty() && directory.native().find(fs::path::value_type{}) == fs::path::string_type::npos &&
           fs::is_directory(fs::symlink_status(directory)), "INVALID_DIRECTORY");
     for (const auto& entry : fs::directory_iterator(directory)) {
+        if (entry.path().filename() == "mail.jsonl") {
+            check(report.include_mail, "MAIL_NOT_REQUESTED");
+            continue;
+        }
         check(std::any_of(collections.begin(), collections.end(), [&](auto name) {
             return entry.path().filename() == std::string(name) + ".jsonl";
         }), "UNEXPECTED_FILE");
@@ -559,6 +616,7 @@ Accounts read_export(const fs::path& directory, Report& report, ItemTypes types)
     owned("items", [&](const Json& row, Player& player, Report& counts) {
         item(row, player, counts, types);
     });
+    if (report.include_mail) read_mail(directory, report, players, types, rules, bytes);
     report.collection = "players";
     for (const auto& [uid, player] : players) {
         report.line = player->line;
@@ -600,15 +658,17 @@ void publish(const Accounts& accounts, const fs::path& destination) {
 }
 } // namespace
 
-Json import_records(const fs::path& directory, std::optional<fs::path> destination, const Json& rules) {
+Json import_records(const fs::path& directory, std::optional<fs::path> destination, const Json& rules,
+                    bool include_mail) {
     Report report;
+    report.include_mail = include_mail;
     try {
         if (destination) {
             report.collection = "destination";
             check(!fs::exists(fs::symlink_status(*destination)), "DESTINATION_EXISTS");
             report.collection = "input";
         }
-        auto accounts = read_export(directory, report, item_types(rules, report));
+        auto accounts = read_export(directory, report, rules);
         if (!destination) return report.result(true);
         report.collection = "destination";
         report.line = 0;

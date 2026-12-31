@@ -46,6 +46,7 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
   restore FILE NEW_DATABASE     Restore to a fresh file and revoke saved sessions
   migrate EXPORT_DIR [DEST]     Check offline exports, or create a new database
                                 Pass --config to use an equipment type mapping
+                                Pass --include-mail to include mail.jsonl
   kcp-ping [PORT]               Check local KCP with a session token from stdin
   kcp-packet PORT               Read a JSON object with token, hex frame and optional version
   protocol verify|list          Verify schemas or list command numbers
@@ -135,7 +136,8 @@ int command(const Options& options) {
             (void)domain::Rules(rules);
         }
         auto result = migration::import_records(options.root / as_path(w[1]),
-            w.size() > 2 ? std::optional(options.root / as_path(w[2])) : std::nullopt, rules);
+            w.size() > 2 ? std::optional(options.root / as_path(w[2])) : std::nullopt, rules,
+            options.include_mail);
         print(result, options.json);
         return result.at("ok").get<bool>() ? 0 : 1;
     } else {

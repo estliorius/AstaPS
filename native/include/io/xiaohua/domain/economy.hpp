@@ -2,6 +2,7 @@
 #include <io/xiaohua/domain/values.hpp>
 
 namespace io::xiaohua::domain::economy {
+inline constexpr std::size_t max_mail = 500;
 std::int64_t period(std::int64_t now, std::string_view refresh);
 void validate(const Json& rules);
 Json catalog(const Json& rules);

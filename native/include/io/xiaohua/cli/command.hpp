@@ -15,6 +15,7 @@ struct Options {
     bool explicit_config = false;
     bool json = false;
     bool metrics = false;
+    bool include_mail = false;
     std::vector<std::string> words;
 };
 

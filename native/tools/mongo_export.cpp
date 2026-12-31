@@ -184,6 +184,19 @@ Json projection(std::string_view name) {
                          "promoteLevel", "fetterLevel", "fetterExp", "flyCloak", "costume",
                          "traceEffect", "weaponSkinId"})
             p[key] = scalar(std::string("$") + key);
+    } else if (name == "mail") {
+        for (auto key : {"ownerUid", "sendTime", "expireTime", "importance", "stateValue"})
+            p[key] = scalar(std::string("$") + key);
+        for (auto key : {"isRead", "isAttachmentGot"})
+            p[key] = scalar(std::string("$") + key, {"bool"}, nullptr);
+        Json text = Json::object();
+        for (auto key : {"title", "content", "sender"})
+            text[key] = scalar(std::string("$mailContent.") + key, {"string"});
+        p["mailContent"] = container("$mailContent", "object", text);
+        auto item = container("$$item", "object", {{"itemId", scalar("$$item.itemId")},
+            {"itemCount", scalar("$$item.itemCount")}, {"itemLevel", scalar("$$item.itemLevel")}});
+        p["itemList"] = container("$itemList", "array",
+            {{"$map", {{"input", "$itemList"}, {"as", "item"}, {"in", item}}}});
     } else {
         check(name == "items", "QUERY_FAILED");
         for (auto key : {"ownerId", "itemId", "count", "level", "exp", "totalExp", "promoteLevel",
@@ -274,13 +287,15 @@ struct Staging {
 
 void Export::run(int argc, char** argv) {
     fs::path config, target;
+    bool include_mail = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg.starts_with("--config=") && config.empty()) config = arg.substr(9);
         else if (arg.starts_with("--output=") && target.empty()) target = arg.substr(9);
+        else if (arg == "--include-mail" && !include_mail) include_mail = true;
         else throw Failure{"INVALID_ARGUMENTS"};
     }
-    check(argc == 3 && !config.empty() && !target.empty(), "INVALID_ARGUMENTS");
+    check(argc == (include_mail ? 4 : 3) && !config.empty() && !target.empty(), "INVALID_ARGUMENTS");
 
     phase = "config";
     const auto settings = support::read_file(config);
@@ -308,11 +323,12 @@ void Export::run(int argc, char** argv) {
         }
         for (auto name : {"players", "avatars", "items"})
             read(game_client.get(), game, name, staging.path);
+        if (include_mail) read(game_client.get(), game, "mail", staging.path);
     }
 
     phase = "validation";
     line = 0;
-    auto& validation = result["validation"] = import_records(staging.path);
+    auto& validation = result["validation"] = import_records(staging.path, std::nullopt, Json::object(), include_mail);
     if (!validation.at("ok").get<bool>()) {
         result["error"] = validation.at("error");
         return;
@@ -325,7 +341,7 @@ void Export::run(int argc, char** argv) {
 
 int mongo_export(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
-        std::cout << "Usage: astaps-mongo-export --config=OLD.json --output=NEW_DIR\n";
+        std::cout << "Usage: astaps-mongo-export --config=OLD.json --output=NEW_DIR [--include-mail]\n";
         return 0;
     }
     Export job;

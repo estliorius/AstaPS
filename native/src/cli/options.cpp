@@ -55,6 +55,7 @@ Options parse(const std::vector<std::string>& args) {
         else if (arg == "-game") mode("GAME_ONLY");
         else if (arg == "--json") options.json = true;
         else if (arg == "--metrics") options.metrics = true;
+        else if (arg == "--include-mail") options.include_mail = true;
         else if (arg != "-noconsole" && arg != "--no-console") throw UsageError{};
     }
     if (options.words == std::vector<std::string>{"serve"}) {
@@ -64,6 +65,7 @@ Options parse(const std::vector<std::string>& args) {
     if ((options.metrics || used.contains("-noconsole") || used.contains("--no-console")) &&
         options.action != Action::serve) throw UsageError{};
     if (options.action == Action::serve && options.json) throw UsageError{};
+    if (options.include_mail && (options.words.empty() || options.words.front() != "migrate")) throw UsageError{};
     if (options.action == Action::command) {
         auto& w = options.words;
         auto n = w.size();

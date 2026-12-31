@@ -55,6 +55,13 @@ game.items.insertMany([
     {ownerId: NumberInt(99), itemId: NumberInt(46), count: NumberInt(1), level: NumberInt(1),
      affixes: [NumberInt(1)], locked: true, equipCharacter: NumberInt(20)}
 ]);
+game.mail.insertMany([false, true].map(claimed => ({
+    ownerUid: NumberInt(99), stateValue: NumberInt(1), importance: NumberInt(1),
+    isRead: claimed, isAttachmentGot: claimed, sendTime: NumberLong("1700000000"),
+    expireTime: NumberLong("4102444800"), plugin: canary,
+    mailContent: {title: "快递", content: "mail-private-text", sender: "管理员", extra: canary},
+    itemList: [{itemId: NumberInt(45), itemCount: NumberInt(3), itemLevel: NumberInt(1), ghost: canary}]
+})));
 print(game.runCommand({dbHash: 1}).md5, dispatch.runCommand({dbHash: 1}).md5);
 """)
 
@@ -67,14 +74,15 @@ def exercise(container, uri, root, exporter, astaps, original):
         "server": {"runMode": "HYBRID"}, "ignored": "excluded-marker"}
     env = dict(os.environ, MONGODB_LOG_ALL="trace", MONGODB_LOG_PATH="stderr")
 
-    def export(target, error=None):
+    def export(target, error=None, *, mail=False):
         before = json.dumps(source)
         config.write_text(before)
-        p = subprocess.run([exporter, f"--config={config}", f"--output={target}"], cwd=root,
+        options = ["--include-mail"] if mail else []
+        p = subprocess.run([exporter, f"--config={config}", f"--output={target}", *options], cwd=root,
                            capture_output=True, text=True, timeout=30, env=env)
         assert p.stderr == "", p.stderr
         assert all(s not in p.stdout for s in ("excluded-marker", "HybridName", "SplitName",
-                                                "mongodb://", str(root)))
+                                                "mongodb://", "mail-private-text", str(root)))
         assert config.read_text() == before
         assert not list(root.glob(".astaps-export-*"))
         result = json.loads(p.stdout)
@@ -116,6 +124,22 @@ def exercise(container, uri, root, exporter, astaps, original):
         assert validation["skipped"]["equipmentRows"] == validation["skipped"]["trialAvatars"] == 1
         assert validation["skipped"]["emptyTeams"] == 1
         export(target, "DESTINATION_EXISTS")
+
+    with_mail = root / "with-mail"
+    projection = export(with_mail, mail=True)
+    assert projection["records"]["mail"] == 2
+    assert projection["validation"]["counts"]["unclaimedMail"] == 1
+    mail_file = with_mail / "mail.jsonl"
+    assert stat.S_IMODE(mail_file.stat().st_mode) == 0o600
+    assert "excluded-marker" not in mail_file.read_text() and "mail-private-text" in mail_file.read_text()
+    assert not (root / "HYBRID" / "mail.jsonl").exists()
+    refused = subprocess.run([astaps, "migrate", with_mail, "--json"], cwd=root,
+                             capture_output=True, text=True, timeout=30)
+    assert refused.returncode == 1 and json.loads(refused.stdout)["error"]["code"] == "MAIL_NOT_REQUESTED"
+    imported = subprocess.run([astaps, "migrate", with_mail, "mail.db", "--include-mail", "--json"],
+                              cwd=root, text=True, capture_output=True, timeout=30)
+    assert imported.returncode == 0 and json.loads(imported.stdout)["published"]
+    assert "mail-private-text" not in imported.stdout
 
     empty = root / "empty"
     empty.mkdir()
@@ -162,6 +186,16 @@ game.players.updateOne({}, {$set:{transPointRewardSnapshots:{"3:9":{privateData:
 
     native("--init-config")
     settings = json.loads((root / "native.json").read_text())
+    settings["native"].update(database="mail.db")
+    (root / "native.json").write_text(json.dumps(settings))
+    inbox = native("player", "show", "99")["state"]
+    assert inbox["lastMailId"] == 2 and inbox["inventory"]["45"] == 2
+    assert sorted(m["claimed"] for m in inbox["mail"]) == [False, True]
+    unclaimed = next(m for m in inbox["mail"] if not m["claimed"])
+    paid = subprocess.run([astaps, "--config=native.json", "player", "apply", "99", "mail.claim", "--json"],
+                          input=json.dumps({"id": unclaimed["id"]}), cwd=root, capture_output=True,
+                          text=True, timeout=30)
+    assert paid.returncode == 0 and native("player", "show", "99")["state"]["inventory"]["45"] == 5
     settings["native"].update(database="equipment.sqlite3", rules="rules.json")
     (root / "native.json").write_text(json.dumps(settings))
     (root / "rules.json").write_text(json.dumps({"equipment": {"types": {"46": {"slot": 2}}}}))

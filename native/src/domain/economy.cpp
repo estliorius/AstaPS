@@ -12,7 +12,6 @@ namespace {
 const Json empty = Json::object();
 constexpr std::size_t max_items = 128;
 constexpr std::size_t max_offers = 4096;
-constexpr std::size_t max_mail = 500;
 constexpr std::int64_t max_time = 253402300799; // Last second of 9999 UTC.
 
 using rule_data::fields;

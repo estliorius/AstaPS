@@ -1,5 +1,6 @@
 #include "private_directory.hpp"
 #include <io/xiaohua/migration/migration.hpp>
+#include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/storage/storage.hpp>
 
@@ -138,6 +139,90 @@ void round_trip() {
 Json equipment_rules() {
     return {{"equipment", {{"capacity", 3}, {"types", {
         {"501", {{"slot", 1}}}, {"502", {{"slot", 1}}}, {"503", {{"slot", 2}}}}}}}};
+}
+
+void imported_mail() {
+    using io::xiaohua::domain::economy::apply;
+    Fixture f;
+    const auto source = f.input / "mail.jsonl";
+    const Json rules = Json::object();
+    const Json fresh = Json::parse(R"({
+        "_id":{"$oid":"0123456789abcdef01234567"},"ownerUid":99,"stateValue":1,
+        "mailContent":{"title":"补给","content":"请查收","sender":"站长","hidden":"not-for-logs"},
+        "itemList":[{"itemId":201,"itemCount":4,"itemLevel":1},{"itemId":201,"itemCount":2,"itemLevel":1}],
+        "sendTime":{"$numberLong":"1700000000"},"expireTime":{"$numberLong":"4102444800"},
+        "isRead":false,"isAttachmentGot":false,"importance":1
+    })");
+    const auto check_bad = [&](std::string_view code) {
+        for (bool dry : {true, false}) {
+            auto report = import_records(f.input, dry ? std::nullopt : std::optional(f.target), rules, true);
+            require(!report.at("ok") && !report.at("published"));
+            require(report.at("error").at("code").get<std::string>() == code);
+            require(report.at("error").at("collection") == "mail");
+            require(report.dump().find("not-for-logs") == std::string::npos && !fs::exists(f.target));
+        }
+    };
+    check_bad("MISSING_OR_UNSAFE_FILE");
+    write(source, fresh.dump());
+    f.rejects("MAIL_NOT_REQUESTED");
+    write(source, fresh.dump() + "\n" + fresh.dump());
+    check_bad("DUPLICATE_DOCUMENT");
+    auto bad = fresh;
+    bad.erase("isAttachmentGot");
+    write(source, bad.dump());
+    check_bad("INVALID_MAIL_FLAGS");
+    bad = fresh;
+    bad["ownerUid"] = 77;
+    write(source, bad.dump());
+    check_bad("UNKNOWN_PLAYER");
+    bad = fresh;
+    bad["itemList"][0]["itemLevel"] = 2;
+    write(source, bad.dump());
+    check_bad("UNSUPPORTED_MAIL_ITEM");
+    bad = fresh;
+    bad["itemList"][0]["itemId"] = 77;
+    write(source, bad.dump());
+    check_bad("UNSUPPORTED_MAIL_ITEM");
+    write(f.items, R"({"_id":1,"ownerId":99,"itemId":77,"count":1,"level":1})");
+    check_bad("UNSUPPORTED_MAIL_ITEM");
+    bad = fresh;
+    bad["itemList"][0]["itemCount"] = INT32_MAX;
+    write(source, bad.dump());
+    check_bad("STACK_OVERFLOW");
+    bad = fresh;
+    bad["expireTime"] = {{"$numberLong", "4294967296"}};
+    write(source, bad.dump());
+    check_bad("INVALID_MAIL_TIME");
+    auto claimed = fresh;
+    claimed.update(Json{{"_id", "old"}, {"isRead", true}, {"isAttachmentGot", true}, {"importance", 0}});
+    auto expired = fresh;
+    expired.update(Json{{"_id", "expired"}, {"expireTime", 1700000010}});
+    auto gift = fresh;
+    gift.update(Json{{"_id", "gift"}, {"stateValue", 3}});
+    write(source, expired.dump() + "\n" + fresh.dump() + "\n" + gift.dump() + "\n" + claimed.dump());
+    auto dry = import_records(f.input, std::nullopt, rules, true);
+    require(dry.at("ok") && dry.at("counts").at("mail") == 2 && dry.at("counts").at("unclaimedMail") == 1);
+    require(dry.at("skipped").at("expiredMail") == 1 && dry.at("skipped").at("giftMail") == 1);
+    auto result = import_records(f.input, f.target, rules, true);
+    require(result.at("published") && result.at("counts") == dry.at("counts"));
+    Repository db(f.target);
+    auto state = db.load_player(99)->state;
+    require(state.at("lastMailId") == 2 && state.at("mail").size() == 2 && state.at("inventory").empty());
+    const auto& first = state.at("mail").at(0);
+    require(first.at("title") == "补给" && first.at("starred") && !first.at("read") && first.at("id") == 1);
+    require(first.at("expiresAt") == INT64_C(4102444800) && state.dump().find("not-for-logs") == std::string::npos);
+    require(apply(state, "mail.claim", {{"id", 1}}, rules, 2000000000, false));
+    require(state.at("inventory").at("201") == 6);
+    for (auto id : {1, 2}) {
+        bool refused = false;
+        try { apply(state, "mail.claim", {{"id", id}}, rules, 2000000000, false); }
+        catch (const io::xiaohua::domain::Error& error) {
+            refused = std::string_view(error.what()) == "MAIL_ALREADY_CLAIMED";
+        }
+        require(refused && state.at("inventory").at("201") == 6);
+    }
+    require(apply(state, "mail.send", {{"title", "new"}, {"content", ""}}, rules, 2000000001, true));
+    require(state.at("mail").back().at("id") == 3);
 }
 
 void imported_preferences() {
@@ -443,6 +528,7 @@ int main() {
         round_trip();
         imported_appearance();
         imported_preferences();
+        imported_mail();
         imported_training();
         equipment_round_trip();
         equipment_rejections();
