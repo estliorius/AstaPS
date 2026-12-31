@@ -7,6 +7,7 @@
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/domain/progression.hpp>
 #include <io/xiaohua/domain/expeditions.hpp>
+#include <io/xiaohua/domain/training.hpp>
 
 #include <chrono>
 
@@ -37,7 +38,8 @@ std::int64_t timestamp() {
 Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
     for (const auto& [key, value] : data_.items()) {
         if (key != "economy" && key != "world" && key != "production" && key != "events" &&
-            key != "equipment" && key != "progression" && key != "expeditions") throw Error("UNKNOWN_RULE_SECTION");
+            key != "equipment" && key != "progression" && key != "expeditions" && key != "training")
+            throw Error("UNKNOWN_RULE_SECTION");
     }
     economy::validate(data_);
     world::validate(data_);
@@ -45,6 +47,7 @@ Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
     expeditions::validate(data_);
     equipment::validate(data_);
     progression::validate(data_);
+    training::validate(data_);
 }
 
 void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
@@ -55,6 +58,7 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
         && !production::apply(state, action, args, data_, now, admin)
         && !expeditions::apply(state, action, args, data_, now)
         && !equipment::apply(state, action, args, data_, now, admin)
+        && !training::apply(state, action, args, data_, admin)
         && !progression::apply(state, action, args, data_, now, admin)) {
         throw Error("UNKNOWN_ACTION");
     }
@@ -65,7 +69,7 @@ Json Rules::catalog() const {
     return {{"economy", economy::catalog(data_)}, {"world", world::catalog(data_)},
             {"expeditions", expeditions::catalog(data_)},
             {"production", production::catalog(data_)}, {"equipment", equipment::catalog(data_)},
-            {"progression", progression::catalog(data_)}};
+            {"progression", progression::catalog(data_)}, {"training", training::catalog(data_)}};
 }
 
 Players::Players(storage::Repository& repository, Json rules)

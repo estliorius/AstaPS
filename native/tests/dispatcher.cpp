@@ -47,7 +47,7 @@ Json rules() {
         }
     })");
     const auto examples = std::filesystem::path(__FILE__).parent_path().parent_path() / "examples";
-    for (const auto* filename : {"production.json", "equipment.json", "progression.json", "expeditions.json"}) {
+    for (const auto* filename : {"production.json", "equipment.json", "progression.json", "expeditions.json", "training.json"}) {
         std::ifstream file(examples / filename);
         require(file.good());
         result.update(Json::parse(file));
@@ -82,6 +82,7 @@ struct Fixture {
         require(header.size() == 2 && header.at("client_sequence_id") == UINT32_MAX && header.at("sent_ms") != "1");
         std::string response(name);
         if (name == "GetAllMailNotify") response = "GetAllMailResultNotify";
+        else if (name == "AvatarFetterLevelRewardReq") response = "AvatarFetterRewardGetNotify";
         else if (name == "ReadMailNotify" || name == "ChangeMailStarNotify") response = "MailChangeNotify";
         else response.replace(response.size() - 3, 3, "Rsp");
         require(registry.name(result.opcode) == response);
@@ -400,6 +401,25 @@ void progression(Fixture& f) {
     f.error("AvatarPromoteReq", {{"guid", "4294967303"}}, "INVALID_ID");
 }
 
+void training(Fixture& f) {
+    const Json skill{{"avatar_guid", "7"}, {"avatar_skill_id", 701}, {"old_level", 1}};
+    f.error("AvatarSkillUpgradeReq", skill, "INSUFFICIENT_ITEMS");
+    f.admin("inventory.give", {{"items", {{"501", 5}, {"502", 1}, {"503", 3}}}});
+    const auto first = f.send("AvatarSkillUpgradeReq", skill);
+    require(first.at("cur_level") == 2 && first.at("old_level") == 1);
+    f.error("AvatarSkillUpgradeReq", skill, "SKILL_LEVEL_CHANGED");
+    const Json talent{{"avatar_guid", "7"}, {"talent_id", 7101}};
+    f.error("UnlockAvatarTalentReq", {{"avatar_guid", "7"}, {"talent_id", 7102}}, "TALENT_OUT_OF_ORDER");
+    require(f.send("UnlockAvatarTalentReq", talent) == talent);
+    f.error("UnlockAvatarTalentReq", talent, "TALENT_ALREADY_UNLOCKED");
+    const Json claim{{"avatar_guid", "7"}, {"fetter_level", 2}};
+    f.error("AvatarFetterLevelRewardReq", claim, "FRIENDSHIP_LEVEL_REQUIRED");
+    f.admin("avatar.friendship", {{"avatarId", 7}, {"exp", 10}});
+    const auto result = f.send("AvatarFetterLevelRewardReq", claim);
+    require(result.at("reward_id") == 7202 && result.at("_reward_id_list") == Json::array({7202}));
+    f.error("AvatarFetterLevelRewardReq", claim, "REWARD_ALREADY_CLAIMED");
+}
+
 void equipment(Fixture& f) {
     f.admin("equipment.grant", {{"itemId", 501}});
     f.admin("equipment.grant", {{"itemId", 502}});
@@ -471,6 +491,7 @@ int main() {
     progression(fixture);
     equipment(fixture);
     appearance(fixture);
+    training(fixture);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

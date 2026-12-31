@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **71** 个请求处理器，其中 67 个与旧版同名，4 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **74** 个请求处理器，其中 70 个与旧版同名，4 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（67）
+## 原生版已注册同名处理器（70）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -23,7 +23,9 @@
 | `AvatarExpeditionCallBackReq` | 20438 | `HandlerAvatarExpeditionCallBackReq` | `AvatarExpeditionCallBackRsp` |
 | `AvatarExpeditionGetRewardReq` | 28992 | `HandlerAvatarExpeditionGetRewardReq` | `AvatarExpeditionGetRewardRsp` |
 | `AvatarExpeditionStartReq` | 21773 | `HandlerAvatarExpeditionStartReq` | `AvatarExpeditionStartRsp` |
+| `AvatarFetterLevelRewardReq` | 25589 | `HandlerAvatarFetterLevelRewardReq` | `AvatarFetterRewardGetNotify` |
 | `AvatarPromoteReq` | 29314 | `HandlerAvatarPromoteReq` | `AvatarPromoteRsp` |
+| `AvatarSkillUpgradeReq` | 20095 | `HandlerAvatarSkillUpgradeReq` | `AvatarSkillUpgradeRsp` |
 | `AvatarUpgradeReq` | 22924 | `HandlerAvatarUpgradeReq` | `AvatarUpgradeRsp` |
 | `AvatarWearFlycloakReq` | 7831 | `HandlerAvatarWearFlycloakReq` | `AvatarWearFlycloakRsp` |
 | `BuyGoodsReq` | 23220 | `HandlerBuyGoodsReq` | `BuyGoodsRsp` |
@@ -74,6 +76,7 @@
 | `TakeAchievementRewardReq` | 5933 | `HandlerTakeAchievementRewardReq` | `TakeAchievementRewardRsp` |
 | `TakeoffEquipReq` | 9698 | `HandlerTakeoffEquipReq` | `TakeoffEquipRsp` |
 | `TakePlayerLevelRewardReq` | 1739 | `HandlerTakePlayerLevelRewardReq` | `TakePlayerLevelRewardRsp` |
+| `UnlockAvatarTalentReq` | 21377 | `HandlerUnlockAvatarTalentReq` | `UnlockAvatarTalentRsp` |
 | `UpdatePlayerShowAvatarListReq` | 2480 | `HandlerUpdatePlayerShowAvatarListReq` | `UpdatePlayerShowAvatarListRsp` |
 | `UpdatePlayerShowNameCardListReq` | 8547 | `HandlerUpdatePlayerShowNameCardListReq` | `UpdatePlayerShowNameCardListRsp` |
 | `WeaponUpgradeReq` | 26435 | `HandlerWeaponUpgradeReq` | `WeaponUpgradeRsp` |
@@ -88,7 +91,7 @@
 | `GetAllMailReq` | 3276 | — | `GetAllMailRsp` |
 | `GetOnlinePlayerInfoReq` | 9298 | — | `GetOnlinePlayerInfoRsp` |
 
-## 原生版仅有编解码（261）
+## 原生版仅有编解码（258）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -111,9 +114,7 @@
 | `AddQuestContentProgressReq` | 20658 | `HandlerAddQuestContentProgressReq` | — |
 | `AvatarChangeElementTypeReq` | 27568 | `HandlerAvatarChangeElementTypeReq` | — |
 | `AvatarDieAnimationEndReq` | 2527 | `HandlerAvatarDieAnimationEndReq` | — |
-| `AvatarFetterLevelRewardReq` | 25589 | `HandlerAvatarFetterLevelRewardReq` | — |
 | `AvatarPromotionLevelReq` | 26718 | `HandlerAvatarExtraLevelUpgradeReq` | — |
-| `AvatarSkillUpgradeReq` | 20095 | `HandlerAvatarSkillUpgradeReq` | — |
 | `BackMyWorldReq` | 26567 | `HandlerBackMyWorldReq` | — |
 | `BargainOfferPriceReq` | 29904 | `HandlerBargainOfferPriceReq` | — |
 | `BeyondChangeHallAvatarReq` | 23651 | `HandlerBeyondSelectAvatarReq` | — |
@@ -339,7 +340,6 @@
 | `TowerTeamSelectReq` | 194 | `HandlerTowerTeamSelectReq` | — |
 | `TryEnterHomeReq` | 9707 | `HandlerTryEnterHomeReq` | — |
 | `UnionCmdNotify` | 4746 | `HandlerUnionCmdNotify` | — |
-| `UnlockAvatarTalentReq` | 21377 | `HandlerUnlockAvatarTalentReq` | — |
 | `UnlockPersonalLineReq` | 4767 | `HandlerUnlockPersonalLineReq` | — |
 | `UnlockTransPointReq` | 26141 | `HandlerUnlockTransPointReq` | — |
 | `UpdateAbilityCreatedMovingPlatformNotify` | 29822 | `HandlerUpdateAbilityCreatedMovingPlatformNotify` | — |

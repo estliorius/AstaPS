@@ -115,7 +115,7 @@ docker compose -f compose.native.yaml down
 | 验证旧配置、离线迁移并核对进度 | [只读导出工具](docs/mongo-export.md) · [迁移范围](docs/migration.md) |
 | 接收和发送消息 | [二进制协议](docs/packets.md) · [本机 KCP](docs/kcp.md) · [好友与私聊](docs/social.md) |
 | 配置材料、商店、合成、邮件与定时订单 | [经济规则](docs/economy.md) · [锻造](docs/production.md) |
-| 配置队伍、离线派遣、传送点、任务、成就和升级 | [世界进度](docs/world.md) · [事件联动](docs/events.md) · [等级与突破](docs/progression.md) · [装备](docs/equipment.md) |
+| 配置队伍、离线派遣、传送点、任务、成就和升级 | [世界进度](docs/world.md) · [事件联动](docs/events.md) · [升级、突破与技能](docs/progression.md) · [装备](docs/equipment.md) |
 | 读取数据表和 ZIP | [表格工具](docs/tables.md) |
 
 本项目保留上游 GPL-3.0 许可和作者署名。KCP 参考实现遵循 MIT 许可，随发行包提供独立许可证。

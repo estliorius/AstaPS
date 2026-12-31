@@ -40,7 +40,9 @@ game.players.insertOne({
     privateData: canary, sessionKey: canary
 });
 game.avatars.insertMany([
-    {ownerId: NumberInt(99), avatarId: NumberInt(20), trialAvatarId: NumberInt(0), flyCloak:NumberInt(12), costume:NumberInt(13), extra: canary},
+    {ownerId: NumberInt(99), avatarId: NumberInt(20), trialAvatarId: NumberInt(0), flyCloak:NumberInt(12),
+     costume:NumberInt(13), skillLevelMap: {"701": NumberInt(2)}, talentIdList: [NumberInt(7101)],
+     fetterLevel:NumberInt(4), rewardedFetterLevels:[NumberInt(2)], extra: canary},
     {ownerId: NumberInt(99), avatarId: NumberInt(30), trialAvatarId: NumberInt(1)}
 ]);
 game.items.insertMany([
@@ -167,7 +169,10 @@ game.players.updateOne({}, {$set:{transPointRewardSnapshots:{"3:9":{privateData:
     assert "46" not in state["inventory"]
     assert state["profile"]["frameId"] == 4 and "showcase" not in state["profile"]
     assert state["profile"]["unlocks"] == {"frame":[4], "nameCard":[6,7], "flyCloak":[12], "costume":[13]}
-    assert state["world"]["avatars"]["20"]["appearance"] == {"flyCloak":12, "costume":13}
+    avatar = state["world"]["avatars"]["20"]
+    assert avatar["appearance"] == {"flyCloak":12, "costume":13}
+    assert avatar["skillLevelMap"] == {"701":2} and avatar["talentIdList"] == [7101]
+    assert avatar["rewardedFetterLevels"] == [2] and "fetterRewardFloor" not in avatar
 
 
 def main():

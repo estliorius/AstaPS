@@ -35,6 +35,35 @@ Json avatar_promote(Context& ctx) {
     return {{"guid", std::to_string(avatar)}};
 }
 
+Json avatar_skill(Context& ctx) {
+    const auto avatar = guid(ctx.in, "avatar_guid");
+    const auto key = std::to_string(avatar);
+    const auto skill = id(ctx.in, "avatar_skill_id");
+    const auto level = id(ctx.in, "old_level");
+    const auto& after = ctx.change("avatar.skill", {{"avatarId", avatar}, {"skillId", skill}, {"oldLevel", level}});
+    const auto& skills = after.at("world").at("avatars").at(key).at("skillLevelMap");
+    return {{"avatar_guid", key}, {"avatar_skill_id", skill}, {"old_level", level},
+            {"cur_level", skills.at(std::to_string(skill))}};
+}
+
+Json avatar_talent(Context& ctx) {
+    const auto avatar = guid(ctx.in, "avatar_guid");
+    const auto talent = id(ctx.in, "talent_id");
+    ctx.change("avatar.talent", {{"avatarId", avatar}, {"talentId", talent}});
+    return {{"avatar_guid", std::to_string(avatar)}, {"talent_id", talent}};
+}
+
+Json friendship_reward(Context& ctx) {
+    const auto avatar = guid(ctx.in, "avatar_guid");
+    const auto level = id(ctx.in, "fetter_level");
+    ctx.change("avatar.friendship.claim", {{"avatarId", avatar}, {"level", level}});
+    const auto key = std::to_string(avatar);
+    const auto& reward = ctx.players.catalog().at("training").at(key).at("friendship").at("rewards")
+                               .at(std::to_string(level)).at("rewardId");
+    return {{"avatar_guid", key}, {"fetter_level", level}, {"reward_id", reward},
+            {"_reward_id_list", Json::array({reward})}};
+}
+
 Json level_reward(Context& ctx) {
     const auto level = id(ctx.in, "level");
     const auto& state = ctx.change("player.level.claim", {{"level", level}});

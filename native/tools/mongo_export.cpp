@@ -158,6 +158,9 @@ Json projection(std::string_view name) {
         p["transPointRewardSnapshots"] = container(snapshots, "object",
             choose({{"$eq", {snapshots, Json::object()}}}, Json::object(), Json{{"pending", true}}));
     } else if (name == "avatars") {
+        p["skillLevelMap"] = integer_map("$skillLevelMap", scalar("$$entry.v"));
+        for (auto key : {"talentIdList", "rewardedFetterLevels"})
+            p[key] = numbers(std::string("$") + key, true);
         for (auto key : {"ownerId", "avatarId", "trialAvatarId", "bornTime", "level", "exp",
                          "promoteLevel", "fetterLevel", "fetterExp", "flyCloak", "costume",
                          "traceEffect", "weaponSkinId"})

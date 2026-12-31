@@ -30,7 +30,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 心跳与玩家存档（60 种）
+## 心跳与玩家存档（63 种）
 
 表中的 `Req` 对应同名前缀的 `Rsp`。使用通知的请求单独标明回复类型。
 
@@ -89,6 +89,9 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `ForgeQueueManipulateReq` | 是 | `forge_queue_id` 指定订单，`manipulate_type` 为 0 时领取，为 1 时取消并退还材料 |
 | `_TakeAllForgeOutputReq` | 是 | 一次领取当前所有已完成的部分，任何一笔超出容量时整体回滚 |
 | `AvatarUpgradeReq` | 是 | `avatar_guid` 与 `item_param_list`，每种升级材料只能出现一次 |
+| `AvatarSkillUpgradeReq` | 是 | `avatar_guid`、`avatar_skill_id` 和 `old_level`，按规则扣除材料并返回新旧等级 |
+| `UnlockAvatarTalentReq` | 是 | 按 `avatar_guid` 解锁下一项 `talent_id`，不能跳级 |
+| `AvatarFetterLevelRewardReq` | 是 | `avatar_guid` 和 `fetter_level`，成功后返回一帧 `AvatarFetterRewardGetNotify` |
 | `AvatarPromoteReq` | 是 | 按 `guid` 突破，校验当前等级上限、玩家等级和材料 |
 | `TakePlayerLevelRewardReq` | 是 | 按 `level` 领取已解锁的等级奖励，返回冻结的 `reward_id` |
 | `WearEquipReq` | 是 | 将 `equip_guid` 实例穿戴给 `avatar_guid` 对应的角色 |

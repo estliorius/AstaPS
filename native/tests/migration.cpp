@@ -90,7 +90,7 @@ void round_trip() {
     require(result.at("counts") == dry.at("counts") && result.at("skipped") == dry.at("skipped"));
     require(result.at("counts") == Json({{"accounts", 2}, {"players", 1}, {"avatars", 2}, {"stackRows", 2},
                                         {"stacks", 6}, {"balances", 5}, {"teams", 1}, {"defaultTeams", 0},
-                                        {"waypoints", 2}}));
+                                        {"waypoints", 2}, {"unknownFriendshipHistories", 1}}));
     require(result.at("skipped") == Json({{"equipmentRows", 2}, {"trialAvatars", 1}, {"emptyTeams", 1},
                                          {"otherProperties", 1}, {"extraFields", 6}}));
     for (const auto& output : {dry.dump(), result.dump()}) {
@@ -109,6 +109,7 @@ void round_trip() {
         require(db.find_by_uid(101)->disabled && !db.load_player(101));
         const auto player = db.load_player(99).value();
         require(player.version == 1 && player.state.at("schema") == 1 && player.state.at("mail").empty());
+        require(player.state.at("world").at("avatars").at("20").at("fetterRewardFloor") == 7);
         const auto& profile = player.state.at("profile");
         require(profile.at("nickname") == "旅行者" && profile.at("signature") == "你好");
         require(profile.at("level") == 55 && profile.at("avatarId") == 30 && profile.at("nameCard") == 500);
@@ -137,6 +138,28 @@ void round_trip() {
 Json equipment_rules() {
     return {{"equipment", {{"capacity", 3}, {"types", {
         {"501", {{"slot", 1}}}, {"502", {{"slot", 1}}}, {"503", {{"slot", 2}}}}}}}};
+}
+
+void imported_training() {
+    Fixture f;
+    write(f.avatars, R"({"_id":"1","ownerId":99,"avatarId":7,"trialAvatarId":0,"fetterLevel":4,)"
+                     R"("skillLevelMap":{"701":{"$numberLong":"2"}},"talentIdList":[7102,7101],)"
+                     R"("rewardedFetterLevels":[2]})");
+    const auto result = import_records(f.input, f.target);
+    require(result.at("ok"));
+    const auto& counts = result.at("counts");
+    require(counts.at("skillLevels") == 1 && counts.at("talents") == 2 && counts.at("friendshipClaims") == 1);
+    require(!counts.contains("unknownFriendshipHistories"));
+    Repository db(f.target);
+    const auto avatar = db.load_player(99)->state.at("world").at("avatars").at("7");
+    require(avatar.at("skillLevelMap").at("701") == 2);
+    require(avatar.at("talentIdList") == Json::array({7101, 7102}));
+    require(avatar.at("rewardedFetterLevels") == Json::array({2}) && !avatar.contains("fetterRewardFloor"));
+    Fixture bad;
+    write(bad.avatars, R"({"_id":"1","ownerId":99,"avatarId":7,"trialAvatarId":0,"talentIdList":[7,7]})");
+    bad.rejects("INVALID_TRAINING_HISTORY");
+    write(bad.avatars, R"({"_id":"1","ownerId":99,"avatarId":7,"trialAvatarId":0,"skillLevelMap":{"07":1}})");
+    bad.rejects("INVALID_VALUE");
 }
 
 void imported_appearance() {
@@ -368,6 +391,7 @@ int main() {
     try {
         round_trip();
         imported_appearance();
+    imported_training();
         equipment_round_trip();
         equipment_rejections();
         rejection_cases();

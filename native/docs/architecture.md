@@ -14,7 +14,7 @@ astaps / CLI
        ├─ dispatcher → protocol
        ├─ social → SQLite
        └─ players → Rules → economy / world / production / expeditions
-            ├─ equipment / progression / profile / markers
+            ├─ equipment / progression / training / profile / markers
             ├─ events → world
             └─ storage → SQLite
 ```

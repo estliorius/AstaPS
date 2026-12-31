@@ -16,7 +16,7 @@ mongoexport --db grasscutter --collection players --jsonFormat=canonical \
   --fields '_id,accountId,nickname,signature,headImage,nameCardId,profileFrameId,nameCardList,costumeList,flyCloakList,traceEffectList,weaponSkinList,birthday,properties,teamManager,unlockedScenePoints,forceLockedScenePoints,pendingTransPointRewards,transPointRewardSnapshots' \
   --out export/players.jsonl
 mongoexport --db grasscutter --collection avatars --jsonFormat=canonical \
-  --fields '_id,ownerId,avatarId,trialAvatarId,bornTime,level,exp,promoteLevel,fetterLevel,fetterExp,flyCloak,costume,traceEffect,weaponSkinId' \
+  --fields '_id,ownerId,avatarId,trialAvatarId,bornTime,level,exp,promoteLevel,fetterLevel,fetterExp,flyCloak,costume,traceEffect,weaponSkinId,skillLevelMap,talentIdList,rewardedFetterLevels' \
   --out export/avatars.jsonl
 mongoexport --db grasscutter --collection items --jsonFormat=canonical \
   --fields '_id,ownerId,itemId,count,level,exp,totalExp,promoteLevel,refinement,mainPropId,equipCharacter,locked,affixes,appendPropIdList,purchasedAppendPropIdList,definiteAppendPropIdList,tpsAccessoryIds' \
@@ -75,12 +75,14 @@ astaps --config=config.json migrate export astaps.sqlite3 --json
 | 资料 | 迁移昵称、签名、头像 `headImage`、名片 `nameCardId`、生日和 `properties.10013` 冒险等级。生日 0 月 0 日表示未设置。缺少昵称时用 Player 加 UID，缺少签名时留空，缺少头像或名片时填 0，缺少等级时填 1。 |
 | 货币 | 按 Java `Inventory.getVirtualItemCount` 将属性 10015、10016、10025、10020、10027、10042 分别转成物品 201、202、203、106、107、204。零余额不占格。负余额及同一货币同时来自属性和背包的情况需要人工核实。原版树脂恢复、消费限制等逻辑不会继承。 |
 | 物品 | 用 `ownerId` 关联玩家 UID。同一玩家、同一物品 ID 的普通堆叠文档累加。等级非零或含装备属性的记录按[装备迁移规则](#可选的装备迁移)处理，默认跳过。 |
-| 角色 | 迁移常驻角色 ID，`bornTime` 对应 `obtainedAt`，缺失时为 0。保留等级、经验、突破等级和好感等级、经验作为存档字段。原生队伍功能只使用角色 ID。试用角色计入 `skipped.trialAvatars`，不授予永久所有权。技能、命座和战斗属性不迁移。 |
+| 角色 | 迁移常驻角色 ID，`bornTime` 对应 `obtainedAt`，缺失时为 0。保留等级、经验、突破等级和好感等级、经验作为存档字段。原生队伍功能只使用角色 ID。试用角色计入 `skipped.trialAvatars`，不授予永久所有权。战斗属性不迁移。 |
+| 技能和天赋 | 按编号保留至多 128 个技能等级、64 个已解锁的天赋，等级范围 1 至 255。若非空，报告在 `counts.skillLevels` 和 `counts.talents` 中列出条目数。启用[训练规则](progression.md#角色技能天赋和好感)时请核对天赋顺序。 |
+| 好感奖励 | 存在 `rewardedFetterLevels` 数组时，保留领取过的等级，已领数量记入 `counts.friendshipClaims`。缺失或为 null 且好感等级大于 1 时，设置 `fetterRewardFloor`，不再发放当前和此前等级的奖励。这类角色数记入 `counts.unknownFriendshipHistories`。无记录的计数项省略。 |
 | 解锁和外观 | 保留 `profileFrameId`、已解锁的名片和四类外观列表，以及常驻角色的 `flyCloak`、`costume`、`traceEffect`、`weaponSkinId` 选择。选中的非零外观会并入对应列表，每类最多 4096 个，单个源列表中重复的编号会导致整批拒绝。仅保留数字，好友展示仍为私密。若有导入，报告的 `counts.cosmeticUnlocks` 为写入解锁列表的编号数，`counts.avatarCosmetics` 为常驻角色选中的非零外观数。 |
 | 队伍 | 读取 `teamManager.teams` 中的名称和角色顺序。`currentTeamIndex` 是队伍编号，`currentCharacterIndex` 从 0 开始。忽略空槽并计入 `skipped.emptyTeams`。未指定队伍时选编号最小的非空队，未指定成员时选首位。有角色但没有非空队伍时，取最小角色 ID 创建一队。 |
 | 传送点 | 读取 `unlockedScenePoints`，把未知解锁时间和已结算标记写为 0，避免再次发奖。须在新服规则中存在对应场景和点位才可传送。探索度在下次新解锁时重算。旧服有强制锁定点、待结算奖励或奖励快照时拒绝迁移，先在旧服核查锁定条件和发奖流水。 |
 
-**不迁移**旧密码或哈希、邮箱、权限、封禁状态、会话和令牌。邮件、好友、聊天、任务、成就、抽卡、活动、家园、商店限购、领奖流水及其他未列明的进度也不迁移。新服启用奖励规则前，请核查旧服已领取的奖励和限额，避免重复发放。
+**不迁移**旧密码或哈希、邮箱、权限、封禁状态、会话和令牌。邮件、好友、聊天、任务、成就、抽卡、活动、家园、商店限购、其他领奖流水及未列明的进度也不迁移。新服启用奖励规则前，请核查旧服已领取的奖励和限额，避免重复发放。
 
 ### 拒绝导入的情况
 

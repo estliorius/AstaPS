@@ -1,6 +1,7 @@
 #include <io/xiaohua/migration/migration.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/domain/profile.hpp>
+#include <io/xiaohua/domain/training.hpp>
 #include <io/xiaohua/domain/values.hpp>
 #include <io/xiaohua/storage/storage.hpp>
 #include <io/xiaohua/support/json.hpp>
@@ -50,6 +51,7 @@ struct Report {
     std::size_t skipped_equipment = 0, trial = 0, empty_teams = 0, extra_fields = 0, other_properties = 0;
     std::optional<std::size_t> imported_equipment;
     std::size_t unlocks = 0, selections = 0;
+    std::size_t skills = 0, talents = 0, claims = 0, assumed_claims = 0;
 
     void fields(const Json& row, std::initializer_list<std::string_view> allowed) {
         for (const auto& [name, value] : row.items()) {
@@ -66,11 +68,15 @@ struct Report {
                                  {"emptyTeams", empty_teams}, {"otherProperties", other_properties},
                                  {"extraFields", extra_fields}}},
                     {"excludedCategories", {"credentials", "sessions", "permissions", "bans", "mail",
-                                            "social", "quests", "achievements", "combat", "rewardHistory",
+                                            "social", "quests", "achievements", "combat", "otherRewardHistory",
                                             "shopLimits", "otherCollections"}},
                     {"accountsRequireResetAndEnable", true}};
         if (unlocks) out["counts"]["cosmeticUnlocks"] = unlocks;
         if (selections) out["counts"]["avatarCosmetics"] = selections;
+        if (skills) out["counts"]["skillLevels"] = skills;
+        if (talents) out["counts"]["talents"] = talents;
+        if (claims) out["counts"]["friendshipClaims"] = claims;
+        if (assumed_claims) out["counts"]["unknownFriendshipHistories"] = assumed_claims;
         if (imported_equipment) {
             out["counts"]["equipmentRows"] = *imported_equipment;
             out["excludedCategories"].push_back("equipmentDetails");
@@ -153,6 +159,7 @@ constexpr std::array<const char*, 4> appearance_types{"flyCloak", "costume", "tr
 struct Avatar {
     Id born, level, exp, promotion, friendship, friendship_exp;
     std::array<Id, appearance_types.size()> appearance;
+    Json training = Json::object();
 };
 
 struct Equipment {
@@ -300,7 +307,8 @@ void teams(const Json& row, Json& world, Report& report) {
 void avatar(const Json& row, Player& player, Report& report) {
     report.fields(row, {"_id", "ownerId", "avatarId", "trialAvatarId", "bornTime", "level", "exp",
                         "promoteLevel", "fetterLevel", "fetterExp", "flyCloak", "costume",
-                        "traceEffect", "weaponSkinId"});
+                        "traceEffect", "weaponSkinId", "skillLevelMap", "talentIdList",
+                        "rewardedFetterLevels"});
     const auto id = integer(row.at("avatarId"), 1);
     if (integer(row.at("trialAvatarId"))) {
         ++report.trial;
@@ -311,7 +319,31 @@ void avatar(const Json& row, Player& player, Report& report) {
                 field(row, "fetterLevel", 1), field(row, "fetterExp"),
                 {field(row, "flyCloak"), field(row, "costume"), field(row, "traceEffect"), field(row, "weaponSkinId")}};
     check(data.level && data.friendship, "INVALID_AVATAR_LEVEL");
-    check(player.avatars.emplace(id, data).second, "DUPLICATE_AVATAR");
+    const auto& skills = object(row, "skillLevelMap");
+    check(skills.size() <= domain::training::max_skills, "SKILL_LIMIT");
+    for (const auto& [key, level] : skills.items()) {
+        domain::identifier(key);
+        data.training["skillLevelMap"][key] = integer(level, 1, 255);
+    }
+    report.skills += skills.size();
+    auto history = [&](const char* key, std::size_t limit, Id upper) -> std::size_t {
+        if (!row.contains(key) || row.at(key).is_null()) return 0;
+        const auto& source = row.at(key);
+        check(source.is_array() && source.size() <= limit, "INVALID_TRAINING_HISTORY");
+        std::set<Id> unique;
+        for (const auto& entry : source)
+            check(unique.insert(integer(entry, 1, upper)).second, "INVALID_TRAINING_HISTORY");
+        if (!unique.empty()) data.training[key] = unique;
+        return unique.size();
+    };
+    report.talents += history("talentIdList", domain::training::max_talents, INT32_MAX);
+    report.claims += history("rewardedFetterLevels", 255, std::min<Id>(255, data.friendship));
+    if (data.friendship > 1 && (!row.contains("rewardedFetterLevels") || row.at("rewardedFetterLevels").is_null())) {
+        // Older exports omit claim history. Do not issue old rewards a second time.
+        data.training["fetterRewardFloor"] = data.friendship;
+        ++report.assumed_claims;
+    }
+    check(player.avatars.emplace(id, std::move(data)).second, "DUPLICATE_AVATAR");
     ++report.avatars;
 }
 
@@ -423,12 +455,13 @@ void complete(Player& player, Report& report, std::size_t& bytes) {
     }
     std::array<std::set<Id>, appearance_types.size()> selected;
     for (const auto& [id, data] : player.avatars) {
-        world["avatars"][std::to_string(id)] = {
+        auto& avatar = world["avatars"][std::to_string(id)] = {
             {"obtainedAt", data.born}, {"level", data.level}, {"exp", data.exp},
             {"promoteLevel", data.promotion}, {"fetterLevel", data.friendship}, {"fetterExp", data.friendship_exp}};
+        avatar.update(data.training);
         for (std::size_t i = 0; i < selected.size(); ++i) {
             if (data.appearance[i] == 0) continue;
-            world["avatars"].at(std::to_string(id))["appearance"][appearance_types[i]] = data.appearance[i];
+            avatar["appearance"][appearance_types[i]] = data.appearance[i];
             selected[i].insert(data.appearance[i]);
             ++report.selections;
         }

@@ -162,7 +162,7 @@ astaps_module(production native/src/domain/production.cpp)
 target_link_libraries(astaps_production PUBLIC io::xiaohua::economy)
 astaps_module(events native/src/domain/events.cpp)
 target_link_libraries(astaps_events PUBLIC io::xiaohua::world)
-foreach(name IN ITEMS equipment progression expeditions)
+foreach(name IN ITEMS equipment progression expeditions training)
     astaps_module(${name} native/src/domain/${name}.cpp)
     target_link_libraries(astaps_${name} PUBLIC io::xiaohua::economy)
     astaps_test(${name})
@@ -170,7 +170,8 @@ endforeach()
 astaps_module(players native/src/domain/players.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
     PRIVATE io::xiaohua::world io::xiaohua::economy io::xiaohua::production
-            io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile io::xiaohua::markers io::xiaohua::expeditions)
+            io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile io::xiaohua::markers
+            io::xiaohua::expeditions io::xiaohua::training)
 astaps_test(economy)
 astaps_test(world)
 astaps_test(production)

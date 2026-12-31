@@ -1,0 +1,23 @@
+{
+  "training": {
+    "7": {
+      "skills": {
+        "701": [
+          {"cost": {"501": 2}},
+          {"cost": {"501": 3, "502": 1}, "minLevel": 3, "minPromoteLevel": 1}
+        ]
+      },
+      "talents": [
+        {"id": 7101, "cost": {"503": 1}},
+        {"id": 7102, "cost": {"503": 2}, "minLevel": 3}
+      ],
+      "friendship": {
+        "exp": [10, 20, 30],
+        "rewards": {
+          "2": {"rewardId": 7202, "items": {"504": 1}},
+          "4": {"rewardId": 7204, "items": {"504": 2}}
+        }
+      }
+    }
+  }
+}
