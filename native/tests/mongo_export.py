@@ -55,6 +55,25 @@ game.items.insertMany([
     {ownerId: NumberInt(99), itemId: NumberInt(46), count: NumberInt(1), level: NumberInt(1),
      affixes: [NumberInt(1)], locked: true, equipCharacter: NumberInt(20)}
 ]);
+game.quests.insertOne({
+    ownerUid: NumberInt(99), parentQuestId: NumberInt(7100), state: "PARENT_QUEST_STATE_FINISHED",
+    isFinished: true, completionRewardGranted: true, childQuests: {"11": {note: canary}}, talks: canary
+});
+game.quests.insertOne({
+    ownerUid: NumberInt(99), parentQuestId: NumberInt(7104), state: "PARENT_QUEST_STATE_NONE",
+    isFinished: false, completionRewardGranted: false, childQuests: {"41": {
+        mainQuestId: NumberInt(7104), subQuestId: NumberInt(41), state: "QUEST_STATE_UNFINISHED",
+        acceptTime: NumberInt(111), finishTime: NumberInt(0), triggers: canary, questVars: canary
+    }}
+});
+game.achievements.insertOne({
+    uid: NumberInt(99), achievementList: {
+        "7101": {id: NumberInt(7101), status: "Status_REWARD_TAKEN", curProgress: NumberInt(2),
+                 totalProgress: NumberInt(2), finishTimestampSec: NumberInt(123), note: canary},
+        "7102": {id: NumberInt(7102), status: "Status_UNFINISHED", curProgress: NumberInt(1),
+                 totalProgress: NumberInt(3), rewardClaimed: false, data: canary}
+    }, takenGoalRewardIdList: [NumberInt(7103)], plugin: canary
+});
 game.mail.insertMany([false, true].map(claimed => ({
     ownerUid: NumberInt(99), stateValue: NumberInt(1), importance: NumberInt(1),
     isRead: claimed, isAttachmentGot: claimed, sendTime: NumberLong("1700000000"),
@@ -74,10 +93,15 @@ def exercise(container, uri, root, exporter, astaps, original):
         "server": {"runMode": "HYBRID"}, "ignored": "excluded-marker"}
     env = dict(os.environ, MONGODB_LOG_ALL="trace", MONGODB_LOG_PATH="stderr")
 
-    def export(target, error=None, *, mail=False):
+    ids = root / "mapping.json"
+    progress_rules = root / "progress-rules.json"
+
+    def export(target, error=None, *, mail=False, progress=False):
         before = json.dumps(source)
         config.write_text(before)
         options = ["--include-mail"] if mail else []
+        if progress:
+            options.extend([f"--progress-map={ids}", f"--rules={progress_rules}"])
         p = subprocess.run([exporter, f"--config={config}", f"--output={target}", *options], cwd=root,
                            capture_output=True, text=True, timeout=30, env=env)
         assert p.stderr == "", p.stderr
@@ -124,6 +148,36 @@ def exercise(container, uri, root, exporter, astaps, original):
         assert validation["skipped"]["equipmentRows"] == validation["skipped"]["trialAvatars"] == 1
         assert validation["skipped"]["emptyTeams"] == 1
         export(target, "DESTINATION_EXISTS")
+
+    progress_rules.write_text(json.dumps({"world": {
+        "quests": {"1": {"target": 1}, "5": {"target": 2, "requires": [1]}},
+        "achievements": {"2": {"target": 1, "requiresQuests": [1]}, "3": {"target": 3}},
+        "achievementGroups": {"4": {"name": "First", "requires": [2], "rewards": {"45": 1}}}
+    }}))
+    ids.write_text(json.dumps({"quests": {"7100": 1}}))
+    selected = root / "quests-only"
+    quest_report = export(selected, progress=True)
+    assert quest_report["records"]["quests"] == 2 and "achievements" not in quest_report["records"]
+    assert quest_report["validation"]["counts"]["quests"] == 1
+    assert quest_report["validation"]["skipped"]["unmappedQuests"] == 1
+    assert not (selected / "achievements.jsonl").exists()
+    ids.write_text(json.dumps({"quests": {"7100": 999}}))
+    export(root / "invalid-map", "UNKNOWN_PROGRESS_TARGET", progress=True)
+    ids.write_text(json.dumps({"quests": {"7100": 1, "7104": 5}, "achievements": {"7101": 2, "7102": 3},
+                               "achievementGroups": {"7103": 4}}))
+    combined = root / "combined"
+    report = export(combined, progress=True, mail=True)
+    assert report["records"]["achievements"] == 1 and report["records"]["mail"] == 2
+    counts = report["validation"]["counts"]
+    assert counts["acceptedQuests"] == 1
+    assert counts["achievements"] == counts["partialAchievements"] == counts["achievementGroupClaims"] == 1
+    for path in combined.iterdir():
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600 and "excluded-marker" not in path.read_text()
+    assert json.loads((combined / "progress-map.json").read_text()) == json.loads(ids.read_text())
+    records = json.loads((combined / "achievements.jsonl").read_text())["achievementList"]
+    assert "rewardClaimed" not in records["7101"] and records["7102"]["rewardClaimed"] is False
+    assert not (root / "HYBRID" / "quests.jsonl").exists()
+    assert not (root / "HYBRID" / "achievements.jsonl").exists()
 
     with_mail = root / "with-mail"
     projection = export(with_mail, mail=True)
@@ -186,6 +240,15 @@ game.players.updateOne({}, {$set:{transPointRewardSnapshots:{"3:9":{privateData:
 
     native("--init-config")
     settings = json.loads((root / "native.json").read_text())
+    settings["native"].update(database="combined.db", rules=progress_rules.name)
+    (root / "native.json").write_text(json.dumps(settings))
+    full = native("migrate", "combined", "combined.db", "--include-progress", "--include-mail")
+    assert full["published"] and full["counts"] == counts
+    world = native("player", "show", "99")["state"]["world"]
+    assert world["achievements"]["2"]["completedAt"] == 123 and world["achievements"]["3"]["progress"] == 1
+    assert world["quests"]["5"] == {"target": 2, "startedAt": 111, "progress": 0}
+    assert world["achievementGroups"]["4"]["claimedAt"] == 0 and world["quests"]["1"]["claimedAt"] == 0
+    settings["native"].pop("rules")
     settings["native"].update(database="mail.db")
     (root / "native.json").write_text(json.dumps(settings))
     inbox = native("player", "show", "99")["state"]

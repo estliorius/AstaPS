@@ -61,6 +61,7 @@
 | `signal` | `id` 对应的来源 |
 | --- | --- |
 | `scene.enter`、`scene.interact`、`scene.flag` | 场景、交互实体、脚本标记。标记须有对应的场景脚本设置步骤 |
+| `dungeon.coop` | 开启合作点、达到贡献人数且最终通关的实际贡献者，编号使用副本号 |
 | `combat.win`、`field.clear`、`dungeon.clear` | 回合战斗、[实时遭遇](field.md)、多人副本 |
 | `quest.claim`、`achievement.claim` | `world` 中的任务、成就 |
 | `waypoint.teleport` | `world.scenes` 中的传送点，跨场景同号的点都能触发 |
@@ -104,3 +105,9 @@
 ```
 
 在项目根目录运行 `ctest --test-dir build/native -R '^(stories|story_packets)$' --output-on-failure` 可验证剧情规则和上述消息的往返处理。
+
+## 多人合作与单人交付
+
+完成《长夜巡检》后接取剧情 5《交班之前》。向守灯人选择第一个答复，进入副本 4《双灯守夜》。一位队员激活合作点 401 后，自己和至少一名队友需要各自主动行动，并共同赢得本轮，才能完成这个目标。普通通关仍会给出常规奖励。未参与的队员无法获得合作剧情进度。若想独自完成，选择第二个答复，按剧情提示到区域 71 向接班人交付三件物品 101。两条路线的选择和奖励互斥。
+
+规则加载时 `dungeon.coop` 引用的副本必须定义合作点，也会像 `dungeon.clear` 一样检查剧情和副本之间的循环解锁。

@@ -40,10 +40,46 @@ bool decimal(std::string_view value) {
            value.find_first_not_of("0123456789") == std::string_view::npos;
 }
 
+// Only DNS labels and canonical IPv4 literals are valid. In particular,
+// no scheme, port, user info, path, trailing dot or embedded control byte
+// may change how the underlying HTTP library interprets the authority.
+bool valid_host(std::string_view host) {
+    if (host.empty() || host.size() > 253 || host.back() == '.') return false;
+    const bool numeric = host.find_first_not_of("0123456789.") == host.npos;
+    int labels = 0;
+    while (!host.empty()) {
+        const auto end = host.find('.');
+        const auto label = host.substr(0, end);
+        if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return false;
+        if (numeric) {
+            int octet{};
+            if ((label.size() > 1 && label.front() == '0') || label.size() > 3 ||
+                std::from_chars(label.data(), label.data() + label.size(), octet).ec != std::errc{} || octet > 255)
+                return false;
+        } else {
+            for (char c : label) {
+                if ((c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-')
+                    return false;
+            }
+        }
+        ++labels;
+        if (end == host.npos) break;
+        host.remove_prefix(end + 1);
+    }
+    return !numeric || labels == 4;
+}
+
 class Endpoint {
     httplib::Client client_;
 public:
-    explicit Endpoint(int port) : client_(loopback, port) {
+    Endpoint(const std::string& host, int port, const Tls& tls) :
+        client_((tls.enabled ? "https://" : "http://") + host + ":" + std::to_string(port)) {
+        require(client_.is_valid(), "INVALID_ENDPOINT");
+        if (tls.enabled) {
+            client_.enable_server_certificate_verification(true);
+            client_.enable_server_hostname_verification(true);
+            if (!tls.ca_file.empty()) client_.set_ca_cert_path(tls.ca_file);
+        }
         client_.set_follow_location(false);
         client_.set_decompress(false);
         client_.set_connection_timeout(2, 0);
@@ -115,17 +151,18 @@ public:
     }
 };
 
-void discover(Endpoint& node, const std::string& edition, std::string_view region, int port, bool need_kcp) {
+void discover(Endpoint& node, const std::string& edition, std::string_view region, const std::string& game_host,
+              int port, bool need_kcp, bool tls) {
     const auto data = node.api("GET", "discovery");
     require(data.at("application") == application && data.at("version") == version &&
-            data.at("transport") == "http" && data.at("authorization") == "local-bearer", "INCOMPATIBLE_NODE");
+            data.at("transport") == (tls ? "https" : "http") && data.at("authorization") == "local-bearer", "INCOMPATIBLE_NODE");
     require(!need_kcp || data.at("kcpLoopback") == true, "KCP_UNAVAILABLE");
     const auto& editions = data.at("editions");
     require(editions.contains(edition) && editions.at(edition).is_array(), "REGION_UNAVAILABLE");
     bool matched = false;
     for (const auto& entry : editions.at(edition)) {
         if (entry.at("name") != std::string(region)) continue;
-        require(!matched && entry.at("address") == loopback && entry.at("port").is_number_integer() &&
+        require(!matched && entry.at("address") == game_host && entry.at("port").is_number_integer() &&
                 entry.at("port") == port, "REGION_MISMATCH");
         matched = true;
     }
@@ -216,16 +253,22 @@ struct Handshake {
 };
 Json session(std::string_view edition, std::string_view region, std::string_view host,
              int dispatch_port, int game_port, std::string_view username,
-             std::string_view password, bool local_kcp, const detail::Console* console) {
+             std::string_view password, bool local_kcp, const Tls& tls, const detail::Console* console) {
     const char* stage = "input";
     const char* error = nullptr;
-    Json result{{"ok", false}, {"application", application}, {"transport", local_kcp ? "kcp" : "http"}};
+    Json result{{"ok", false}, {"application", application}, {"transport", tls.enabled ? "https" : local_kcp ? "kcp" : "http"}};
     if (console) result["event"] = "session";
     std::optional<Endpoint> dispatch, game;
     std::string token;
     bool attempted = false;
     try {
-        require(host == loopback, "LOOPBACK_REQUIRED");
+        const auto game_host = tls.game_host.empty() ? std::string(host) : tls.game_host;
+        if (tls.enabled) {
+            require(!local_kcp && tls.ca_file.find('\0') == std::string::npos, "INVALID_TRANSPORT");
+            require(valid_host(host) && valid_host(game_host), "INVALID_HOST");
+        } else {
+            require(host == loopback && tls.game_host.empty() && tls.ca_file.empty(), "LOOPBACK_REQUIRED");
+        }
         require(dispatch_port >= 1 && dispatch_port <= 65535 && game_port >= 1 && game_port <= 65535,
                 "INVALID_PORT");
         require((edition == "CN" || edition == "OS") && !region.empty() && region.size() <= 128,
@@ -233,11 +276,11 @@ Json session(std::string_view edition, std::string_view region, std::string_view
         require(!username.empty() && username.size() <= 64 && !password.empty() && password.size() <= 1024,
                 "INVALID_CREDENTIALS");
         result["edition"] = edition;
-        dispatch.emplace(dispatch_port);
-        game.emplace(game_port);
+        dispatch.emplace(std::string(host), dispatch_port, tls);
+        game.emplace(game_host, game_port, tls);
         stage = "discovery";
-        discover(*dispatch, std::string(edition), region, game_port, false);
-        discover(*game, std::string(edition), region, game_port, local_kcp);
+        discover(*dispatch, std::string(edition), region, game_host, game_port, false, tls.enabled);
+        discover(*game, std::string(edition), region, game_host, game_port, local_kcp, tls.enabled);
 
         stage = "login";
         const auto user = dispatch->api("POST", "login", {}, {{"username", username}, {"password", password}});
@@ -318,14 +361,15 @@ Json session(std::string_view edition, std::string_view region, std::string_view
 
 Json probe(std::string_view edition, std::string_view region, std::string_view host,
            int dispatch_port, int game_port, std::string_view username,
-           std::string_view password, bool local_kcp) {
-    return session(edition, region, host, dispatch_port, game_port, username, password, local_kcp, nullptr);
+           std::string_view password, bool local_kcp, const Tls& tls) {
+    return session(edition, region, host, dispatch_port, game_port, username, password, local_kcp, tls, nullptr);
 }
 
 Json play(std::string_view edition, std::string_view region, std::string_view host,
           int dispatch_port, int game_port, std::string_view username,
-          std::string_view password, bool local_kcp, std::istream& input, const EventSink& emit) {
+          std::string_view password, bool local_kcp, std::istream& input, const EventSink& emit,
+          const Tls& tls) {
     const detail::Console console{input, emit};
-    return session(edition, region, host, dispatch_port, game_port, username, password, local_kcp, &console);
+    return session(edition, region, host, dispatch_port, game_port, username, password, local_kcp, tls, &console);
 }
 } // namespace io::xiaohua::client

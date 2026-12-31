@@ -13,7 +13,7 @@
     RATE_LIMITED: "尝试过于频繁，请稍后再试。", SERVER_FULL: "在线人数已达上限。",
     CONFLICT: "存档已在其他位置更新。请刷新核对，未自动重试。", UNAVAILABLE: "服务暂时不可用，请稍后刷新。",
     INVALID_TEXT: "请检查输入内容。", EMPTY_TEXT: "请填写有效文字。", TEXT_TOO_LONG: "输入内容太长。",
-    DAILY_ALREADY_CLAIMED: "今天的奖励已经领取。", LIMIT_REACHED: "已达本期购买上限。",
+    DAILY_ALREADY_CLAIMED: "今天的奖励已经领取。", LIMIT_REACHED: "已达到本期上限。",
     INSUFFICIENT_ITEMS: "所需材料不足。", INVENTORY_FULL: "背包已满，请先整理背包。",
     STACK_LIMIT: "本次操作会超过物品堆叠上限。", PREREQUISITE_NOT_MET: "前置条件尚未完成。",
     REWARD_NOT_READY: "奖励尚未开放。", MAIL_EXPIRED: "这封邮件已过期。",
@@ -64,7 +64,7 @@
     BATTLE_IN_PROGRESS: "请先结束正在进行的战斗或试炼。", NO_ACTIVE_FIELD: "当前没有进行中的遭遇，请刷新。",
     FIELD_IN_PROGRESS: "请先前往冒险中的实时遭遇，结束当前战斗。",
     FIELD_MOVE_COOLDOWN: "请稍后再移动。", INVALID_FIELD_STEP: "无法移动到该格，请重新选择方向。",
-    NO_FIELD_TARGET: "目标超出射程或被障碍遮挡，请先移动。", FIELD_SKILL_COOLDOWN: "技能仍在冷却。",
+    NO_FIELD_TARGET: "目标不在射程或瞄准范围内，或有障碍遮挡。", FIELD_SKILL_COOLDOWN: "技能仍在冷却。",
     FULL_HEALTH: "生命值已满。", CLOCK_ROLLBACK: "服务器时钟发生变化，请稍后再试。",
     SUPPLIES_DISABLED: "本服暂未开放烹饪。", UNKNOWN_MEAL: "该补给已停用。", UNKNOWN_COOK_RECIPE: "该食谱已停用。",
     COOK_RECIPE_LOCKED: "请先掌握前置食谱。", COOK_MASTERY_REQUIRED: "掌握食谱后才能批量烹饪。",
@@ -82,7 +82,7 @@
     CONNECTION_REQUIRED: "连接已失效，请重新连接。", SCENE_NOT_READY: "进场尚未完成，请重新连接。",
     CONNECTION_IN_USE: "已有其他分区的连接。", REGION_UNAVAILABLE: "该地区暂时不可用。",
     UNKNOWN_EDITION: "分区已调整，请重新选择。", CLIENT_VERSION_MISMATCH: "服务版本已变更，请重新加载。",
-    WRONG_SCENE: "请先进入建设项目所在场景。", SCENE_NOT_VISITED: "请先到访该场景。",
+    WRONG_SCENE: "请先进入目标所在场景。", SCENE_NOT_VISITED: "请先到访该场景。",
     CIVIC_OVERPAY: "不能超出本阶段所需数量。", CIVIC_COMPLETE: "全部建设阶段已完成。",
     UNKNOWN_CIVIC_CITY: "当前场景未开放建设。", UNKNOWN_CIVIC_REWARD: "奖励配置已变化，请刷新后查看。",
     REVIVE_UNAVAILABLE: "本关暂时无法复活。", REVIVE_EXHAUSTED: "本次副本的复活次数已用完。",
@@ -97,7 +97,53 @@
     NO_LOCK_POLICY: "请先启用锁定策略。", NO_LOCK_MATCH: "当前没有需要锁定的装备。",
     INVALID_LOCK_OPTION: "该锁定策略不可用。", INVALID_LOCK_FILTER: "请检查槽位筛选。",
     INVALID_LOCK_SCHEME: "请检查套装与主属性条件。", UNKNOWN_GEAR_SET: "套装已变化，请刷新后查看。",
-    UNKNOWN_LOCK_SCHEME: "没有找到指定规则。", GEAR_PREFERENCES_FULL: "装备偏好记录已满。"
+    UNKNOWN_LOCK_SCHEME: "没有找到指定规则。", GEAR_PREFERENCES_FULL: "装备偏好记录已满。",
+    INCOMPATIBLE_PROGRESSION: "存档与当前成长规则不一致，请联系管理员。", LEVEL_LIMIT: "已达到当前等级上限。",
+    PROMOTION_LOCKED: "尚未满足突破条件。", PROMOTION_LIMIT: "已达到最高突破阶段。",
+    UNKNOWN_EXP_MATERIAL: "经验材料已变更，请刷新后查看。", PROGRESSION_DISABLED: "本服暂未开放成长。",
+    INVALID_TARGET_LEVEL: "目标等级应高于当前等级且在突破上限内。", TARGET_LEVEL_DISABLED: "本服暂未配置按目标等级升级。",
+    EXP_OVERFLOW: "经验超出范围，请减少材料数量。",
+    FACILITY_OCCUPIED: "请先到探索地图站起或离车。", UNKNOWN_FACILITY: "当前设施已变更，请刷新。",
+    CHAIR_RESERVED: "已有预约，请先入座或取消。", CHAIR_EXPIRED: "座位预约已到期，请重新预约。",
+    CHAIR_NOT_RESERVED: "请先预约座位。", TREE_COOLDOWN: "树木正在恢复，稍后可再次采集。",
+    VEHICLE_EXISTS: "请先收回已有轨车。", UNKNOWN_VEHICLE: "轨车已变更，请刷新。",
+    STALE_VEHICLE: "轨车线路已变更，请收回后重新召唤。", NOT_ABOARD: "请先登车。",
+    SAME_STATION: "请选择其他站点。", VEHICLE_COOLDOWN: "请等待轨车再次发车。",
+    HOME_REQUIRED: "请先进入家园。", HOME_EDIT_ACTIVE: "请先结束庭院编辑。",
+    UNKNOWN_RESIDENT_EVENT: "当前邀约已变更，请刷新。", UNKNOWN_RESIDENT_TALK: "该对话已变更，请刷新。",
+    RESIDENT_EVENT_ACTIVE: "请先完成或取消当前邀约。", RESIDENT_EVENT_EXPIRED: "邀约已到期，请重新邀请伙伴。",
+    RESIDENT_EVENT_REQUIRED: "请先邀请伙伴。", RESIDENT_EVENT_LOCKED: "请先领取前置邀约奖励。",
+    RESIDENT_REWARD_PENDING: "请先领取邀约奖励。", RESIDENT_REWARD_REQUIRED: "邀约尚未完成。",
+    RESIDENT_TALK_REQUIRED: "请先选择对话。", RESIDENT_TALK_SELECTED: "已选择对话，请完成或取消邀约。",
+    RESIDENT_ALREADY_TALKED: "今天已交谈。", RESIDENT_FURNITURE_REQUIRED: "家具位置已变，请取消邀约并重新邀请。",
+    RESIDENT_AVATAR_MISMATCH: "伙伴与邀约不匹配，请刷新。", RESIDENT_STORE_FULL: "请先收取暂存的好感经验。",
+    NO_RESIDENT_EXP: "尚未累积好感经验。", FRIENDSHIP_LEVEL_REQUIRED: "好感等级不足。",
+    COOP_UNAVAILABLE: "当前副本没有协作点。", COOP_POINT_MISMATCH: "协作点不匹配，请同步房间。",
+    COOP_ALREADY_STARTED: "协作点已经激活。", COOP_NOT_STARTED: "请先激活协作点。",
+    HANDOFF_USED: "本次交接机会已使用。", HANDOFF_PENDING: "接手后不可再次交接。",
+    TARGET_NOT_IN_ROOM: "对方已离开房间。", TARGET_DOWN: "倒地队员无法行动。",
+    TARGET_NOT_DOWN: "队友尚未倒地。", RESCUE_EXHAUSTED: "队伍救援次数已用完。",
+    ALREADY_FOCUSED: "已经瞄准，请调整方向。", NOT_FOCUSED: "请先瞄准。", INVALID_FOCUS: "请选择瞄准方向。",
+    DIRECTION_REQUIRED: "请先选择瞄准方向。", CARDINAL_DIRECTION_REQUIRED: "请沿水平或竖直方向瞄准。",
+    PROJECTILE_IN_FLIGHT: "上一发投射物仍在飞行。", ABILITY_NOT_EQUIPPED: "请先装配这个技能。",
+    ABILITIES_ALREADY_BOUND: "已经装配，请更换技能。", ABILITIES_NOT_BOUND: "请先装配技能。",
+    REBIND_COOLDOWN: "请稍后再更换技能。", UNCHANGED_ABILITIES: "当前技能未变化。",
+    UNKNOWN_FIELD_SKILL: "该技能不可用。", INVALID_FIELD_TARGET: "请选择有效目标。", DUPLICATE_ABILITY: "不可重复装配。",
+    WATER_ACTIVE: "请先在冒险页游出水域。", WATER_CROSSING: "路线穿过水域，请分步移动或绕行。",
+    NOT_IN_WATER: "已离开水域，请刷新。", DROWN_REQUIRED: "涉水时间已到，请先结算落水。",
+    DROWN_TOO_EARLY: "仍可游向安全点。", AVATAR_DOWN: "角色已倒地，请先到冒险页复活。",
+    AVATAR_NOT_DOWN: "角色没有倒地。", ANIMATION_REQUIRED: "请先确认倒地。",
+    ANIMATION_CONFIRMED: "已确认倒地。", REVIVE_NOT_READY: "还未到复活时间。",
+    UNKNOWN_JUMP_POINT: "该入口已变更。", UNKNOWN_GROUP_TRIGGER: "快捷交互已变更。",
+    WAYPOINT_REGION_REQUIRED: "未找到传送点区域记录。", WAYPOINT_REGION_INSIDE: "请先离开传送点区域。",
+    UNKNOWN_TRIAL: "该试炼已变更，请刷新。", TRIAL_CLOSED: "当前不在开放时间内。",
+    TRIAL_LOCKED: "请先完成前置试炼。", TRIAL_IN_PROGRESS: "请先在冒险页完成角色试炼。",
+    TRIAL_LIMIT: "今日已达到试炼次数上限。", TRIAL_CLAIM_REQUIRED: "请先领取待领的试炼奖励。",
+    TRIAL_SKILL_LOCKED: "当前角色不能使用此技能。", NO_ACTIVE_TRIAL: "试炼已结束，请刷新。",
+    TRIAL_REWARD_NOT_READY: "尚未获得试炼奖励。", TRIAL_ENTRY_MISMATCH: "角色试炼已变更，请刷新。",
+    OBJECTIVE_NOT_ACTIVE: "对应任务或阶段已结束，请刷新。", OBJECTIVE_TYPE_MISMATCH: "任务条件已变化，请刷新。",
+    OBJECTIVE_STAGE_MISMATCH: "任务阶段已变化，请刷新。", OBJECTIVE_CREDIT_REQUIRED: "已记录进度不足，请减少提交数量。",
+    TOO_MANY_ACTIVE_OBJECTIVES: "请先完成一个分阶段任务。", AMBIGUOUS_WATCHER: "当前目标对应多个任务，请联系管理员。"
   };
   let token = "", etag = "", page = "overview", busy = false, toast;
   let player, catalog, contacts, chat, queueTimer, clockTimer, trainedAvatar = "", cookingAvatar = "";
@@ -226,7 +272,7 @@
     composing = false;
     roomTag = "";
     roomCursor = pollDelay = 0;
-    if (token) $("username").value = "";
+    $("username").value = "";
     token = etag = "";
     player = catalog = contacts = chat = null;
     finder = null;
@@ -389,6 +435,127 @@
     return guide;
   }
 
+  function growthMeter(level, exp, curve, caption) {
+    const required = curve[level - 1];
+    if (!required) return text("等级 " + level + " · 已达最高等级");
+    const bar = make("progress");
+    bar.max = required;
+    bar.value = Math.min(exp, required);
+    bar.setAttribute("aria-label", caption);
+    return div("", text("等级 " + level + " · 经验 " + exp + " / " + required), bar);
+  }
+
+  function playerGrowth(profile) {
+    const config = catalog.progression?.player;
+    const earned = entries(profile.levelRewards).filter(([, reward]) => reward.pendingRewards);
+    if (!config && !earned.length) return null;
+    const pane = panel("玩家成长");
+    if (config) {
+      pane.append(growthMeter(profile.level, profile.exp || 0, config.exp, "玩家经验"));
+      if (entries(config.experienceEvents).length) {
+        const signals = {"daily.claim": "领取每日奖励", "quest.claim": "领取任务奖励",
+          "combat.win": "战胜关卡", "dungeon.clear": "通关副本", "field.clear": "完成实时遭遇"};
+        const details = make("details", "route-planner", make("summary", "", "经验来源"));
+        for (const [key, event] of entries(config.experienceEvents)) {
+          const title = signals[event.signal] || "达成目标";
+          const id = event.signal === "daily.claim" ? "" : " #" + event.id;
+          const limit = event.dailyLimit ? " · 每天最多 " + event.dailyLimit + " 次" : "";
+          details.append(text(title + id + " · 经验 +" + config.sources[key] + limit));
+        }
+        pane.append(details);
+      }
+    }
+    if (earned.length) list(pane, earned, ([level, reward]) =>
+      row(info("等级 " + level + " 奖励", items(reward.pendingRewards)), button("领取等级奖励 #" + level, () =>
+        change("player.level.claim", {level: +level}, "等级奖励已领取"))));
+    return pane;
+  }
+
+  function groupRewards(state) {
+    const config = catalog.world?.achievementGroups || {};
+    const saved = state.world?.achievementGroups || {};
+    const ids = [...new Set([...Object.keys(config), ...Object.keys(saved)])];
+    if (!ids.length) return null;
+    return list(panel("成就组"), ids, id => {
+      const record = saved[id], group = config[id];
+      const needed = (group?.requires || []).filter(key => state.world?.achievements?.[key]?.completedAt == null);
+      const detail = info(group?.name || "成就组 #" + id, items(record?.pendingRewards || group?.rewards));
+      if (record?.claimedAt != null) return row(detail, tag("已领取"));
+      if (record?.pendingRewards) return row(detail, button("领取成就组 #" + id, () =>
+        change("achievement.group.claim", {groupId: +id}, "成就组奖励已领取")));
+      if (needed.length) detail.append(small("待完成　" + needed.map(key => "#" + key).join("、")));
+      return row(detail, tag("进行中"));
+    });
+  }
+
+  function avatarGrowth(state) {
+    const config = catalog.progression?.avatar, roster = entries(state.world?.avatars);
+    if (!config || !roster.length) return null;
+    const choices = roster.map(([id, avatar]) => [id, "角色 #" + id + " · 等级 " + (avatar.level || 1)]);
+    const pick = adventurePicker("growthAvatar", "成长角色", choices);
+    const avatarId = +pick.value, avatar = state.world.avatars[avatarId];
+    const level = avatar.level || 1, rank = avatar.promoteLevel || 0;
+    const step = config.promotions?.[rank], limit = step?.level || config.exp.length + 1;
+    const body = div("stack", label("成长角色", pick),
+      growthMeter(level, avatar.exp || 0, config.exp, "角色经验"),
+      small("突破 " + rank + " 阶 · 当前等级上限 " + limit));
+    const pane = panel("角色成长", body);
+    const proposal = div("");
+    const reset = () => proposal.replaceChildren();
+    body.addEventListener("input", reset);
+    const preview = (action, name, read) => button("预览" + name, async () => {
+      const args = read(), version = etag;
+      if (!args) return;
+      const valid = () => proposal.isConnected && etag === version && JSON.stringify(args) === JSON.stringify(read());
+      const reply = await request("/api/v1/actions/preview", "POST", {action, args}, version);
+      if (!valid()) return;
+      if (!reply.data.preview || reply.data.version !== player.version) throw new Error("Invalid preview");
+      const after = reply.data.state, target = after.world.avatars[avatarId];
+      const costs = entries(state.inventory).map(([key, n]) => [key, n - (after.inventory[key] || 0)])
+        .filter(([, count]) => count > 0);
+      const value = "等级 " + level + " → " + target.level + " · 突破 " + rank + " → " +
+        (target.promoteLevel || 0) + " · 经验余额 " + (target.exp || 0);
+      const confirm = button("确认" + name, () => {
+        if (!valid()) return reset();
+        return change(action, args, "角色成长已更新");
+      }, "primary");
+      proposal.replaceChildren(div("proposal", make("strong", "", "角色 #" + avatarId + " · " + name + "预览"),
+        text(value), text("消耗 " + (items(Object.fromEntries(costs)) || "无")),
+        div("tools", confirm, button("取消成长预览", reset, "quiet"))));
+    });
+    if (level > limit || rank > (config.promotions?.length || 0)) {
+      body.append(hint(failures.INCOMPATIBLE_PROGRESSION));
+    } else if (level === limit && step) {
+      body.append(text("突破消耗 " + items(step.cost)));
+      if (state.profile.level < step.minPlayerLevel) body.append(tag("玩家等级 " + step.minPlayerLevel + " 开放"));
+      else body.append(preview("avatar.promote", "突破", () => ({avatarId})));
+    } else if (level < limit) {
+      if (config.targetMaterial) {
+        const target = integerField("目标等级", level + 1, level + 1, limit);
+        body.append(row(info("按目标等级升级", "自动使用材料 #" + config.targetMaterial + " · 持有 " +
+          (state.inventory[config.targetMaterial] || 0)), label("目标等级", target),
+          preview("avatar.advance", "升级", () =>
+            target.reportValidity() ? {avatarId, targetLevel: target.valueAsNumber} : null)));
+      }
+      const choices = entries(config.materials).map(([id, mat]) =>
+        [id, "#" + id + " · 每件经验 +" + mat.exp + " · 持有 " + (state.inventory[id] || 0)]);
+      if (choices.length) {
+        const material = select("经验材料", choices);
+        const count = integerField("材料数量", 1, 1, 2147483647);
+        const controls = div("stack", div("grid", label("经验材料", material), label("材料数量", count)),
+          preview("avatar.upgrade", "材料升级", () => {
+            if (!count.reportValidity()) return null;
+            return {avatarId, items: {[material.value]: count.valueAsNumber}};
+          }));
+        const manual = make("details", "route-planner", make("summary", "", "手动选择升级材料"), controls);
+        manual.open = !config.targetMaterial;
+        body.append(manual);
+      }
+    }
+    body.append(proposal);
+    return pane;
+  }
+
   function overview(state) {
     const p = state.profile;
     const profile = make("section", "panel hero", icon("team"), small("UID " + player.uid + "    /    Lv. " + p.level),
@@ -425,6 +592,8 @@
       !("activeAvatarId" in world) && !("startedAt" in saved) && !("avatarId" in saved);
     if (fresh && entries(starters).length) content.push(starterSetup(state, starters));
     content.push(stats);
+    const growth = playerGrowth(p);
+    if (growth) content.push(growth);
     if (hasAvatars && (tutorials.length || entries(starters).length)) content.push(playerGuide(state, tutorials));
     content.push(div("grid", todo, edit));
     return content;
@@ -437,10 +606,34 @@
     const bag = panel("背包    " + entries(state.inventory).length + " / " + econ.slots, grid);
     function offers(key, title, verb, action) {
       return list(panel(title), entries(econ[key]), ([id, definition]) => {
-        const limit = definition.limit ? " · 限 " + definition.limit + " 份" : "";
-        const details = info(items(definition.items), "消耗 " + items(definition.cost) + limit);
-        details.prepend(small((key === "shop" ? "商品 " : "配方 ") + id));
-        return row(details, button(verb, () => change(action, {id: Number(id), count: 1}, verb + "成功")));
+        const title = (key === "shop" ? "商品 " : "配方 ") + id;
+        const old = state[key]?.[id];
+        const shifted = new Date((now() + 14400) * 1000);
+        const day = Math.floor(shifted.getTime() / 86400000);
+        const period = {never: 0, daily: day, weekly: Math.floor((day + 3) / 7),
+          monthly: (shifted.getUTCFullYear() - 1970) * 12 + shifted.getUTCMonth()};
+        const used = old?.period === period[definition.refresh || "never"] ? old.count : 0;
+        const limit = definition.limit ? Math.max(0, definition.limit - used) : 10000;
+        const count = integerField(title + " 的份数", 1, 1, Math.min(10000, limit));
+        const quantity = (bundle, n) => items(Object.fromEntries(entries(bundle).map(([id, units]) => [id, units * n])));
+        const details = info("", "");
+        const output = details.firstElementChild, cost = details.lastElementChild;
+        details.prepend(small(title + (definition.limit ? " · 剩余 " + limit + " / " + definition.limit + " 份" : "")));
+        const update = () => {
+          const n = count.validity.valid ? count.valueAsNumber : 1;
+          output.textContent = quantity(definition.items, n);
+          cost.textContent = "消耗 " + quantity(definition.cost, n);
+        };
+        count.addEventListener("input", update);
+        update();
+        if (!limit) return row(details, tag("已达上限"));
+        return row(details, label("份数", count), button(verb, () => {
+          if (!count.reportValidity()) return;
+          const n = count.valueAsNumber;
+          if (n > 1 && !confirm("消耗 " + quantity(definition.cost, n) + " " + verb + " " + n + " 份，获得 " +
+              quantity(definition.items, n) + " 吗？")) return;
+          return change(action, {id: Number(id), count: n}, verb + "成功");
+        }));
       }, "本服暂未配置" + title + "。");
     }
     const result = [bag, div("grid", offers("shop", "商店", "购买", "shop.buy"), offers("recipes", "合成", "合成", "craft"))];
@@ -599,6 +792,48 @@
     return work;
   }
 
+  function objectiveCard(state, id, record) {
+    const definition = catalog.world?.quests?.[id];
+    const stage = record.stages[record.stage - 1];
+    const title = definition?.title || "任务 #" + id;
+    const pane = panel(title + " · 第 " + record.stage + " / " + record.stages.length + " 阶段");
+    pane.id = "objective-" + id;
+    pane.tabIndex = -1;
+    if (stage) {
+      pane.append(make("h3", "", stage.title), text("按目标完成操作后，可分次提交已记录的进度。完成本阶段所有目标后自动推进。"));
+      for (const [key, goal] of entries(stage.goals)) {
+        const progress = record.progress?.[key] || {};
+        const submitted = progress.submitted || 0;
+        const pending = Math.max(0, Math.min(goal.target - submitted, progress.pending || 0));
+        const detail = info("#" + key + " · " + goal.text,
+          "已提交 " + submitted + " / " + goal.target + " · 可提交 " + pending);
+        const meter = make("progress");
+        meter.max = goal.target;
+        meter.value = submitted;
+        meter.setAttribute("aria-label", "目标 #" + key + " 已提交进度");
+        detail.append(meter);
+        const controls = [];
+        if (pending) {
+          const batch = Math.min(10000, pending);
+          const count = integerField("目标 #" + key + " 提交数量", batch, 1, batch);
+          controls.push(label("数量", count), button("提交目标 #" + key, () => {
+            if (!count.reportValidity()) return;
+            return explore("objective.submit", {watcherId: +key, count: count.valueAsNumber,
+              stage: record.stage, type: goal.type}, "目标进度已提交", pane.id);
+          }, "primary"));
+        }
+        if (submitted >= goal.target) controls.push(tag("已完成"));
+        else if (submitted + pending < goal.target) controls.push(storyGuide(goal, state));
+        pane.append(row(detail, ...controls));
+      }
+    } else pane.append(hint("当前阶段信息缺失，请刷新后查看。"));
+    pane.append(button("放弃任务 #" + id, () => {
+      if (confirm("确定放弃「" + title + "」吗？可重新接取，但进度会清空，也不会退回已消耗的物品。"))
+        return change("objective.cancel", {questId: +id}, "任务已放弃，可重新接取");
+    }, "danger"));
+    return pane;
+  }
+
   function goals(state) {
     function group(key, type, title) {
       const quests = key === "quests";
@@ -606,8 +841,15 @@
         const progress = state.world?.[key]?.[id];
         const current = progress?.progress || 0;
         const target = progress?.target || def.target;
-        const desc = info((quests ? "任务 #" : "成就 #") + id + " · " + current + " / " + target,
-          items(progress?.pendingRewards || def.rewards) || "无物品奖励");
+        const name = (quests ? "任务 #" : "成就 #") + id + (def.title ? " · " + def.title : "");
+        const desc = info(name + " · " + current + " / " + target, items(progress?.pendingRewards || def.rewards) || "无物品奖励");
+        if (def.text) desc.lastElementChild.before(text(def.text));
+        const missing = (def.requires || []).filter(k => state.world?.[key]?.[k]?.completedAt == null)
+          .map(k => (quests ? "任务 #" : "成就 #") + k);
+        for (const k of def.requiresQuests || []) {
+          if (state.world?.quests?.[k]?.completedAt == null) missing.push("任务 #" + k);
+        }
+        if (!progress?.completedAt && missing.length) desc.append(small("请先完成" + missing.join("、")));
         const meter = make("progress");
         meter.max = target;
         meter.value = current;
@@ -617,12 +859,19 @@
         let control;
         if (progress?.claimedAt) control = tag("已领取");
         else if (progress?.completedAt) control = button("领取奖励", () => change(type + ".claim", args, "奖励已领取"));
+        else if (quests && state.objectives?.[id]) control = button("查看阶段 #" + id, () => adventureFocus("objective-" + id));
+        else if (missing.length) control = tag("未解锁");
         else if (!progress && quests) control = button("接取", () => change("quest.accept", args, "已接取任务"));
         else control = tag("进行中");
-        return row(desc, control);
+        const card = row(desc, control);
+        card.id = type + "-card-" + id;
+        return card;
       }, "暂无" + title + "。");
     }
     const result = [div("grid", group("quests", "quest", "任务列表"), group("achievements", "achievement", "成就"))];
+    for (const [id, record] of entries(state.objectives)) result.push(objectiveCard(state, id, record));
+    const groups = groupRewards(state);
+    if (groups) result.push(groups);
     const board = investigation(state);
     const monsters = entries(catalog.investigation?.monsters);
     if (board) result.push(board);
@@ -731,6 +980,12 @@
   function storyGuide(stage, state, fallback = "完成目标后，故事将自动推进。") {
     const id = String(stage.id);
     const scenes = catalog.scenes || {};
+    if (stage.signal === "story.claim") return button("查看故事", () => navigateAdventure({mode: "map", story: id}));
+    if (stage.signal === "field.clear") return button("前往实时遭遇", () => navigateAdventure({mode: "field", field: id}));
+    if (stage.signal === "waypoint.teleport") {
+      const scene = entries(catalog.world?.scenes).find(([, def]) => def.points?.[id])?.[0];
+      if (scene) return button("查看传送点", () => navigateAdventure({mode: "map", scene, waypoint: id, routing: true}));
+    }
     if (stage.signal === "tower.clear") {
       return button("前往试炼塔", () => navigateAdventure({mode: "tower", floor: id}));
     }
@@ -756,7 +1011,7 @@
       return button("查看地图", () => navigateAdventure({mode: "map"}));
     }
     const dest = {"daily.claim": "overview", "achievement.claim": "goals", "quest.claim": "goals",
-      "shop.buy": "inventory", "item.use": "inventory", craft: "inventory", "dungeon.clear": "dungeons"}[stage.signal];
+      "shop.buy": "inventory", "item.use": "inventory", craft: "inventory", "dungeon.clear": "dungeons", "dungeon.coop": "dungeons"}[stage.signal];
     return names[dest] ? button("前往" + names[dest], () => {
       if (dest === "dungeons") journey.dungeon = id;
       return open(dest);
@@ -853,7 +1108,78 @@
     return book;
   }
 
+  function trials(state) {
+    const definitions = catalog.trials || {}, saved = state.trials || {};
+    const trial = saved.active;
+    const pane = div("stack");
+    const skillName = name => skills[name]?.[0] || name;
+    const outcome = {win: "试炼成功", objective: "未完成技能目标", defeat: "试炼失败", retreat: "已退出试炼", timeout: "试炼超时"};
+    if (trial) {
+      const progress = info(trial.avatarName + " · 试用角色 #" + trial.avatarId,
+        trial.requiredSkill ? "至少使用一次" + skillName(trial.requiredSkill) + " · 已使用 " +
+          (trial.usedSkills?.[trial.requiredSkill] || 0) + " 次" : "在限时内战胜全部敌人。");
+      const timer = tag("");
+      const summary = panel(trial.name, row(progress, timer));
+      const fight = fightPanel(trial.fight, "角色试炼", "trials");
+      const expire = button("结算超时", () => explore("trials.exit", {}, "本次试炼已结束"));
+      summary.append(expire);
+      const tick = () => {
+        const left = trial.expiresAt - now();
+        timer.textContent = left > 0 ? "剩余 " + left + " 秒" : "已超时";
+        expire.hidden = left > 0;
+        fight.hidden = left <= 0;
+      };
+      tick();
+      queueTimer = setInterval(tick, 1000);
+      pane.append(summary, fight);
+      return pane;
+    }
+    if (saved.last) {
+      const last = saved.last;
+      const report = div("battle-result", make("h3", "", (outcome[last.result] || "本次试炼已结束") +
+        " · " + (definitions[last.trialId]?.name || "#" + last.trialId)), text("共 " + last.turn + " 回合"));
+      if (last.log?.length) report.append(battleLog(last));
+      pane.append(report);
+    }
+    for (const [id, record] of entries(saved.records)) {
+      if (record.pending) pane.append(row(info("试炼 #" + id + " · 待领取", items(record.pending.rewards)),
+        button("领取试炼奖励 #" + id, () => explore("trials.claim", {trialId: +id}, "试炼奖励已入包"))));
+    }
+    if (!entries(definitions).length) return pane;
+    const nowAt = now(), day = Math.floor((nowAt + 14400) / 86400);
+    const pick = adventurePicker("trial", "选择角色试炼", entries(definitions).map(([id, entry]) => [id, entry.name]));
+    const entry = definitions[pick.value], record = saved.records?.[pick.value];
+    const count = record?.period === day ? record.attempts : 0;
+    const infoBox = panel("角色试炼", div("stack", label("选择角色试炼", pick),
+      info(entry.avatarName + " · 试用等级 " + entry.level, "可用技能 " + entry.skills.map(skillName).join("、")),
+      text("在 " + entry.seconds + " 秒、" + entry.turnLimit + " 回合内获胜" +
+        (entry.requiredSkill ? "，至少使用一次" + skillName(entry.requiredSkill) : "") + "。"),
+      text("今日已挑战 " + count + " / " + entry.dailyLimit + " 次 · 每日奖励 " + items(entry.rewards)),
+      small("本次使用试炼提供的角色。退出也会消耗入场次数。")));
+    if (record?.bestTurns) infoBox.append(small("最佳成绩 " + record.bestTurns + " 回合"));
+    if (record?.rewardPeriod === day && !record.pending) infoBox.append(tag("今日奖励已领取"));
+    if (entry.startAt > nowAt || entry.endAt <= nowAt) infoBox.append(tag("当前未开放"));
+    else if (state.profile.level < (catalog.combat?.encounters?.[entry.encounterId]?.minLevel || 1)) {
+      infoBox.append(tag("玩家等级 " + catalog.combat.encounters[entry.encounterId].minLevel + " 开放"));
+    }
+    else if (record?.pending) infoBox.append(tag("请先领取试炼奖励"));
+    else if (count >= entry.dailyLimit) infoBox.append(tag("今日已达上限"));
+    else if (entry.requiresTrial && !saved.records?.[entry.requiresTrial]?.wins) {
+      const previous = String(entry.requiresTrial);
+      infoBox.append(button("先完成「" + (definitions[previous]?.name || "#" + previous) + "」", () =>
+        navigateAdventure({trial: previous})));
+    } else if (state.combat?.active || state.challenge?.active || state.tower?.active || state.field?.active) {
+      infoBox.append(hint("请先结束当前战斗。"));
+    } else infoBox.append(button("进入角色试炼", () => {
+      journey.actor = journey.target = 0;
+      return explore("trials.enter", {trialId: +pick.value}, "角色试炼已开始");
+    }, "primary"));
+    pane.append(infoBox);
+    return pane;
+  }
+
   function adventure(state) {
+    if (state.hazards?.active) return [waterEmergency(state, state.hazards.active)];
     const book = storyBook(state);
     const modes = [];
     if (entries(catalog.scenes).length) modes.push(["map", "探索地图", "adventure"]);
@@ -864,11 +1190,12 @@
     const content = book ? [book] : [];
     if (catalog.tower?.floors || state.tower) modes.push(["tower", "试炼塔", "star"]);
     if (catalog.challenge?.difficulties || state.challenge) modes.push(["challenge", "连战", "seasons"]);
+    if (entries(catalog.trials).length || state.trials) modes.push(["trials", "角色试炼", "team"]);
     if (catalog.navigation?.secondsPerMinute) modes.push(["clock", "游戏时钟", "team"]);
     if (!modes.length) return book ? content : [hint("本服暂未开放冒险。")];
     if (!modes.some(([id]) => journey.mode === id)) {
       journey.mode = state.field?.active ? "field" : state.combat?.active ? "battle" :
-        state.challenge?.active ? "challenge" : modes[0][0];
+        state.challenge?.active ? "challenge" : state.trials?.active ? "trials" : modes[0][0];
     }
     const selector = div("journey-switch");
     selector.setAttribute("role", "group");
@@ -879,7 +1206,7 @@
       option.setAttribute("aria-pressed", String(journey.mode === mode));
       selector.append(option);
     }
-    const view = {map: sceneMap, battle, field, tower, challenge, clock}[journey.mode](state);
+    const view = {map: sceneMap, battle, field, tower, challenge, trials, clock}[journey.mode](state);
     view.id = "journey-view";
     view.tabIndex = -1;
     view.classList.add("journey-view");
@@ -974,6 +1301,244 @@
       map.append(pin);
     }
     return map;
+  }
+
+  function seated(state) {
+    return state.facilities?.chair?.sitting || state.facilities?.vehicle?.aboard;
+  }
+
+  function sceneFacilities(state, layout, updates) {
+    const cfg = catalog.facilities, active = state.facilities || {};
+    if (!cfg) return null;
+    const {position, sceneId} = state.scene;
+    const here = entries => Object.entries(entries || {}).filter(([, def]) => def.sceneId === sceneId);
+    const chairs = here(cfg.chairs), trees = here(cfg.trees), vehicles = here(cfg.vehicles);
+    const carried = active.vehicle;
+    if (!chairs.length && !trees.length && !vehicles.length && !carried && !active.chair) return null;
+    const box = make("details", "route-planner", make("summary", "", "场景设施与轨车"));
+    box.id = "facilities";
+    box.open = !!$(box.id)?.open || !!seated(state);
+    const submit = (key, args, feedback) => explore("facilities." + key, args, feedback, "facilities");
+    const walk = (name, destination) => {
+      const goal = nextPoint(layout, position, destination);
+      const step = button("靠近" + name, () => explore("scene.move", {position: goal}, "已向设施移动", "facilities"), "quiet");
+      step.disabled = !goal || !!seated(state);
+      return step;
+    };
+    const at = def => "坐标 " + def.position.join(" / ") + " · 交互范围 " + def.range;
+    if (!state.world?.activeAvatarId) box.append(small("请先在队伍中选择出战角色，再预约或乘车。"));
+    if (seated(state)) box.append(small("站起或离车后才可步行或战斗。"));
+    const chair = active.chair;
+    if (chair) {
+      const args = {chairId: chair.chairId};
+      const note = info(cfg.chairs?.[chair.chairId]?.name || "座位 #" + chair.chairId, "已入座 · 朝向 " + chair.direction + "°");
+      const stand = button(chair.sitting ? "站起" : "取消预约", () =>
+        submit("stand", args, chair.sitting ? "已站起" : "已取消预约"));
+      const controls = row(note, stand);
+      if (!chair.sitting) {
+        const sit = button("入座", () => submit("sit", args, "已入座"), "primary");
+        controls.lastElementChild.prepend(sit);
+        updates.push(() => {
+          const left = chair.expiresAt - now();
+          controls.hidden = left <= 0;
+          note.lastElementChild.textContent = "已预约 · 还剩 " + left + " 秒";
+        });
+      }
+      box.append(controls);
+    }
+    for (const [id, def] of chairs) {
+      const action = distance(position, def.position) > def.range ? walk(def.name, def.position) :
+        button("预约" + def.name, () => submit("reserve", {chairId: +id}, "座位已预约"));
+      const line = row(info(def.name, at(def)), action);
+      if (chair) updates.push(() => { line.hidden = !!chair.sitting || chair.expiresAt > now(); });
+      if (carried?.aboard || !state.world?.activeAvatarId) action.disabled = true;
+      box.append(line);
+    }
+    for (const [id, def] of trees) {
+      const action = button("采集" + def.name, () => submit("harvest", {treeId: +id}, "采集所得已放入背包"));
+      const near = distance(position, def.position) <= def.range;
+      if (near) updates.push(() => {
+        const left = (active.trees?.[id]?.readyAt || 0) - now();
+        action.disabled = left > 0 || !!seated(state);
+        action.textContent = left > 0 ? "还需 " + left + " 秒" : "采集" + def.name;
+      });
+      box.append(row(info(def.name + " · " + items(def.rewards), at(def)), near ? action : walk(def.name, def.position)));
+    }
+    if (!carried) {
+      for (const [id, def] of vehicles) {
+        const stops = def.stations.map((stop, i) => [String(i + 1), stop.name + " · " + stop.position.join(" / ")]);
+        const key = "station" + id;
+        const nearby = def.stations.findIndex(stop => !distance(position, stop.position));
+        if (nearby >= 0 && !journey[key]) journey[key] = String(nearby + 1);
+        const picker = adventurePicker(key, def.name + "起始站", stops);
+        const stationId = +picker.value, stop = def.stations[stationId - 1];
+        const create = button("召唤" + def.name, () => submit("create", {vehicleId: +id, stationId}, "轨车已到站"));
+        create.disabled = !!seated(state);
+        box.append(row(info(def.name, "到站后可召唤轨车"), picker,
+          distance(stop.position, position) ? walk(stop.name, stop.position) : create));
+      }
+    } else {
+      const def = cfg.vehicles?.[carried.vehicleId], args = {entityId: carried.entityId};
+      const stop = def?.stations[carried.stationId - 1];
+      const entry = row(info(def?.name || "轨车 #" + carried.vehicleId,
+        (carried.aboard ? "已登车" : "已停靠") + " · " + (stop?.name || "站点 #" + carried.stationId)),
+        button("收回轨车", () => submit("dismiss", args, "已收回轨车"), "quiet"));
+      const tools = entry.lastElementChild;
+      if (carried.aboard) {
+        tools.prepend(button("离车", () => submit("leave", args, "已离车")));
+        if (def) {
+          const targets = def.stations.map((s, i) => [i + 1, s.name]).filter(([i]) => i !== carried.stationId);
+          const dest = select("轨车目的站", targets);
+          const ride = button("乘车出发", () => submit("ride", {...args, stationId: +dest.value}, "轨车已到达目的站"), "primary");
+          updates.push(() => {
+            const left = (active.rideReadyAt || 0) - now();
+            ride.disabled = left > 0;
+            ride.textContent = left > 0 ? "候车 " + left + " 秒" : "乘车出发";
+          });
+          tools.prepend(dest, ride);
+        }
+      } else if (carried.sceneId === sceneId && stop) {
+        const board = button("登车", () => submit("board", args, "已登车"));
+        board.disabled = !state.world?.activeAvatarId || !!seated(state);
+        tools.prepend(distance(carried.position, position) ? walk(stop.name, carried.position) : board);
+      }
+      box.append(entry);
+    }
+    return box;
+  }
+
+  function exchangeWood(state, updates) {
+    const pane = panel("兑换木材");
+    for (const [id, def] of entries(catalog.facilities.wood)) {
+      const record = state.facilities?.wood?.[id];
+      const amount = integerField("兑换" + def.name + "数量", 1, 1, def.dailyLimit);
+      const status = info(def.name + " · 持有 " + (state.inventory[id] || 0), "");
+      const exchange = button("兑换" + def.name, () => {
+        if (!amount.reportValidity()) return;
+        const count = amount.valueAsNumber;
+        const total = Object.fromEntries(entries(def.cost).map(([item, n]) => [item, n * count]));
+        if (confirm("消耗 " + items(total) + " 兑换 " + def.name + " × " + count + " 吗？"))
+          return change("facilities.exchange", {itemId: +id, count}, "木材已放入背包");
+      });
+      updates.push(() => {
+        const used = record?.period === Math.floor((now() + 14400) / 86400) ? record.used : 0;
+        const left = Math.max(0, def.dailyLimit - used);
+        amount.max = String(left);
+        amount.disabled = exchange.disabled = !left || state.housing.mode !== "view";
+        status.lastElementChild.textContent = "每件消耗 " + items(def.cost) + " · 今日剩余 " + left +
+          (state.housing.mode !== "view" ? " · 结束编辑后可兑换" : "");
+      });
+      pane.append(row(status, label("数量", amount), exchange));
+    }
+    return pane;
+  }
+
+  function waterEmergency(state, active) {
+    const area = catalog.hazards?.water?.[active.waterId];
+    const layout = catalog.scenes?.[active.sceneId], pos = state.scene.position;
+    const danger = active.phase === "water";
+    const pane = panel((area?.name || "水域 #" + active.waterId) + " · " + (danger ? "正在涉水" : "角色已倒地"));
+    pane.id = "journey-view";
+    pane.tabIndex = -1;
+    const countdown = text("");
+    countdown.setAttribute("role", "timer");
+    const meter = make("progress");
+    meter.setAttribute("aria-label", danger ? "剩余涉水时间" : "距离复活");
+    const deadline = danger ? active.deadline : active.reviveAt;
+    meter.max = Math.max(1, deadline - (danger ? active.enteredAt : active.downAt));
+    const tools = div("tools");
+    const rescue = active.revive;
+    const heading = info("角色 #" + active.avatarId + " · 当前位置 " + pos.join(" / "), "安全点 " + rescue.join(" / "));
+    pane.append(div("stack", heading, countdown, meter, tools,
+      small("涉水或倒地时请先返回安全点。切换页面或退出登录不会暂停计时。")));
+    const move = layout ? nextPoint(layout, pos, rescue) : rescue;
+    const swim = button("游向安全点", () => explore("scene.move", {position: move}, "已向安全点移动"), "primary");
+    const drown = button("结算落水", () => explore("hazards.drown", {}, "已记录倒地状态"));
+    const confirmDown = button("确认倒地", () => explore("hazards.animation", {avatarId: active.avatarId}, "已确认倒地"));
+    const revive = button("在安全点复活", () => explore("hazards.revive", {}, "已回到安全点"), "primary");
+    if (danger) {
+      tools.append(swim, drown);
+      if (!area || !pos.every((v, i) => v >= area.min[i] && v <= area.max[i])) {
+        tools.prepend(button("重新检查水域", () => explore("scene.tick", {}, "已更新当前位置的水域状态"), "quiet"));
+      }
+    }
+    else {
+      if (active.animationAt == null) tools.append(confirmDown);
+      tools.append(revive);
+    }
+    const tick = () => {
+      const left = Math.max(0, deadline - now());
+      meter.value = left;
+      if (danger) {
+        countdown.textContent = left ? "还剩 " + left + " 秒，尽快游向安全点。" : "涉水时间已到，请结算落水。";
+        swim.hidden = !left || !move;
+        drown.hidden = !!left;
+      } else {
+        countdown.textContent = (active.animationAt == null ? "先确认倒地。" : "") +
+          (left ? "距离复活还需 " + left + " 秒。" : "已到复活时间。");
+        revive.disabled = left > 0 || active.animationAt == null;
+      }
+    };
+    tick();
+    queueTimer = setInterval(tick, 500);
+    return pane;
+  }
+
+  function hazardGuide(state, layout, updates) {
+    const config = catalog.hazards || {}, region = state.hazards?.region;
+    const scene = state.scene, id = scene.sceneId;
+    const local = table => entries(table).filter(([, def]) => def.sceneId === id);
+    const water = local(config.water), jumps = local(config.jumps), triggers = local(config.triggers);
+    if (!water.length && !jumps.length && !triggers.length && region?.sceneId !== id) return null;
+    const box = make("details", "route-planner", make("summary", "", "涉水提示与便捷交互"));
+    box.id = "hazard-guide";
+    box.open = !!$(box.id)?.open || region?.sceneId === id;
+    if (region?.sceneId === id) {
+      const args = {sceneId: id, pointId: region.pointId};
+      const center = region.position || catalog.world?.scenes?.[id]?.points?.[region.pointId]?.position;
+      const exit = button("结束区域记录", () => explore("hazards.exit", args, "已结束传送点区域记录", box.id));
+      exit.disabled = !center || distance(scene.position, center) <= 2;
+      box.append(row(info("传送点 #" + region.pointId, "离开传送点 2 格范围后，可结束区域记录。"), exit));
+    }
+    for (const [, def] of water) {
+      const goal = def.min.map((v, i) => Math.round((v + def.max[i]) / 2));
+      const step = nextPoint(layout, scene.position, goal);
+      const danger = step && step.every((v, i) => v >= def.min[i] && v <= def.max[i]);
+      const walk = button("靠近" + def.name, () => {
+        if (danger && !confirm("进入「" + def.name + "」后需要在 " + def.seconds + " 秒内游出。确定涉水吗？")) return;
+        return explore("scene.move", {position: step}, "已向水域移动", danger ? "journey-view" : box.id);
+      }, "quiet");
+      walk.disabled = !step || !!seated(state);
+      const desc = info(def.name + " · 涉水上限 " + def.seconds + " 秒", def.min.join(" / ") + " 至 " + def.max.join(" / "));
+      desc.append(small("安全点 " + def.revive.join(" / ") + " · 倒地后 " + def.reviveSeconds + " 秒可复活"));
+      box.append(row(desc, walk));
+    }
+    const add = (def, verb, action, args) => {
+      const entity = layout.entities[def.entityId];
+      if (!entity || entity.storyRole) return;
+      const current = scene.entities?.[def.entityId];
+      const phase = current?.state || entity.initialState;
+      const details = info(verb + " · " + entity.name, "位置 " + entity.position.join(" / "));
+      if (current?.usedAt != null && entity.once) return box.append(row(details, tag("已探索")));
+      const select = button("定位" + verb, () => navigateAdventure({point: "e" + def.entityId}, "pick-point"), "quiet");
+      const launch = button(verb + entity.name, async () => {
+        await explore(action, args, "交互成功");
+        if (entity.destination) navigateAdventure({scene: String(player.state.scene.sceneId), point: ""});
+      });
+      const locked = !unlocked(state, entity) || (entity.requiresState && phase !== entity.requiresState);
+      const far = distance(entity.position, scene.position) > entity.range;
+      const status = small("");
+      details.append(status);
+      updates.push(() => {
+        const wait = (current?.readyAt || 0) - now();
+        launch.disabled = !!locked || far || wait > 0 || !!seated(state);
+        status.textContent = locked ? "请先解锁对应地标。" : far ? "请先靠近。" : wait > 0 ? "还需 " + wait + " 秒" : "";
+      });
+      box.append(row(details, select, launch));
+    };
+    for (const [key, def] of jumps) add(def, "快捷通往", "hazards.jump", {pointId: +key});
+    for (const [source, def] of triggers) add(def, "触发", "hazards.trigger", {source, entityId: def.entityId});
+    return box;
   }
 
   function sceneMap(state) {
@@ -1078,13 +1643,19 @@
       if (role && saved?.spawnedAt != null && !used) {
         side.append(button("移出" + target.name, () => explore("scene.despawn", actor, "剧情目标已移出，可重新召入"), "quiet"));
       }
-      if (meters > 0) {
+      if (meters > 0 && seated(state)) {
+        side.append(small("请在场景设施中站起或离车后再步行。"));
+      } else if (meters > 0) {
         const position = nextPoint(layout, pos, target.position);
         if (position) side.append(button("靠近" + target.name, () =>
           explore("scene.move", {position}, "已移动至 " + position.join(" / ")), canReach && !locked ? "quiet" : "primary"));
       } else if (!target.entityId) side.append(tag("已到达"));
     }
     container.append(div("map-layout", map, side));
+    const facilities = entered && sceneFacilities(state, layout, updates);
+    if (facilities) container.append(facilities);
+    const hazards = entered && hazardGuide(state, layout, updates);
+    if (hazards) container.append(hazards);
     const timers = entries(live?.timers);
     if (timers.length) {
       const countdown = text("");
@@ -1221,8 +1792,9 @@
     return log;
   }
 
-  function battleSkills(actor, choose) {
-    return div("skill-bar", ...entries(skills).map(([key, [name, detail]]) => {
+  function battleSkills(actor, choose, allowed) {
+    const keys = entries(skills).filter(([key]) => !allowed || allowed.includes(key));
+    return div("skill-bar", ...keys.map(([key, [name, detail]]) => {
       const left = actor.cooldowns[key];
       const control = button(make("strong", "", name), () => choose(key), key === "basic" ? "primary" : "");
       control.append(small(left ? "冷却 " + left + " 回合" : detail));
@@ -1235,7 +1807,12 @@
   function fightPanel(fight, title, domain = "combat") {
     const actor = fight.members.find(m => m.avatarId === journey.actor && m.hp) || fight.members.find(m => m.hp);
     const target = fight.enemies[journey.target - 1]?.hp ? journey.target : fight.enemies.findIndex(m => m.hp) + 1;
-    const retreat = button(domain === "challenge" ? "终止连战" : "撤退", () => {
+    const trial = domain === "trials" && player.state.trials.active;
+    const retreat = button(domain === "challenge" ? "终止连战" : trial ? "退出角色试炼" : "撤退", () => {
+      if (trial) {
+        if (confirm("确定退出试炼吗？入场次数不会返还。")) return explore("trials.exit", {}, "已退出试炼");
+        return;
+      }
       if (domain === "challenge") {
         if (confirm("确定结束连战并放弃本次进度吗？")) return explore("challenge.terminate", {}, "已终止连战");
         return;
@@ -1247,13 +1824,14 @@
     const header = div("split", info(title, "第 " + fight.wave + " / " + fight.waves.length +
       " 波 · 第 " + (fight.turn + 1) + " / " + fight.turnLimit + " 回合"), retreat);
     const command = async skill => {
-      const args = {avatarId: actor.avatarId, skill};
+      const args = trial ? {skill} : {avatarId: actor.avatarId, skill};
       if (skill === "basic" || skill === "flare") args.target = target;
       await change(domain + ".turn", args, "已结算第 " + (fight.turn + 1) + " 回合");
       const saved = player.state[domain];
-      const active = domain === "combat" ? saved.active :
+      const active = domain === "combat" ? saved.active : trial ? saved.active?.fight :
         saved.active?.phase === "fighting" ? saved.active.fight : null;
       if (!active) {
+        if (trial) return adventureFocus("journey-view");
         if (domain === "challenge" && saved.active) {
           message(saved.active.phase === "defeat" ? "本轮失败" : "已通过本轮，请继续下一轮");
         } else message(saved.active ? "已完成本关，请继续下一关" : saved.last.result === "win" ? "战斗胜利" : "本次挑战失败");
@@ -1271,7 +1849,7 @@
     const foes = battleUnits(fight, "enemies", target, target => navigateAdventure({target}, "enemies-" + target));
     const pane = make("section", "panel stack", header, div("formations", team, foes),
       div("battle-command", text("角色 #" + actor.avatarId + " 行动 · 攻击目标 " + target + " 号"),
-        battleSkills(actor, command)));
+        battleSkills(actor, command, trial?.skills)));
     if (fight.log.length) pane.append(battleLog(fight));
     return pane;
   }
@@ -1372,6 +1950,7 @@
     if (last) {
       const outcome = {win: "遭遇胜利", defeat: "挑战失败", retreat: "已撤退", timeout: "时间已到"}[last.result];
       const summary = div("battle-result", make("h3", "", outcome + " · " + last.name), text("用时 " + last.seconds + " 秒"));
+      if (last.lastProjectile) summary.append(projectileResult(last.lastProjectile));
       if (items(last.rewards) && !records[last.id]?.pendingRewards) summary.append(text("已获得 " + items(last.rewards)));
       pane.append(summary);
     }
@@ -1422,6 +2001,87 @@
   const fieldWall = (fight, x, z) => (fight.obstacles || []).some(box =>
     x >= box.min[0] && x <= box.max[0] && z >= box.min[2] && z <= box.max[2]);
 
+  const fieldSkills = [
+    ["strike","近击","射程 2 格"], ["burst","爆发","射程 4 格"],
+    ["guard","防御","减免伤害"], ["mend","恢复","回复生命"],
+    ["bolt","发射","直线 6 格"], ["dash","突进","前进 2 格"]
+  ];
+  const fieldDirections = [["上",0,-1,"↑"], ["左",-1,0,"←"], ["下",0,1,"↓"], ["右",1,0,"→"]];
+  const fieldArrow = direction => fieldDirections.find(([,x,z]) =>
+    Math.sign(direction[0]) === x && Math.sign(direction[2]) === z)?.[3] || "↗";
+  function projectileResult(p) {
+    const label = {hit: "命中", blocked: "被阻挡", expired: "射程已尽"};
+    return small("投射物 #" + p.id + " · " + label[p.outcome] + (p.entityId ? " #" + p.entityId : "") +
+      (p.damage != null ? " · 伤害 " + p.damage : ""));
+  }
+
+  function fieldControls(fight, selected, updates) {
+    const aim = div("field-moves", ...fieldDirections.map(([name, dx, dz]) => {
+      const action = button("瞄准" + name + "方", () =>
+        fieldAction("focus", {mode: fight.focus ? "update" : "enter", forward: [dx, 0, dz]}), "quiet");
+      action.id = "field-focus-" + name;
+      action.setAttribute("aria-pressed", String(sameCell(fight.focus, dx, dz)));
+      return action;
+    }));
+    const details = make("details", "route-planner", make("summary", "", "瞄准与锁定" +
+      (fight.focus ? " " + fieldArrow(fight.focus) : "") + (fight.lock ? " · 已锁定 #" + fight.lock : "")));
+    details.id = "field-aim";
+    details.open = !!$(details.id)?.open;
+    const tools = div("tools");
+    const add = (id, label, cmd, args) => {
+      const action = button(label, () => fieldAction(cmd, args));
+      action.id = "field-" + id;
+      tools.append(action);
+    };
+    if (fight.focus) add("stop", "退出瞄准", "focus", {mode: "exit"});
+    if (selected) {
+      if (selected.entityId !== fight.lock) add("lock", "锁定所选目标", "lock", {target: selected.entityId});
+      add("observe", "观察所选目标", "observe", {entityId: selected.entityId});
+    }
+    if (fight.lock) add("unlock", "取消锁定", "lock", {target: 0});
+    details.append(div("stack", small("瞄准后仅攻击正前方 90° 内的敌人。手选目标优先，其次使用锁定目标。"),
+      aim, tools, small("发射沿直线前进，突进沿瞄准方向移动两格。当前方有阻挡时请调整方向。")));
+    const report = fight.observed?.[selected?.entityId];
+    if (report) details.append(small("上次观察 · 生命 " + report.hp + " · 位置 " + report.position.join(" / ") +
+      (report.alert ? " · 警戒中" : " · 未警戒")));
+    const skills = make("details", "route-planner", make("summary", "", "装配技能"));
+    skills.id = "field-loadout";
+    skills.open = !!$(skills.id)?.open;
+    const stamp = [fight.id, fight.startedAt, fight.rebindAt, ...(fight.abilities || [])].join("/");
+    if (journey.loadoutStamp !== stamp) {
+      journey.loadoutStamp = stamp;
+      journey.fieldSkills = [...(fight.abilities || [])];
+    }
+    const chosen = journey.fieldSkills;
+    const actions = div("tools");
+    const save = button(fight.abilities ? "更换技能" : "确认装配", () =>
+      fieldAction(fight.abilities ? "change" : "prepare", {abilities: chosen}), "primary");
+    save.id = "field-equip";
+    const update = time => {
+      const left = (fight.rebindAt || 0) - time;
+      save.disabled = !chosen.length || left > 0 || JSON.stringify(chosen) === JSON.stringify(fight.abilities);
+      save.textContent = left > 0 ? "等待 " + left + " 秒" : fight.abilities ? "更换技能" : "确认装配";
+      for (const [i, el] of [...actions.children].entries()) {
+        el.disabled = !chosen.includes(i + 1) && chosen.length >= 4;
+        el.setAttribute("aria-pressed", String(chosen.includes(i + 1)));
+        el.textContent = (chosen.includes(i + 1) ? "✓ " : "") + fieldSkills[i][1];
+      }
+    };
+    for (const [i, [, name]] of fieldSkills.entries()) {
+      const toggle = button(name, () => {
+        if (chosen.includes(i + 1)) chosen.splice(chosen.indexOf(i + 1), 1);
+        else if (chosen.length < 4) chosen.push(i + 1);
+        update(now());
+      }, "quiet");
+      toggle.id = "field-toggle-" + (i + 1);
+      toggle.setAttribute("aria-label", "装配" + name);
+      actions.append(toggle);
+    }
+    updates.push(update);
+    skills.append(div("stack", small("选择 1 至 4 个技能。首次装配前可用全部技能，装配后仅可使用已选技能。"), actions, save));
+    return div("stack", details, skills);
+  }
+
   function fieldMap(fight, enemies, selected) {
     const grid = make("table", fight.radius >= 8 ? "field-map dense" : "field-map");
     grid.setAttribute("aria-label", "遭遇地图，向右 X 增加，向下 Z 增加");
@@ -1433,7 +2093,8 @@
         const danger = enemies.some(e => sameCell(e.aim, x, z));
         const hero = sameCell(fight.position, x, z);
         const wall = fieldWall(fight, x, z);
-        const caption = hero ? "我方" : enemy ? enemy.name : wall ? "障碍" : "空地";
+        const projectile = sameCell(fight.projectile?.position, x, z);
+        const caption = hero ? "我方" : enemy ? enemy.name : wall ? "障碍" : projectile ? "投射物" : "空地";
         cell.setAttribute("aria-label", x + ", " + z + " " + caption + (danger ? " 预警" : ""));
         cell.className = hero ? "hero-cell" : enemy ? "enemy-cell" : wall ? "wall" : "";
         if (enemy && selected === enemy.entityId) cell.classList.add("selected");
@@ -1446,7 +2107,7 @@
           pick.setAttribute("aria-label", "地图选敌 · " + enemy.name + " " + x + ", " + z);
           pick.setAttribute("aria-pressed", String(selected === enemy.entityId));
           cell.append(pick);
-        } else cell.append(make("span", "", hero ? "我" : danger ? "!" : ""));
+        } else cell.append(make("span", "", hero ? "我" : projectile ? fieldArrow(fight.projectile.direction) : danger ? "!" : ""));
       }
     }
     return div("field-chart", grid, small("我 · 当前位置　数字 · 敌人　深灰 · 障碍　橙框 · 预警"));
@@ -1471,6 +2132,10 @@
     const member = fight.member;
     const health = info("角色 #" + member.avatarId + " · 生命 " + member.hp + " / " + member.maxHp,
       "坐标 " + xy(fight.position) + " · 攻 " + member.attack + " · 防 " + member.defense);
+    if (fight.projectile) {
+      const p = fight.projectile;
+      health.append(small("投射物 #" + p.id + " " + fieldArrow(p.direction) + " · " + xy(p.position) + " · 剩余 " + p.remaining + " 格"));
+    } else if (fight.lastProjectile) health.append(projectileResult(fight.lastProjectile));
     const incoming = enemies.filter(e => sameCell(e.aim, x, z) && e.strikeAt);
     if (incoming.length) {
       const warning = make("strong", "field-warning");
@@ -1496,7 +2161,7 @@
       control.setAttribute("aria-pressed", String((selected?.entityId || 0) === id));
       options.append(control);
     }
-    pick("自动选择最近目标", 0);
+    pick(fight.lock ? "使用锁定目标 #" + fight.lock : "自动选择最近目标", 0);
     for (const [index, enemy] of enemies.entries()) {
       const gap = Math.abs(x - enemy.position[0]) + Math.abs(z - enemy.position[2]);
       const card = div("unit-info", make("strong", "", index + 1 + " · " + enemy.name + "　" + enemy.hp + " / " + enemy.maxHp),
@@ -1511,18 +2176,22 @@
       pick(card, enemy.entityId);
     }
     const bar = div("skill-bar");
-    for (const [skill, name, desc] of [["strike","近击","射程 2 格"], ["burst","爆发","射程 4 格"],
-      ["guard","防御","减免伤害"], ["mend","恢复","回复生命"]]) {
+    const controls = fieldControls(fight, selected, updates);
+    const equipped = fight.abilities || fieldSkills.map((_, i) => i + 1);
+    for (const id of equipped) {
+      const [skill, name, desc] = fieldSkills[id - 1] || [];
+      if (!skill || !(skill in fight.cooldowns)) continue;
       const args = {skill};
-      if (selected && (skill === "strike" || skill === "burst")) args.target = selected.entityId;
+      if (selected && ["strike", "burst", "bolt"].includes(skill)) args.target = selected.entityId;
       const action = button(make("strong", "", name), () => fieldAction("skill", args), skill === "strike" ? "primary" : "");
       const detail = small(desc);
       action.append(detail);
       action.id = "field-" + skill;
       updates.push(t => {
-        const left = Math.max(fight.skillAt || 0, fight.cooldowns?.[skill] || 0) - t;
-        action.disabled = left > 0 || (skill === "mend" && member.hp === member.maxHp);
-        detail.textContent = left > 0 ? "冷却 " + left + " 秒" : desc;
+        const left = Math.max(fight.skillAt || 0, fight.cooldowns?.[skill] || 0, skill === "dash" ? fight.moveAt : 0) - t;
+        const reason = skill === "dash" && !fight.focus ? "请先瞄准" : skill === "bolt" && fight.projectile ? "飞行中" : "";
+        action.disabled = left > 0 || !!reason || (skill === "mend" && member.hp === member.maxHp);
+        detail.textContent = left > 0 ? "冷却 " + left + " 秒" : reason || desc;
       });
       bar.append(action);
     }
@@ -1534,7 +2203,7 @@
     update();
     queueTimer = setInterval(update, 250);
     const layout = div("field-layout", fieldMap(fight, enemies, selected?.entityId),
-      div("stack field-controls", health, move), options, bar);
+      div("stack field-controls", health, move, controls), options, bar);
     return make("section", "panel stack", title, layout,
       small("移动和技能可分别使用。攻击距离按横纵格数相加，障碍会挡住攻击。"));
   }
@@ -1712,6 +2381,8 @@
       const levels = [def, ...def.nextStages].map(stage => catalog.combat.encounters[stage.encounterId].name);
       preview.append(small("共 " + levels.length + " 关 · " + levels.join(" → ")));
     } else if (encounter) preview.append(small("共 " + encounter.waves.length + " 波敌人 · 限 " + encounter.turnLimit + " 回合"));
+    if (def.coop) preview.append(small("协作点 #" + def.coop.pointId + " · 需要 " + def.coop.required +
+      " 人行动 · 参与者额外奖励 " + items(def.coop.rewards)));
     if (def.revive) preview.append(small("每人可复活 " + def.revive.perPlayer + " 次，每关需要重新绑定。"));
     if (def.rewards) preview.append(text("通关奖励　" + items(def.rewards)));
     if (!history?.clears && def.firstRewards) preview.append(text("首胜额外　" + items(def.firstRewards)));
@@ -1909,10 +2580,55 @@
       countdown.textContent = left > 0 ? "剩余 " + left + " 秒" : "已超时";
       guard.hidden = left > 0;
       controls.hidden = left <= 0;
+      for (const action of document.querySelectorAll("#cooperation [data-handoff]")) action.disabled = left <= 0;
     };
     tick();
     queueTimer = setInterval(tick, 1000);
     if (fight.log.length) pane.append(battleLog(fight));
+    return pane;
+  }
+
+  function cooperation(room) {
+    const goal = room.coop, mine = player.uid;
+    const active = room.phase === "active";
+    const progress = goal.contributors.length + " / " + goal.required + " 人";
+    const pane = panel("协作点 #" + goal.pointId + " · " + (goal.qualified ? "已达标" : progress));
+    pane.id = "cooperation";
+    pane.append(text("激活后由 " + goal.required + " 名不同队员完成行动。达标通关后，仅参与行动的队员额外获得 " +
+      items(goal.rewards) + "。自动格挡、交接和救援不计入人数。"));
+    const fighters = room.fight?.members || [];
+    const standing = fighters.find(m => m.avatarId === mine)?.hp > 0;
+    if (!goal.startedBy) {
+      if (active && standing) pane.append(button("激活协作点 #" + goal.pointId, () =>
+        roomAction("startCoop", {pointId: goal.pointId}, "协作点已激活"), "primary"));
+      else pane.append(tag("尚未激活"));
+      return pane;
+    }
+    pane.append(small("已行动　" + (goal.contributors.join("、") || "暂无")));
+    if (!active) return pane;
+    pane.append(text("队伍救援剩余 " + goal.rescuesLeft + " 次 · 每次恢复 " + goal.hpPercent + "% 生命"));
+    if (goal.handoffFrom) pane.append(small("UID " + goal.handoffFrom + " 已交接本轮行动，接手后不可继续转交。"));
+    if (!standing) return pane;
+    const canPass = mine === room.turnUid && !goal.handoffFrom && !goal.handedBy.includes(mine);
+    const tools = div("tools");
+    for (const member of fighters) {
+      const uid = member.avatarId;
+      if (uid === mine) continue;
+      if (member.hp && canPass) {
+        const pass = button("交给 " + uid + " 行动", () => {
+          if (confirm("将当前行动交给 UID " + uid + " 吗？倒计时不重置，本次挑战只能交接一次。"))
+            return roomAction("handoff", {uid}, "已交接本轮行动");
+        }, "quiet");
+        pass.dataset.handoff = "";
+        tools.append(pass);
+      } else if (!member.hp && goal.rescuesLeft) {
+        tools.append(button("救援 " + uid, () => {
+          if (confirm("使用一次队伍救援，恢复 UID " + uid + " 的生命吗？"))
+            return roomAction("rescue", {uid}, "已救援队友");
+        }));
+      }
+    }
+    pane.append(tools);
     return pane;
   }
 
@@ -1970,6 +2686,7 @@
     if (room.stageCount > 1 && room.phase !== "lobby") {
       heading.append(small("第 " + room.stageIndex + " / " + room.stageCount + " 关 · 累计 " + room.totalTurns + " 回合"));
     }
+    if (room.coop && room.phase !== "lobby") result.push(cooperation(room));
     if (room.revive && (room.phase === "active" || room.phase === "defeat")) {
       const revive = roomRevive(room);
       if (revive) result.push(revive);
@@ -2058,8 +2775,8 @@
       if (valid) journey.destination = {sceneId, position: goal};
       const here = !distance(goal, pos);
       const next = valid && !here && nextPoint(layout, pos, goal);
-      step.disabled = !next;
-      hintLine.textContent = !valid ? "请输入场景内的整数坐标。" : here ? "已到达。" :
+      step.disabled = !next || !!seated(state);
+      hintLine.textContent = seated(state) ? "请先站起或离车。" : !valid ? "请输入场景内的整数坐标。" : here ? "已到达。" :
         next ? "下一步 " + next.join(" / ") : "请重新选择目的地。";
     }
     for (const field of fields) field.addEventListener("input", update);
@@ -2181,6 +2898,105 @@
     return [summary, div("grid", taskList, side)];
   }
 
+  function residents(state, updates) {
+    const config = catalog.residents || {}, saved = state.residents || {};
+    const events = config.events || {}, people = state.world?.avatars || {};
+    const live = saved.active;
+    const balances = entries(saved.balances).filter(([, exp]) => exp > 0);
+    if (!entries(config.daily).length && !entries(events).length && !live && !entries(saved.pending).length && !balances.length) return null;
+    const editing = state.housing.mode !== "view";
+    const pane = panel("庭院伙伴");
+    pane.id = "residents";
+    pane.tabIndex = -1;
+    if (editing) pane.append(small("结束庭院编辑后可与伙伴互动。编辑时邀约仍在计时，移动关联家具后须取消并重新邀请。"));
+    const act = (verb, args, feedback) => explore("residents." + verb, args, feedback, "residents");
+    const expLabel = n => "好感经验 " + n;
+    if (balances.length) {
+      const details = balances.map(([id, n]) => "角色 #" + id + " · " + expLabel(n));
+      const collect = button("收取好感经验", () => act("collect", {}, "已为伙伴增加好感经验"), "primary");
+      collect.disabled = editing;
+      pane.append(row(info("暂存好感", details.join("、")), collect));
+    }
+    for (const [id, record] of entries(saved.pending)) {
+      const claim = button("领取邀约奖励 #" + id, () =>
+        act("claim", {avatarId: record.avatarId, eventId: +id}, "邀约奖励已领取，好感经验可在庭院收取"));
+      claim.disabled = editing;
+      pane.append(row(info((events[id]?.name || "邀约 #" + id) + " · 待领取",
+        [items(record.rewards), expLabel(record.exp)].filter(Boolean).join(" · ")), claim));
+    }
+    for (const [id, def] of entries(config.daily)) {
+      if (!people[def.avatarId]) continue;
+      const entry = info("角色 #" + def.avatarId + " · 每日交谈", def.name);
+      const reply = text(def.reply);
+      const talk = button("交谈 #" + id, () =>
+        act("talk", {avatarId: def.avatarId, talkId: +id}, "交谈已记录"));
+      updates.push(() => {
+        const done = saved.daily?.[id]?.period === Math.floor((now() + 14400) / 86400);
+        reply.hidden = !done;
+        talk.disabled = editing || done;
+        talk.textContent = done ? "今日已交谈" : "交谈 #" + id;
+      });
+      entry.append(reply, small(expLabel(def.exp) + " · 每日一次"));
+      pane.append(row(entry, talk));
+    }
+    if (live) {
+      const {definition, eventId, avatarId} = live;
+      const countdown = tag("");
+      const cancel = button("取消邀约", () => {
+        if (confirm("确定取消邀约吗？取消后不扣除材料。")) return act("cancel", {eventId}, "邀约已取消");
+      }, "quiet");
+      const prompt = div("stack", row(info(definition.name, "角色 #" + avatarId + " · 家具位置 #" + live.guid), countdown, cancel));
+      const choices = div("stack");
+      for (const [id, choice] of entries(definition.choices)) {
+        if (live.talkId && +id !== live.talkId) continue;
+        const cost = items(choice.cost);
+        const details = info(choice.name, cost ? "完成时消耗 " + cost : "无需材料");
+        const enough = entries(choice.cost).every(([id, n]) => (state.inventory[id] || 0) >= n);
+        details.append(small([items(choice.rewards), expLabel(choice.exp)].filter(Boolean).join(" · ")));
+        if (live.talkId) details.append(text(choice.reply));
+        const action = live.talkId ? button("完成邀约", () => {
+          if (!cost || confirm("消耗 " + cost + " 完成邀约吗？")) return act("finish", {eventId}, "邀约已完成，可领取奖励");
+        }, "primary") : button("选择「" + choice.name + "」", () =>
+          act("talk", {avatarId, talkId: +id}, "选择已保存，完成邀约后再扣除材料"));
+        if (!enough) details.append(small("背包材料不足。"));
+        action.disabled = editing || Boolean(live.talkId && !enough);
+        choices.append(row(details, action));
+      }
+      prompt.append(choices);
+      updates.push(() => {
+        const left = live.expiresAt - now();
+        countdown.textContent = left > 0 ? "剩余 " + left + " 秒" : "邀约已过期，可重新邀请";
+        choices.hidden = left <= 0;
+      });
+      pane.append(prompt);
+    }
+    const offers = div("");
+    for (const [id, event] of entries(events)) {
+      if (saved.pending?.[id]) continue;
+      const avatar = people[event.avatarId];
+      const furniture = catalog.housing.furniture[event.furnitureId]?.name || "家具 #" + event.furnitureId;
+      const infoLine = info(event.name + " · 角色 #" + event.avatarId, "需要摆放" + furniture + " · 邀约限时 " + event.seconds + " 秒");
+      const stops = state.housing.placements.map((p, i) => [i + 1, p]).filter(([, p]) => p.furnitureId === event.furnitureId);
+      if (saved.claimed?.[id] != null) offers.append(row(infoLine, tag("已领取")));
+      else if (!avatar) offers.append(row(infoLine, tag("尚未获得角色")));
+      else if (event.requiresEvent && !saved.claimed?.[event.requiresEvent])
+        offers.append(row(infoLine, small("请先领取「" + (events[event.requiresEvent]?.name || "#" + event.requiresEvent) + "」的奖励。")));
+      else if ((avatar.fetterLevel || 1) < (event.minFriendship || 1))
+        offers.append(row(infoLine, tag("好感等级 " + event.minFriendship + " 开放")));
+      else if (!stops.length) offers.append(row(infoLine, tag("尚未摆放")));
+      else {
+        const pick = select("邀约 #" + id + " 的家具", stops.map(([key, p]) => [key, furniture + " " + p.x + " / " + p.z]));
+        const invite = button("邀请伙伴 #" + id, () =>
+          act("summon", {eventId: +id, avatarId: event.avatarId, guid: +pick.value}, "伙伴已到庭院"));
+        invite.disabled = editing;
+        offers.append(row(infoLine, pick, invite));
+      }
+    }
+    if (live) updates.push(() => { offers.hidden = live.expiresAt > now(); });
+    pane.append(offers);
+    return pane;
+  }
+
   function housing(state) {
     const config = catalog.housing, home = state.housing;
     if (!config?.gridSize) return [hint("本服暂未开放家园。")];
@@ -2244,10 +3060,14 @@
       return row(info("等级 " + id + " · 需要 " + level.comfort + " 点", items(level.rewards)), status);
     }, "本服暂未配置舒适度奖励。");
     const garden = gardenPanel(home, config, editing);
+    const result = [intro, garden, div("grid", workshop, levels)];
+    const visitors = residents(state, updates);
+    if (visitors) result.push(visitors);
+    if (entries(catalog.facilities?.wood).length) result.push(exchangeWood(state, updates));
     const tick = () => updates.forEach(fn => fn());
     tick();
     queueTimer = setInterval(tick, 1000);
-    return [intro, garden, div("grid", workshop, levels)];
+    return result;
   }
 
   function gardenPanel(home, config, editing) {
@@ -2698,6 +3518,8 @@
     const eligible = entries(world.avatars).filter(([id]) => catalog.training?.[id]);
     const gear = fittingRoom(world.avatars, state.equipment?.items);
     if (gear) result.push(gear);
+    const growth = avatarGrowth(state);
+    if (growth) result.push(growth);
     if (eligible.length) result.push(training(eligible));
     const bench = equipmentBench(state);
     if (bench) result.push(bench);
@@ -2783,13 +3605,70 @@
     return box;
   }
 
+  function advancedLockRule(saved, properties) {
+    const body = div("stack", text("每个槽位单独匹配。主属性任选其一，必需附加属性须全部具备，可选附加属性须达到所填数量。不限制的槽位不参与锁定。"));
+    const details = make("details", "route-planner", make("summary", "", "高级条件"), body);
+    const slots = new Map();
+    for (const key of properties.keys()) {
+      const [slot, prop] = key.split("/").map(Number);
+      if (!slots.has(slot)) slots.set(slot, []);
+      slots.get(slot).push(prop);
+    }
+    const controls = [];
+    for (const [slot, tags] of slots) {
+      const title = "槽位 " + slot;
+      const main = saved.main.find(row => row.slot === slot)?.properties || [];
+      const append = saved.append.find(row => row.slot === slot);
+      const fields = div("grid");
+      const rows = tags.map(prop => {
+        const name = title + " · 属性 #" + prop;
+        const field = select(name, [["", "不限制"], ["main", "主属性"], ["required", "必需附加"], ["optional", "可选附加"]]);
+        field.value = main.includes(prop) ? "main" : append?.required.includes(prop) ? "required" :
+          append?.optional.includes(prop) ? "optional" : "";
+        fields.append(label(name, field));
+        return {prop, field};
+      });
+      const caption = title + " · 可选至少匹配";
+      const count = integerField(caption, append?.minimum || 0, 0, tags.length);
+      const read = key => rows.filter(row => row.field.value === key).map(row => row.prop);
+      const validate = () => {
+        const n = read("optional").length;
+        count.max = String(n);
+        count.disabled = !n;
+        if (!n) count.value = "0";
+        count.min = n && !read("required").length ? "1" : "0";
+        if (count.value === "0" && count.min === "1") count.value = "1";
+      };
+      fields.addEventListener("change", validate);
+      validate();
+      fields.append(label(caption, count));
+      controls.push({slot, count, read});
+      body.append(fields);
+    }
+    body.append(button("保存高级条件", () => {
+      const main = [], append = [];
+      for (const {slot, count, read} of controls) {
+        if (!count.reportValidity()) return;
+        const properties = read("main"), required = read("required"), optional = read("optional");
+        if (properties.length) main.push({slot, properties});
+        if (required.length || optional.length) append.push({slot, required, optional, minimum: count.valueAsNumber});
+      }
+      if (!main.length && !append.length) return message("请至少选择一个匹配条件。", true);
+      if (main.length > 16 || append.length > 16 ||
+          main.some(row => row.properties.length > 16) || append.some(row => row.required.length > 16 || row.optional.length > 16))
+        return message("同一类条件最多设置 16 个槽位，每槽每类最多 16 个属性。", true);
+      return change("presets.scheme", {setId: saved.setId, index: saved.index, main, append}, "高级条件已保存");
+    }, "primary"));
+    return details;
+  }
+
   function lockManager() {
     const saved = player.state.presets || {};
     const pane = make("details", "route-planner", make("summary", "", "批量锁定装备"));
     pane.id = "lock-manager";
     pane.open = $(pane.id)?.open || false;
     const options = div("tools"), preview = div("");
-    for (const [i, label] of ["正在穿戴", "已强化或升阶", "换装方案引用", "已收藏"].entries()) {
+    for (const [i, label] of ["正在穿戴", "已强化、升阶或精炼", "换装方案引用", "已收藏"].entries()) {
       const enabled = !!saved.options?.[i + 1];
       const toggle = button((enabled ? "停用" : "启用") + " · " + label, () =>
         change("presets.option", {optionId: i + 1, enabled: !enabled}, "锁定策略已更新"), enabled ? "" : "quiet");
@@ -2824,19 +3703,27 @@
     }
     if (sets.size) {
       const set = select("锁定套装", [...sets.keys()].map(id => [id, "套装 #" + id]));
+      if (sets.has(+journey.lockSet)) set.value = journey.lockSet;
       const controls = div("stack");
       const fill = () => {
         const setId = +set.value;
+        journey.lockSet = set.value;
         const disabled = saved.disabledSets?.[setId] === true;
         const scheme = saved.schemes?.[setId] || {};
         const index = select("规则位置", Array.from({length: 8}, (_, i) =>
           [i + 1, "规则 " + (i + 1) + (scheme[i + 1] ? " · 已保存" : " · 空")]));
+        index.value = journey.lockRule || "1";
         const main = select("主属性条件", [...sets.get(setId)]);
+        const advanced = div("");
         const remove = button("删除套装规则", () => {
           if (confirm("确定删除所选套装规则吗？")) return change("presets.scheme.delete", {setId, index: +index.value}, "规则已删除");
         }, "danger");
         const pick = () => {
-          const current = scheme[index.value]?.main?.[0];
+          journey.lockRule = index.value;
+          const record = scheme[index.value];
+          advanced.replaceChildren();
+          if (record) advanced.append(advancedLockRule(record, sets.get(setId)));
+          const current = record?.main?.[0];
           remove.disabled = !scheme[index.value];
           if (current) main.value = current.slot + "/" + current.properties[0];
         };
@@ -2850,7 +3737,7 @@
             if (scheme[index.value] && !confirm("确定用所选主属性替换已有规则和附加条件吗？")) return;
             const [slot, property] = main.value.split("/").map(Number);
             return change("presets.scheme", {setId, index: +index.value, main: [{slot, properties: [property]}], append: []}, "套装规则已保存");
-          }), remove));
+          }), remove), advanced);
       };
       set.addEventListener("change", fill);
       fill();
@@ -3185,7 +4072,7 @@
     perform(async () => {
       $("feedback").textContent = "";
       const login = {username: $("username").value, password: $("password").value};
-      $("password").value = "";
+      $("username").value = $("password").value = "";
       const data = (await request("/api/v1/login", "POST", login)).data;
       token = data.token;
       try {

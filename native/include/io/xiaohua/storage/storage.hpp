@@ -39,6 +39,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Not a CAS failure. Retrying an edit would not release the occupied seat.
+class RoomOccupied : public std::runtime_error {
+public:
+    RoomOccupied() : std::runtime_error("Active room battle") {}
+};
+
 class CapacityReached : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -90,11 +96,17 @@ public:
 
     // Version 0 means insert only. A stale version throws Conflict.
     std::optional<Player> load_player(std::int32_t uid) const;
-    Player save_player(std::int32_t uid, std::int64_t expected_version, nlohmann::json state);
+    // Optional exclusion checks run under the same writer lock as the CAS.
+    // The timestamp is in Unix seconds. No party tables are created by this check.
+    Player save_player(std::int32_t uid, std::int64_t expected_version, nlohmann::json state,
+                       std::optional<std::int64_t> require_idle_room_at = {});
 
     // Starts with {} for a new player. A concurrent save may cause the edit to run again.
     // Avoid external side effects in edit. If it throws, no state is saved.
-    Player update_player(std::int32_t uid, const std::function<void(nlohmann::json&)>& edit);
+    Player update_player(std::int32_t uid, const std::function<void(nlohmann::json&)>& edit,
+                         std::optional<std::int64_t> require_idle_room_at = {});
+    // Read-only check for previews. Never use this instead of a guarded save.
+    void require_idle_room(std::int32_t uid, std::int64_t now) const;
 
     // Destination must not exist. The backup includes credentials and session digests.
     void backup(const std::filesystem::path& destination) const;

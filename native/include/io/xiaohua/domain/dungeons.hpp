@@ -1,6 +1,7 @@
 #pragma once
 
 #include <io/xiaohua/domain/signals.hpp>
+#include <optional>
 
 namespace io::xiaohua::domain::dungeons {
 
@@ -19,6 +20,9 @@ void prepare_run(Json& room, const Json& catalog);
 bool advance_stage(Json& room, std::int64_t now);
 void rescue_window(Json& room, std::int64_t now);
 void checkpoint(Json& room, std::int32_t uid, std::string_view action, const Json& args, std::int64_t now);
+void cooperate(Json& room, std::int32_t uid, std::string_view action, const Json& args, std::int64_t now);
+void record_turn(Json& room, std::int32_t actor, bool skipped);
+std::optional<Json> coop_reward(const Json& room, std::int32_t uid);
 void reset_run(Json& room);
 
 } // namespace io::xiaohua::domain::dungeons

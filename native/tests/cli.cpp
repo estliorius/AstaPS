@@ -9,6 +9,9 @@ int main() {
     check(parse({"probe", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp"}).words.size() == 8);
     check(parse({"play", "OS", "local", "127.0.0.1", "8088", "22101", "test"}).words.size() == 7);
     check(parse({"play", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp"}).words.size() == 8);
+    const auto encrypted = parse({"probe", "OS", "remote", "example.test", "8088", "22101", "demo",
+                                  "https", "--game-host", "game.example.test", "--ca-file=roots.pem"});
+    check(encrypted.game_host == "game.example.test" && encrypted.ca_file == "roots.pem");
     check(parse({"kcp-stream","22101"}).words.size() == 2);
     check(parse({}).action == Action::serve);
     check(parse({"serve","--metrics"}).metrics);
@@ -20,16 +23,22 @@ int main() {
     check(parse({"migrate", "export", "--config=config.json"}).explicit_config);
     check(!parse({"migrate", "export"}).include_mail);
     check(parse({"--include-mail", "migrate", "export", "new.db"}).include_mail);
+    check(parse({"--config", "test.json", "migrate", "export", "--include-progress"}).include_progress);
     auto convert = parse({"--import-config=old.json","--config=new.json"});
     check(convert.source == "old.json" && convert.action == Action::convert);
     auto cmd = parse({"--root","some path","account","create","student","7000","--json"});
     check(cmd.words.size() == 4 && cmd.words[1] == "create" && cmd.json);
     for (const auto& bad : std::vector<std::vector<std::string>>{
+            {"probe", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp", "--ca-file=x"},
+            {"play", "CN", "local", "127.0.0.1", "8088", "22101", "test", "http", "--game-host=x"},
+            {"--ca-file", "file.pem", "serve"}, {"--game-host", "example.test", "account", "list"},
             {"probe"}, {"probe", "CN", "local", "127.0.0.1", "8088", "22101"},
             {"probe", "OS", "local", "127.0.0.1", "8088", "22101", "test", "unknown"},
             {"play"}, {"play", "CN", "local", "127.0.0.1", "8088", "22101"},
             {"play", "OS", "local", "127.0.0.1", "8088", "22101", "test", "password"},
             {"--init-config","--plan"},{"--doctr"},{"--config"},{"--mode=console"},{"-game","-dispatch"},
+            {"migrate", "export", "--include-progress"}, {"--include-progress", "--config=x", "serve"},
+            {"--config=x", "--include-progress", "migrate", "export", "--include-progress"},
             {"--include-mail"}, {"--include-mail","serve"}, {"--include-mail","account","list"},
             {"--include-mail","migrate","--include-mail","export"},{"migrate","export","--include-mail=true"},
             {"--root=first","--root=second"},{"--json"},{"--doctor","--metrics"},{"--help","serve"},

@@ -36,6 +36,9 @@ public:
         add("field.clear", section(rules, "field"));
         add("combat.win", section(section(rules, "combat"), "encounters"));
         add("dungeon.clear", section(rules, "dungeons"));
+        auto& cooperative = ids_["dungeon.coop"];
+        for (const auto& [id, spec] : section(rules, "dungeons").items())
+            if (spec.contains("coop")) cooperative.insert(identifier(id));
         add("tower.clear", section(section(rules, "tower"), "floors"));
         for (const auto& scene : section(world, "scenes")) add("waypoint.teleport", section(scene, "points"));
 

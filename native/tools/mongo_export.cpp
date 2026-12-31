@@ -101,6 +101,12 @@ Json scalar(const std::string& path, Json types = {"int", "long"}, const Json& i
     return choose({{"$in", Json::array({Json{{"$type", path}}, types})}}, path, invalid);
 }
 
+// Preserve known Java enum names or an integer representation. Do not
+// project arbitrary plugin text, even from rows omitted by the operator map.
+Json enumeration(const std::string& path, const Json& names) {
+    return choose({{"$in", Json::array({path, names})}}, path, scalar(path));
+}
+
 Json container(const std::string& path, const char* type, const Json& value, bool nullable = false) {
     const Json kind = {{"$type", path}};
     auto fallback = choose({{"$eq", {kind, "missing"}}}, "$$REMOVE", false);
@@ -184,6 +190,31 @@ Json projection(std::string_view name) {
                          "promoteLevel", "fetterLevel", "fetterExp", "flyCloak", "costume",
                          "traceEffect", "weaponSkinId"})
             p[key] = scalar(std::string("$") + key);
+    } else if (name == "quests") {
+        p["ownerUid"] = scalar("$ownerUid");
+        p["parentQuestId"] = scalar("$parentQuestId");
+        p["state"] = enumeration("$state", {"PARENT_QUEST_STATE_NONE", "PARENT_QUEST_STATE_FINISHED",
+                                             "PARENT_QUEST_STATE_FAILED", "PARENT_QUEST_STATE_CANCELED"});
+        Json child;
+        for (auto key : {"subQuestId", "mainQuestId", "acceptTime", "finishTime"})
+            child[key] = scalar(std::string("$$entry.v.") + key);
+        child["state"] = enumeration("$$entry.v.state", {"QUEST_STATE_NONE", "QUEST_STATE_UNSTARTED",
+            "QUEST_STATE_UNFINISHED", "QUEST_STATE_FINISHED", "QUEST_STATE_FAILED"});
+        const Json active = {{"$in", Json::array({"$state", Json::array({"PARENT_QUEST_STATE_NONE", 0})})}};
+        p["childQuests"] = choose(active, integer_map("$childQuests", container("$$entry.v", "object", child)),
+                                  "$$REMOVE");
+        p["isFinished"] = scalar("$isFinished", {"bool"}, nullptr);
+        // Both true and false, plus null in legacy exports, have distinct meanings.
+        p["completionRewardGranted"] = scalar("$completionRewardGranted", {"bool", "null"}, -1);
+    } else if (name == "achievements") {
+        p["uid"] = scalar("$uid");
+        p["takenGoalRewardIdList"] = numbers("$takenGoalRewardIdList");
+        Json entry = {{"rewardClaimed", scalar("$$entry.v.rewardClaimed", {"bool"}, nullptr)}};
+        entry["status"] = enumeration("$$entry.v.status", {"Status_INVALID", "Status_UNFINISHED",
+                                                             "Status_FINISHED", "Status_REWARD_TAKEN"});
+        for (auto key : {"id", "totalProgress", "curProgress", "finishTimestampSec"})
+            entry[key] = scalar(std::string("$$entry.v.") + key);
+        p["achievementList"] = integer_map("$achievementList", container("$$entry.v", "object", entry));
     } else if (name == "mail") {
         for (auto key : {"ownerUid", "sendTime", "expireTime", "importance", "stateValue"})
             p[key] = scalar(std::string("$") + key);
@@ -286,16 +317,38 @@ struct Staging {
 };
 
 void Export::run(int argc, char** argv) {
-    fs::path config, target;
+    fs::path config, target, mapping_path, rules_path;
     bool include_mail = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg.starts_with("--config=") && config.empty()) config = arg.substr(9);
         else if (arg.starts_with("--output=") && target.empty()) target = arg.substr(9);
+        else if (arg.starts_with("--progress-map=") && mapping_path.empty()) mapping_path = arg.substr(15);
+        else if (arg.starts_with("--rules=") && rules_path.empty()) rules_path = arg.substr(8);
         else if (arg == "--include-mail" && !include_mail) include_mail = true;
         else throw Failure{"INVALID_ARGUMENTS"};
     }
-    check(argc == (include_mail ? 4 : 3) && !config.empty() && !target.empty(), "INVALID_ARGUMENTS");
+    const bool progress = !mapping_path.empty();
+    check(progress == !rules_path.empty() && argc == 3 + int(include_mail) + (progress ? 2 : 0) &&
+          !config.empty() && !target.empty(), "INVALID_ARGUMENTS");
+
+    Json mapping, rules = Json::object();
+    if (progress) {
+        phase = "progress-map";
+        check(fs::is_regular_file(fs::symlink_status(mapping_path)) &&
+              fs::is_regular_file(fs::symlink_status(rules_path)), "MISSING_OR_UNSAFE_FILE");
+        try {
+            mapping = support::read_file(mapping_path, line_limit);
+            phase = "rules";
+            rules = support::read_file(rules_path);
+        } catch (const std::exception&) {
+            throw Failure{"INVALID_JSON"};
+        }
+        if (auto error = progress_map_error(mapping, rules)) {
+            result["error"] = {{"code", *error}, {"collection", "progress-map"}, {"line", 0}};
+            return;
+        }
+    }
 
     phase = "config";
     const auto settings = support::read_file(config);
@@ -308,6 +361,14 @@ void Export::run(int argc, char** argv) {
     phase = "destination";
     umask(0077);
     Staging staging(target);
+    if (progress) {
+        const auto serialized = mapping.dump();
+        bytes += serialized.size();
+        std::ofstream output(fs::path(staging.path) / "progress-map.json", std::ios::binary);
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output << serialized;
+        output.close();
+    }
     {
         phase = "source";
         Driver driver;
@@ -324,11 +385,13 @@ void Export::run(int argc, char** argv) {
         for (auto name : {"players", "avatars", "items"})
             read(game_client.get(), game, name, staging.path);
         if (include_mail) read(game_client.get(), game, "mail", staging.path);
+        for (auto name : {"quests", "achievements"})
+            if (mapping.contains(name)) read(game_client.get(), game, name, staging.path);
     }
 
     phase = "validation";
     line = 0;
-    auto& validation = result["validation"] = import_records(staging.path, std::nullopt, Json::object(), include_mail);
+    auto& validation = result["validation"] = import_records(staging.path, std::nullopt, rules, include_mail, progress);
     if (!validation.at("ok").get<bool>()) {
         result["error"] = validation.at("error");
         return;
@@ -341,7 +404,8 @@ void Export::run(int argc, char** argv) {
 
 int mongo_export(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
-        std::cout << "Usage: astaps-mongo-export --config=OLD.json --output=NEW_DIR [--include-mail]\n";
+        std::cout << "Usage: astaps-mongo-export --config=OLD.json --output=NEW_DIR [--include-mail]\n"
+                     "       [--progress-map=IDS.json --rules=RULES.json]\n";
         return 0;
     }
     Export job;

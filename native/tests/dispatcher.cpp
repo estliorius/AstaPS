@@ -1,6 +1,13 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 
 #include "../src/protocol/areas.hpp"
+#include "../src/protocol/objectives.hpp"
+#include "../src/protocol/trials.hpp"
+#include "../src/protocol/hazards.hpp"
+#include "../src/protocol/abilities.hpp"
+#include "../src/protocol/residents.hpp"
+#include "../src/protocol/facilities.hpp"
+#include "../src/protocol/growth.hpp"
 #include "../src/protocol/presets.hpp"
 #include "../src/protocol/civic.hpp"
 #include "../src/protocol/field.hpp"
@@ -598,6 +605,14 @@ int main() {
     for (auto request : protocol::handlers::civic_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::scenario_requests) require(fixture.tested.emplace(request).second);
     for (auto request : protocol::handlers::presets_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::growth_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::facilities_requests) require(fixture.tested.emplace(request).second);
+    require(fixture.tested.emplace("UnionCmdNotify").second);
+    for (auto request : protocol::handlers::residents_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::abilities_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::hazards_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::trials_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::objectives_requests) require(fixture.tested.emplace(request).second);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

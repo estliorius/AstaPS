@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 import system
+from web_layout import check_controls
 
 
 def exercise(test, browser, guest_password):
@@ -40,7 +41,7 @@ def exercise(test, browser, guest_password):
         return page
 
     def check_page(page, label):
-        test.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+        check_controls(test, page)
         if output := os.environ.get("ASTAPS_TEST_SNAPSHOTS"):
             target = Path(output)
             target.mkdir(parents=True, exist_ok=True)
@@ -53,6 +54,20 @@ def exercise(test, browser, guest_password):
     host = login(test.account["username"], test.password, 1366)
     guest = login("guest", guest_password, 320)
     click(host, "暂停自动同步")
+    click(host, "冒险")
+    click(host, "开始故事")
+    click(host, "进入潮汐观测站")
+    click(host, "定位引水轮")
+    click(host, "启动引水轮")
+    click(host, "给近岸的夜渡船引路。")
+    click(host, "前往晨雾练习场")
+    click(host, "开始战斗")
+    click(host, "普攻 单体攻击")
+    click(host, "普攻 单体攻击")
+    click(host, "领取故事奖励")
+    click(host, "下一章 · 长夜巡检")
+    click(host, "开始故事")
+    click(host, "前往副本")
     click(host, "创建房间")
     click(guest, "同步大厅")
     expect(guest.get_by_role("button", name=re.compile("^加入 #"))).to_have_count(0)
@@ -169,7 +184,7 @@ def exercise(test, browser, guest_password):
     click(guest, "离开房间")
     click(host, "同步房间")
     click(host, "离开房间")
-    host.get_by_label("选择副本", exact=True).select_option("4")
+    host.get_by_label("选择副本", exact=True).select_option("104")
     host.get_by_label("房间可见性", exact=True).select_option("private")
     click(host, "创建房间")
     click(host, "准备就绪")
@@ -189,9 +204,56 @@ def exercise(test, browser, guest_password):
     expect(host.locator("#content")).to_contain_text("剩余 1 / 2 次")
     click(host, "普攻 单体攻击")
     expect(host.locator("#room-status")).to_contain_text("副本通关")
-    record = test.cli("player", "show", "7001")["state"]["dungeons"]["4"]
+    record = test.cli("player", "show", "7001")["state"]["dungeons"]["104"]
     test.assertEqual((record["clears"], record["bestTurns"]), (1, 3))
     click(host, "离开房间")
+    # A two-player drill verifies handoff, rescue and separate participation.
+    before = {uid: test.cli("player", "show", uid)["state"]["inventory"].get("110", 0)
+              for uid in ["7001", "7002"]}
+    click(host, "冒险")
+    click(host, "领取故事奖励")
+    click(host, "下一章 · 交班之前")
+    click(host, "开始故事")
+    click(host, "我带队去守灯。")
+    click(host, "前往副本")
+    expect(host.get_by_label("选择副本", exact=True)).to_have_value("4")
+    host.get_by_label("房间可见性", exact=True).select_option("public")
+    click(host, "创建房间")
+    click(guest, "同步大厅")
+    join(guest)
+    click(guest, "准备就绪")
+    click(host, "同步房间")
+    click(host, "准备就绪")
+    click(host, "开始副本")
+    expect(host.get_by_role("button", name="交给 7002 行动")).to_have_count(0)
+    click(host, "激活协作点 #401")
+    host.once("dialog", lambda dialog: dialog.accept())
+    click(host, "交给 7002 行动")
+    click(guest, "同步房间")
+    expect(guest.locator("#room-fight")).to_contain_text("轮到你行动")
+    expect(guest.get_by_role("button", name="交给 7001 行动")).to_have_count(0)
+    click(guest, "普攻 单体攻击")
+    click(host, "同步房间")
+    expect(host.locator("#cooperation")).to_contain_text("1 / 2 人")
+    check_page(host, "dungeon-handoff-mobile")
+    host.once("dialog", lambda dialog: dialog.accept())
+    click(host, "救援 7002")
+    expect(host.locator("#cooperation")).to_contain_text("队伍救援剩余 0 次")
+    click(host, "火花 强化攻击 · 灼烧")
+    expect(host.locator("#room-status")).to_contain_text("副本通关")
+    expect(host.locator("#cooperation")).to_contain_text("已达标")
+    click(guest, "同步房间")
+    for uid in before:
+        test.assertEqual(test.cli("player", "show", uid)["state"]["inventory"]["110"], before[uid] + 1)
+    click(guest, "离开房间")
+    click(host, "同步房间")
+    click(host, "离开房间")
+    click(host, "冒险")
+    expect(host.locator("#story-book")).to_contain_text("两座灯塔同时亮了")
+    click(host, "领取故事奖励")
+    record = test.cli("player", "show", "7001")["state"]
+    test.assertIn("claimedAt", record["stories"]["5"])
+    test.assertEqual(record["inventory"]["110"], before["7001"] + 3)
     for page in [host, guest]:
         click(page, "退出登录")
         expect(page.locator("#content")).to_be_empty()
@@ -212,8 +274,11 @@ def main():
         rules["combat"]["encounters"]["4"] = {
             "name": "自救演练", "turnLimit": 8, "waves": [[{"name": "反击木偶", "hp": 32, "attack": 120}]]}
         drill = rules["dungeons"]["3"]
-        rules["dungeons"]["4"] = {**drill, "name": "中继演练",
+        rules["dungeons"]["104"] = {**drill, "name": "中继演练",
                                   "nextStages": [{**drill["nextStages"][0], "encounterId": 4}]}
+        # Force a predictable knockout while retaining the original cooperative
+        # objective, participation rules and story dependency for dungeon 4.
+        rules["dungeons"]["4"]["encounterId"] = 4
         path.write_text(json.dumps(rules), encoding="utf-8")
         password = secrets.token_hex(16)
         test.cli("account", "create", "guest", "7002", stdin=password)
@@ -228,7 +293,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified lobbies, approvals, conditional polling, stale versions, drafts, turns, shared loot, host transfer, relays and revival.")
+    print("Verified private and approved rooms, version conflicts, polling, turns, relays, revival, handoffs, rescue, participation rewards and story settlement.")
 
 
 if __name__ == "__main__":

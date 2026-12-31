@@ -106,6 +106,7 @@ std::string encode_player(const nlohmann::json& state);
 // The caller must hold the repository mutex and an immediate transaction.
 void write_player(sqlite3* db, std::int32_t uid, std::int64_t expected_version, std::string_view serialized);
 bool verify_rooms(sqlite3* db);
+void require_idle_room(sqlite3* db, std::int32_t uid, std::int64_t now, bool writing);
 
 } // namespace internal
 

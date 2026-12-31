@@ -29,7 +29,8 @@ Options parse(const std::vector<std::string>& args) {
         auto equal = arg.find('=');
         const auto key = arg.substr(0, equal);
         if (!used.insert(key).second) throw UsageError{};
-        if (key == "--config" || key == "--root" || key == "--mode" || key == "--import-config") {
+        if (key == "--config" || key == "--root" || key == "--mode" || key == "--import-config" ||
+            key == "--game-host" || key == "--ca-file") {
             std::string value;
             if (equal != arg.npos) value = arg.substr(equal + 1);
             else if (++i < args.size() && !args[i].starts_with('-')) value = args[i];
@@ -39,6 +40,8 @@ Options parse(const std::vector<std::string>& args) {
                 options.config = path;
                 options.explicit_config = true;
             }
+            if (key == "--ca-file") options.ca_file = path;
+            if (key == "--game-host") options.game_host = value;
             if (key == "--root") options.root = path;
             if (key == "--mode") mode(value);
             if (key == "--import-config") {
@@ -56,6 +59,7 @@ Options parse(const std::vector<std::string>& args) {
         else if (arg == "--json") options.json = true;
         else if (arg == "--metrics") options.metrics = true;
         else if (arg == "--include-mail") options.include_mail = true;
+        else if (arg == "--include-progress") options.include_progress = true;
         else if (arg != "-noconsole" && arg != "--no-console") throw UsageError{};
     }
     if (options.words == std::vector<std::string>{"serve"}) {
@@ -65,7 +69,12 @@ Options parse(const std::vector<std::string>& args) {
     if ((options.metrics || used.contains("-noconsole") || used.contains("--no-console")) &&
         options.action != Action::serve) throw UsageError{};
     if (options.action == Action::serve && options.json) throw UsageError{};
-    if (options.include_mail && (options.words.empty() || options.words.front() != "migrate")) throw UsageError{};
+    if ((options.include_mail || options.include_progress) &&
+        (options.words.empty() || options.words.front() != "migrate")) throw UsageError{};
+    if (options.include_progress && !options.explicit_config) throw UsageError{};
+    if ((!options.ca_file.empty() || !options.game_host.empty()) &&
+        (options.words.size() != 8 || (options.words[0] != "play" && options.words[0] != "probe") ||
+         options.words[7] != "https")) throw UsageError{};
     if (options.action == Action::command) {
         auto& w = options.words;
         auto n = w.size();
@@ -83,7 +92,7 @@ Options parse(const std::vector<std::string>& args) {
                     ((w[1] == "show" || w[1] == "encode" || w[1] == "decode") && n == 3);
         } else if (w[0] == "table" || w[0] == "migrate") valid = n == 2 || n == 3;
         else if (w[0] == "probe" || w[0] == "play")
-            valid = n == 7 || (n == 8 && (w[7] == "http" || w[7] == "kcp"));
+            valid = n == 7 || (n == 8 && (w[7] == "http" || w[7] == "kcp" || w[7] == "https"));
         else if (w[0] == "kcp-ping") valid = n <= 2;
         else if (w[0] == "kcp-packet" || w[0] == "kcp-stream") valid = n == 2;
         else if (w[0] == "backup" || w[0] == "verify-backup") valid = n == 2;

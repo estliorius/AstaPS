@@ -1,6 +1,6 @@
 # 从 Java 版 MongoDB 离线迁移到 SQLite
 
-`astaps migrate` 从本地四个 JSON Lines 文件迁移账号、玩家资料、货币和背包中的堆叠物品、常驻角色、队伍、已解锁的传送点、个人地图标记和收藏表情。显式配置型号和槽位后还可以[迁移装备](#可选的装备迁移)。[普通邮件](#可选的普通邮件迁移)需要单独开启。**这是一部分游戏进度，不能用导出文件代替完整备份。** 请先让旧服停止写入，保留可回滚的 MongoDB 一致性备份。先在独立目录试迁，核对预演报告和玩家存档，再切换服务。
+`astaps migrate` 从本地四个 JSON Lines 文件迁移账号、玩家资料、货币和背包中的堆叠物品、常驻角色、队伍、已解锁的传送点、个人地图标记和收藏表情。显式配置型号和槽位后还可以[迁移装备](#可选的装备迁移)。[普通邮件](#可选的普通邮件迁移)和[任务、成就](#可选的任务和成就迁移)需要单独开启。**这是一部分游戏进度，不能用导出文件代替完整备份。** 请先让旧服停止写入，保留可回滚的 MongoDB 一致性备份。先在独立目录试迁，核对预演报告和玩家存档，再切换服务。
 
 ## 1. 从同一份快照导出
 
@@ -86,6 +86,61 @@ astaps migrate export astaps.sqlite3 --include-mail --json
 - 迁移过程不会向背包发放物品。必须显式保存布尔值 `isRead` 和 `isAttachmentGot`。缺少标记时拒绝导入，已领取的附件在新服无法再领。每封最多 128 行附件，同种物品合并计数。仅接受 `itemLevel=1`、确认是普通堆叠物品的附件。依据是六种已知货币或同一份导出中有普通堆叠记录，且无装备记录或装备规则冲突。
 - 收到 `UNSUPPORTED_MAIL_ITEM` 或领取状态无法确认时，先在旧服核对处理，再重新导出。也可以不迁移邮箱，另行导出默认四个集合。不要通过手动补写领取状态或改动等级让预演通过。
 
+### 可选的任务和成就迁移
+
+先核对两个服的规则和奖励语义。在旧服处理明确待发的任务奖励，领取待领的成就和成就组奖励，再从同一停写快照重新导出所有集合。迁移器只写进度和历史标志，不发物品，不把旧服待发奖励转换为新服奖励。
+
+1. 在新服配置文件的 `native.rules` 指定目标规则文件。新服必须有对应的 `world.quests`、`world.achievements` 和涉及的 `world.achievementGroups` 定义。
+2. 在导出目录内创建 `progress-map.json`。它是单个 JSON 对象，最多 1 MiB。示例把旧服父任务 7100 映射为新服任务 1，把两个旧成就映射为新服成就 2、3，把旧成就组 7103 映射为新服组 4。示例编号均为演示值。
+
+```json
+{
+  "quests": {"7100": 1},
+  "achievements": {"7101": 2, "7102": 3},
+  "achievementGroups": {"7103": 4}
+}
+```
+
+每类映射都从旧服正整数编号指向不同的新服正整数编号。两个服编号相同也必须显式填写。仅迁移父任务可以只保留 `quests`，仅迁移成就可以省去 `quests`。省略不使用的类别，不写空对象。新服中凡包含已映射成就的组都必须映射，其他组不填。核实双方组内条件一致，避免旧组和新组的领奖资格不对应。
+
+3. 在第 1 步的四个文件之外，只导出映射选中的集合。下列两个例子分别用于任务和成就。只读工具可[在数据库端进一步筛选嵌套字段](mongo-export.md#导出任务和成就)。
+
+```sh
+mongoexport --db grasscutter --collection quests --jsonFormat=canonical \
+  --fields '_id,ownerUid,parentQuestId,state,isFinished,completionRewardGranted,childQuests' \
+  --out export/quests.jsonl
+mongoexport --db grasscutter --collection achievements --jsonFormat=canonical \
+  --fields '_id,uid,achievementList,takenGoalRewardIdList' \
+  --out export/achievements.jsonl
+```
+
+4. 先预演，确认记录数、映射及奖励历史后再执行第二条命令建库。两次应使用相同配置和同一份导出目录。有邮件文件时两次均加 `--include-mail`。这份配置中的装备映射和背包限制同样会生效。
+
+```sh
+astaps --config=config.json migrate export --include-progress --json
+astaps --config=config.json migrate export astaps.sqlite3 --include-progress --json
+```
+
+**任务**按 `ownerUid` 和 `parentQuestId` 关联。同一玩家同一父任务只能有一份。仅 `state=PARENT_QUEST_STATE_FINISHED` 且 `isFinished=true` 才写入完成记录。接受 Java 枚举名或对应整数。失败和取消都跳过，不推断子任务分支。完成记录按目标规则写满进度，未知时间为 0。`completionRewardGranted` 为真时标记已领，旧档缺失或为 null 时也不补发，并统计为 `counts.unknownQuestHistories`。
+
+**已接任务**仅在父任务状态为 `PARENT_QUEST_STATE_NONE`、`isFinished` 和 `completionRewardGranted` 均明确为假时检查 `childQuests`。其中至少一个子任务要处于 `QUEST_STATE_UNFINISHED`，有有效的正数 `acceptTime` 且没有结束时间。编号和所属父任务必须匹配，同一玩家的子任务不能重复归属。以当前进行中子任务最早的接取时间作为 `startedAt`，进度置 0，仍须满足所有新服前置条件。未导出子任务、时间不详或没有活动证据时跳过。涉及新服 `objectives` 分阶段目标的已接任务计入 `skipped.objectiveQuests`，请玩家进服后重新接取以初始化目标。时间均为 Unix 秒，不能晚于迁移时钟。手工导出 `childQuests` 会包含额外脚本数据，建议优先用只读工具。
+
+**成就**按 `uid` 关联，每名玩家最多一份。逐个检查 `achievementList` 的十进制键与记录内的 `id` 相同。支持 `Status_UNFINISHED`、`Status_FINISHED`、`Status_REWARD_TAKEN` 或对应整数 1、2、3。总进度 `totalProgress` 必须为正，当前进度 `curProgress` 和完成状态必须一致。已完成条目写入目标规则的满进度，保留 `finishTimestampSec`，缺失时填 0。未完成的正进度仅在两服目标数相同时保留。
+
+- `Status_REWARD_TAKEN` 或 `rewardClaimed=true` 都表示已经领取。撤销后仍按未完成保存，重新完成也不会再次发奖。旧档中未完成且缺少 `rewardClaimed` 的成就同样保护。即使当前进度为 0，也会为这两类记录保留禁止重发的标志。明确未领且进度为 0 的条目跳过。
+- 映射成就组时需要数组 `takenGoalRewardIdList`。保留组的已领历史，即使组内成就后来被撤销。组已满足新服条件却没有领取记录会拒绝导入。
+- 任务或成就已有进度时，导入记录必须满足新服的 `requires` 和 `requiresQuests`。仅保存防止重发标志的零进度条目不会解锁后续内容。
+
+| 核对项 | 报告 |
+| --- | --- |
+| 任务行数 | `counts.quests + counts.acceptedQuests + skipped.unfinishedQuests + skipped.objectiveQuests + skipped.unmappedQuests` |
+| 成就文档数 | `counts.achievementDocuments` |
+| 全部成就条目 | `counts.achievements + counts.partialAchievements + skipped.untouchedAchievements + skipped.unmappedAchievements` |
+| 未完成条目中的已领奖撤销记录、未知领奖历史 | `counts.revokedAchievements`、`counts.unknownAchievementHistories` |
+| 组领取条目 | `counts.achievementGroupClaims + skipped.unmappedGroupClaims` |
+
+`PROGRESS_NOT_REQUESTED` 表示目录里有进度文件但未开启选项。`PROGRESS_GROUP_MAP_MISMATCH` 表示成就组映射与关联成就不匹配。`PROGRESS_PREREQUISITE_MISSING` 表示缺少新服要求的前置完成记录。`PENDING_QUEST_REWARD`、`PENDING_ACHIEVEMENT_REWARD` 或 `PENDING_GROUP_REWARD` 表示存在待结算记录。请在旧服确认实际领取状态、核对映射，再从一致快照重新导出。不要直接改写领奖标志或删减行来通过校验。预演无法发现导出时遗漏的玩家、成就条目或映射。未映射的历史在新服没有防重复领取保护，启用奖励规则前应逐项确认。
+
 ### 映射和取舍
 
 | 数据 | 处理 |
@@ -103,7 +158,7 @@ astaps migrate export astaps.sqlite3 --include-mail --json
 | 队伍 | 读取 `teamManager.teams` 中的名称和角色顺序。`currentTeamIndex` 是队伍编号，`currentCharacterIndex` 从 0 开始。忽略空槽并计入 `skipped.emptyTeams`。未指定队伍时选编号最小的非空队，未指定成员时选首位。有角色但没有非空队伍时，取最小角色 ID 创建一队。 |
 | 传送点 | 读取 `unlockedScenePoints`，把未知解锁时间和已结算标记写为 0，避免再次发奖。须在新服规则中存在对应场景和点位才可传送。探索度在下次新解锁时重算。旧服有强制锁定点、待结算奖励或奖励快照时拒绝迁移，先在旧服核查锁定条件和发奖流水。 |
 
-**不迁移**旧密码或哈希、邮箱、权限、封禁状态、会话和令牌。未开启的普通邮件、礼物箱、好友、聊天、任务、成就、抽卡、活动、家园、商店限购、其他领奖流水及未列明的进度也不迁移。新服启用奖励规则前，请核查旧服已领取的奖励和限额，避免重复发放。
+**不迁移**旧密码或哈希、邮箱、权限、封禁状态、会话和令牌。未开启的普通邮件、未映射的任务与成就、子任务分支、礼物箱、好友、聊天、抽卡、活动、家园、商店限购、其他领奖流水及未列明的进度也不迁移。新服启用奖励规则前，请核查旧服已领取的奖励和限额，避免重复发放。
 
 ### 拒绝导入的情况
 

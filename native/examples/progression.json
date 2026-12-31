@@ -10,6 +10,7 @@
     },
     "avatar": {
       "exp": [10, 20, 30],
+      "targetMaterial": 105,
       "materials": {
         "101": {"exp": 10, "cost": {"102": 1}},
         "105": {"exp": 5}

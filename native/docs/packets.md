@@ -30,12 +30,13 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 心跳与玩家存档（69 种）
+## 心跳与玩家存档
 
 表中的 `Req` 对应同名前缀的 `Rsp`。使用通知的请求单独标明回复类型。
 
 | 请求 | 写存档 | 字段及行为 |
 | --- | --- | --- |
+| `UnionCmdNotify` | 是 | [批量个人请求](#批量个人请求)，读操作共享快照，所有写入一次提交 |
 | `PingReq` | 否 | 回传 `seq` 和 `client_time` |
 | `GetPlayerSocialDetailReq` | 否 | `uid` 仅限本人，返回个人资料、生日和已完成成就数，回传 `param` |
 | `GetOnlinePlayerInfoReq` | 否 | 按 `target_uid` 读取本人基本资料，不支持外部账号标识 |
@@ -238,6 +239,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `PlayerGuestConfirmMatchReq` | 是 | 其他成员设置自己的准备状态 |
 | `ChangeMpTeamAvatarReq` | 是 | 传自己的角色 GUID 及只包含同一 GUID 的列表，角色切换后需重新准备 |
 | `PlayerEnterDungeonReq` | 是 | 房主确认副本编号后开战，其他人必须已准备 |
+| `StartCoopPointReq` | 是 | 指定本场 `coop_point`，激活队员间的合作目标 |
 | `DungeonWayPointActivateReq` | 是 | 用 `way_point_id` 激活当前关的团队中继点 |
 | `DungeonSlipRevivePointActivateReq` | 是 | 传入当前关的 `slip_revive_point_id`，为自己绑定复活点 |
 | `DungeonDieOptionReq` | 是 | 仅支持 `die_option=3`，服务器检查自己的倒地状态和剩余次数 |
@@ -373,6 +375,91 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `SetReliquaryLockGeneralOptionReq` | 是 | 修改保护偏好，返回当前锁定选项 |
 | `ReliquaryFilterStateSaveNotify` | 是 | 保存筛选条件，返回确认后的过滤状态 |
 
+## 目标升级和成就组
+
+[规则与示例](progression.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `AvatarPromotionLevelReq` | 是 | 按目标等级自动核算材料与费用，不越过突破上限 |
+| `TakeAchievementGoalRewardReq` | 是 | 按编号批量领取已完成的成就组奖励，使用完成时保存的奖励清单 |
+
+## 场景设施
+
+[规则与示例](facilities.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `EvtAvatarLockChairReq` | 是 | 在附近预约已配置的座位，核对位置和朝向 |
+| `EvtAvatarSitDownNotify` | 是 | 本人在预约有效时坐下 |
+| `EvtAvatarStandUpNotify` | 是 | 本人起立并释放当前座位 |
+| `HitTreeNotify` | 是 | 按当前位置、可见性和冷却采集指定树木 |
+| `GetHomeExchangeWoodInfoReq` | 否 | 查询家园木材兑换额度和已用数量 |
+| `CreateVehicleReq` | 是 | 在附近站点调度配置中的载具 |
+| `VehicleInteractReq` | 是 | 本人上下车，行程由设施规则和场景坐标约束 |
+
+## 家园邀约与互动
+
+[规则与示例](residents.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `HomeAvatarSummonEventReq` | 是 | 按已摆放的家具和角色发起限时邀约，返回可互动事件 |
+| `HomeAvatarSummonFinishReq` | 是 | 核对邀约、谈话、费用和有效期，完成后生成待领奖励 |
+| `HomeAvatarTalkReq` | 是 | 每日交流或为当前邀约选择一个话题 |
+| `HomeAvatarRewardEventGetReq` | 是 | 领取结算时保存的物品和好感奖励 |
+| `HomeResourceTakeFetterExpReq` | 是 | 按角色提取累积的家园好感经验 |
+
+## 实时战斗技能与投射物
+
+[规则与示例](field.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `ClientAbilityInitFinishNotify` | 是 | 为当前角色选择一至四个场内技能 |
+| `ClientAbilitiesInitFinishCombineNotify` | 是 | 在自己的实体上初始化技能列表 |
+| `ClientAbilityChangeNotify` | 是 | 更换已装配技能，保留原有冷却和序号 |
+| `AbilityInvocationsNotify` | 是 | 按递增事件号使用一次已装配技能 |
+| `EvtBulletMoveNotify` | 是 | 核验指定弹体的当前整数坐标 |
+| `EvtBulletHitNotify` | 是 | 按服务端判定核对命中点和敌人编号 |
+| `EvtBulletDeactiveNotify` | 是 | 确认指定弹体的最终位置 |
+
+## 场景水域与交互
+
+[规则与示例](hazards.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `WorldPlayerReviveReq` | 是 | 按倒地记录与复活倒计时移到服务端安全坐标 |
+| `AvatarDieAnimationEndReq` | 是 | 本人确认倒地动画已结束，复活仍须满足时间条件 |
+| `SceneEntityDrownReq` | 是 | 核对本人所在水域与经过时间后确认倒地 |
+| `PersonalSceneJumpReq` | 是 | 按服务端映射的入口校验场景、标记与距离 |
+| `ExitTransPointRegionNotify` | 是 | 核对玩家已经离开已发现的传送点区域 |
+| `ExecuteGroupTriggerReq` | 是 | 按场景配置的名称和实体号执行开关交互 |
+
+## 临时角色试炼
+
+[规则与示例](trials.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `EnterTrialAvatarActivityDungeonReq` | 是 | 选择当前开放的试炼，进入或恢复服务器配置的临时队伍 |
+| `ReceivedTrialAvatarActivityRewardReq` | 是 | 领取试炼首胜奖励快照 |
+| `GetAllSceneGalleryInfoReq` | 否 | 查询本人进行中的试炼、回合与目标进度 |
+
+## 分阶段组合任务
+
+[规则与示例](objectives.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `AddQuestContentProgressReq` | 是 | 按目标类型和编号提交已积累的进度 |
+| `_AddQuestContentProgressBatchReq` | 是 | 在同一存档版本提交多个不同的目标，失败时全部回滚 |
+| `WatcherEventNotify` | 是 | 按观察目标编号提交已验证数量 |
+| `WatcherEventStageNotify` | 是 | 同时核对当前阶段，不能重放以前的任务记录 |
+| `WatcherEventTypeNotify` | 是 | 按触发类型、编号和当前阶段核验提交 |
+| `CancelCoopTaskReq` | 是 | 放弃未完成的组合任务，重新接取时从头开始 |
+
 ## 已认证连接与进场
 
 以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。
@@ -410,6 +497,12 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 只有双方账号可用、互为好友且没有屏蔽时才可私聊。接收方主动拉取消息，支持离线保存。文本中的命令前缀没有特殊含义，图标和分享内容返回 `UNSUPPORTED_CHAT_CONTENT`。两个拉取请求都返回按编号升序排列的 `chat_info`，不会自动标为已读。分页参数为 0 等同省略。翻到上一页时传入当前页首条的 `sequence`。
 
 `ChatInfo.uid` 是发送人，`to_uid` 是接收人，`is_read` 以本次调用者为准，本人发送的消息始终视为已读。`sequence` 使用数据库消息编号，`time` 使用 Unix 秒。这两个字段均为无符号 32 位整数，超出范围时省略对应字段。需要完整的 64 位编号或按指定编号确认已读时，请用 JSON 的 `chat.history` 和 `chat.read`。
+
+## 批量个人请求
+
+将 1 至 16 个个人请求按顺序放入 `UnionCmdNotify.cmd_list`。每项填写命令号 `message_id` 与序列化后的 Protobuf 正文 `body`，无需嵌套帧头。空正文可省略。单项正文不超过 64 KiB，整批输入正文合计不超过 256 KiB，返回正文合计不超过 512 KiB。回复为同名通知，列表顺序与输入一致，每项带相应的应答命令号和二进制正文。
+
+整批需要同一份个人存档版本。所有操作共享一个时间点和私有存档副本，后面的查询可看到前面的修改。只包含读取的请求保留原版本。含写入的批次在所有应答编码成功后只提交一次，最多执行 32 个实际动作。个人资料、背包交易和任务等均遵守单条消息的授权与业务校验。嵌套批次、心跳、登录、房间和跨用户社交操作会被拒绝。遇到版本冲突，请先重新读取存档并核对实际状态。
 
 ## 数据约定与限制
 

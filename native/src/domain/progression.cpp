@@ -5,6 +5,7 @@
 #include <io/xiaohua/domain/rule_data.hpp>
 
 #include <algorithm>
+#include <set>
 
 namespace io::xiaohua::domain::progression {
 namespace {
@@ -22,13 +23,28 @@ void check_items(const Json& items, const Json& rules) {
 }
 
 void check_player(const Json& player, const Json& rules) {
-    fields(player, {"exp", "sources"}, {"rewards"});
+    fields(player, {"exp", "sources"}, {"rewards", "experienceEvents"});
     const auto cap = check_curve(player.at("exp"));
     const auto& sources = section(player, "sources");
     if (sources.empty() || sources.size() > max_entries) throw Error("INVALID_EXP_SOURCES");
     for (const auto& [id, amount] : sources.items()) {
         identifier(id);
         positive(amount);
+    }
+    const auto& events = section(player, "experienceEvents");
+    if (!events.empty()) {
+        if (events.size() > 128) throw Error("TOO_MANY_EXP_EVENTS");
+        const SignalSources catalogue(rules);
+        std::set<std::pair<std::string, std::int32_t>> bound;
+        for (const auto& [key, event] : events.items()) {
+            fields(event, {"signal", "id", "dailyLimit"});
+            if (!sources.contains(key)) throw Error("UNKNOWN_EXP_SOURCE");
+            const auto name = text(event.at("signal"), 32);
+            const auto id = positive(event.at("id"));
+            number(event.at("dailyLimit"), 1, 1000);
+            if (!catalogue.contains(name, id)) throw Error("UNKNOWN_EXP_EVENT");
+            if (!bound.emplace(name, id).second) throw Error("DUPLICATE_EXP_EVENT");
+        }
     }
     for (const auto& [key, reward] : section(player, "rewards").items()) {
         const auto level = identifier(key);
@@ -62,7 +78,7 @@ const Json& promotions(const Json& avatar) {
 }
 
 void check_avatar(const Json& avatar, const Json& rules) {
-    fields(avatar, {"exp", "materials"}, {"promotions"});
+    fields(avatar, {"exp", "materials"}, {"promotions", "targetMaterial"});
     const auto cap = check_curve(avatar.at("exp"));
     const auto& materials = section(avatar, "materials");
     if (materials.empty() || materials.size() > max_entries) throw Error("INVALID_EXP_MATERIALS");
@@ -74,6 +90,8 @@ void check_avatar(const Json& avatar, const Json& rules) {
         charge(total, id, material, 1);
         check_items(total, rules);
     }
+    if (avatar.contains("targetMaterial") &&
+        !materials.contains(std::to_string(positive(avatar.at("targetMaterial"))))) throw Error("UNKNOWN_EXP_MATERIAL");
     const auto& steps = promotions(avatar);
     if (!steps.is_array() || steps.size() >= avatar.at("exp").size()) throw Error("INVALID_PROMOTIONS");
     std::int64_t last = 1;
@@ -149,8 +167,11 @@ std::int64_t experience(const Json& items, const Json& materials, Json& cost) {
     return earned;
 }
 
-void train(Json& state, bool promote, const Json& args, const Json& config) {
+void train(Json& state, std::string_view action, const Json& args, const Json& config) {
+    const bool promote = action == "avatar.promote";
+    const bool target = action == "avatar.advance";
     if (promote) fields(args, {"avatarId"});
+    else if (target) fields(args, {"avatarId", "targetLevel"});
     else fields(args, {"avatarId", "items"});
     auto& saved = owned(state, args);
     const auto& steps = promotions(config);
@@ -168,6 +189,7 @@ void train(Json& state, bool promote, const Json& args, const Json& config) {
 
     Json cost = Json::object();
     std::int64_t earned = 0;
+    std::int64_t requested = 0;
     if (promote) {
         if (stage == stages) throw Error("PROMOTION_LIMIT");
         if (level < ceiling(stage)) throw Error("PROMOTION_LOCKED");
@@ -176,15 +198,32 @@ void train(Json& state, bool promote, const Json& args, const Json& config) {
             throw Error("PROMOTION_LOCKED");
         cost = step.at("cost");
         ++stage;
+    } else if (target) {
+        if (!config.contains("targetMaterial")) throw Error("TARGET_LEVEL_DISABLED");
+        requested = number(args.at("targetLevel"), 2, max_level);
+        if (requested <= level || requested > ceiling(stage)) throw Error("INVALID_TARGET_LEVEL");
+        const auto key = std::to_string(positive(config.at("targetMaterial")));
+        const auto& material = config.at("materials").at(key);
+        const auto unit = positive(material.at("exp"));
+        std::int64_t needed = -number(saved.value("exp", Json(0)));
+        for (auto i = level; i < requested; ++i) needed += positive(curve.at(i - 1));
+        if (needed > 0) {
+            const auto count = (needed + unit - 1) / unit;
+            if (count > INT32_MAX) throw Error("STACK_LIMIT");
+            charge(cost, key, material, count);
+            earned = count * unit;
+        }
     } else {
         if (level == ceiling(stage)) throw Error("LEVEL_LIMIT");
         earned = experience(args.at("items"), config.at("materials"), cost);
     }
 
     auto next = saved;
-    advance(next, curve, level, ceiling(stage), earned);
+    // Keep surplus as credit. Never cross the requested level or promotion
+    // ceiling, and only debit the materials needed after existing credit.
+    advance(next, curve, level, target ? requested : ceiling(stage), earned);
     next["promoteLevel"] = stage;
-    economy::consume(state, cost);
+    if (!cost.empty()) economy::consume(state, cost);
     saved.swap(next);
 }
 } // namespace
@@ -201,9 +240,39 @@ Json catalog(const Json& rules) {
     return section(rules, "progression");
 }
 
+// Only trusted signals emitted by a successful server action reach this
+// method. A stack purchase generates one event, regardless of stack size.
+void after(Json& state, const Signals& signals, const Json& rules, std::int64_t now) {
+    const auto& config = section(section(rules, "progression"), "player");
+    const auto& events = section(config, "experienceEvents");
+    if (events.empty() || signals.empty()) return;
+    if (now < 0 || now > max_time) throw Error("INVALID_TIME");
+    auto& profile = state.at("profile");
+    const auto cap = static_cast<std::int64_t>(config.at("exp").size()) + 1;
+    const auto day = economy::period(now, "daily");
+    for (const auto& [key, def] : events.items()) {
+        if (player_level(profile) >= cap) return;
+        const auto& name = def.at("signal").get_ref<const std::string&>();
+        if (std::ranges::none_of(signals, [&](const auto& event) {
+                return event.type == name && def.at("id") == event.id;
+            })) continue;
+        const auto& log = section(profile, "experienceEvents");
+        if (log.contains("day") && number(log.at("day")) > day) throw Error("CLOCK_ROLLBACK");
+        const auto count = log.value("day", Json(-1)) == day
+            ? number(section(log, "counts").value(key, Json(0)), 0, 1000) : 0;
+        if (count >= positive(def.at("dailyLimit"))) continue;
+        // award swaps the profile, so look up its daily log again afterwards.
+        award(profile, {{"id", identifier(key)}}, config);
+        auto& current = profile["experienceEvents"];
+        if (current.is_null() || current.at("day") != day)
+            current = {{"day", day}, {"counts", Json::object()}};
+        current.at("counts")[key] = count + 1;
+    }
+}
+
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now, bool admin) {
     if (action != "player.exp" && action != "player.level.claim" &&
-        action != "avatar.upgrade" && action != "avatar.promote") return false;
+        action != "avatar.upgrade" && action != "avatar.advance" && action != "avatar.promote") return false;
     if (action == "player.exp" && !admin) throw Error("ADMIN_REQUIRED");
     if (now < 0 || now > max_time) throw Error("INVALID_TIME");
     const auto& config = section(rules, "progression");
@@ -214,7 +283,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
         award(state.at("profile"), args, config.at("player"));
     } else {
         if (!config.contains("avatar")) throw Error("PROGRESSION_DISABLED");
-        train(state, action == "avatar.promote", args, config.at("avatar"));
+        train(state, action, args, config.at("avatar"));
     }
     return true;
 }

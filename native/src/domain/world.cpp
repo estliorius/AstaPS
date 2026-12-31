@@ -75,12 +75,14 @@ void validate_goals(const Json& goals, const Json& rules, const Json* quests = n
     for (const auto& [id, goal] : goals.items()) {
         identifier(id);
         if (quests) {
-            fields(goal, {"target", "requires", "rewards", "requiresQuests"});
+            fields(goal, {"target", "requires", "rewards", "requiresQuests", "title", "text"});
             prerequisites(goal, "requiresQuests", *quests);
         } else {
-            fields(goal, {"target", "requires", "rewards"});
+            fields(goal, {"target", "requires", "rewards", "title", "text"});
         }
         if (!goal.contains("target")) throw Error("MISSING_TARGET");
+        if (goal.contains("title")) text(goal.at("title"), 48);
+        if (goal.contains("text")) text(goal.at("text"), 240);
         positive(goal.at("target"));
         validate_rewards(goal, rules);
         const auto deps = prerequisites(goal, "requires", goals);
@@ -210,6 +212,30 @@ void waypoint(Json& state, std::string_view action, const Json& args, const Json
     }
 }
 
+void complete_groups(Json& world, const Json& rules, std::int64_t now) {
+    const auto& groups = section(section(rules, "world"), "achievementGroups");
+    const auto& progress = section(world, "achievements");
+    for (const auto& [key, group] : groups.items()) {
+        if (section(world, "achievementGroups").contains(key)) continue;
+        if (!std::ranges::all_of(group.at("requires"), [&](const auto& id) {
+                return section(progress, std::to_string(positive(id))).contains("completedAt");
+            })) continue;
+        auto& earned = records(world, "achievementGroups");
+        if (earned.size() >= max_goals) throw Error("TOO_MANY_GOALS");
+        earned[key] = {{"completedAt", now}, {"pendingRewards", group.at("rewards")}};
+    }
+}
+
+void claim_group(Json& state, const Json& args, const Json& rules, std::int64_t now) {
+    arguments(args, {"groupId"});
+    const auto key = std::to_string(positive(args.at("groupId")));
+    auto& world = records(state, "world");
+    // Also handle imported saves whose achievements predate group support.
+    complete_groups(world, rules, now);
+    if (!section(world, "achievementGroups").contains(key)) throw Error("REWARD_NOT_READY");
+    claim(state, world.at("achievementGroups").at(key), rules, now);
+}
+
 void goal(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now) {
     const bool quest = action.starts_with("quest.");
     const bool progress = action.ends_with(".progress");
@@ -245,7 +271,13 @@ void goal(Json& state, std::string_view action, const Json& args, const Json& ru
     entry["progress"] = current;
     if (current == target) {
         entry["completedAt"] = now;
-        entry["pendingRewards"] = section(definition, "rewards");
+        // Some imported, unfinished achievements have no reliable legacy
+        // claim history. Preserve progress without reissuing a prior reward.
+        if (entry.value("rewardSuppressed", false)) {
+            entry.erase("rewardSuppressed");
+            entry["claimedAt"] = 0;
+        } else entry["pendingRewards"] = section(definition, "rewards");
+        if (!quest) complete_groups(world, rules, now);
     }
 }
 
@@ -361,10 +393,21 @@ void team(Json& state, std::string_view action, const Json& args, std::int64_t n
 void validate(const Json& rules) {
     if (!rules.is_object()) throw Error("INVALID_RULES");
     const auto& world = section(rules, "world");
-    fields(world, {"scenes", "quests", "achievements"});
+    fields(world, {"scenes", "quests", "achievements", "achievementGroups"});
     const auto& quests = section(world, "quests");
     validate_goals(quests, rules);
-    validate_goals(section(world, "achievements"), rules, &quests);
+    const auto& achievements = section(world, "achievements");
+    validate_goals(achievements, rules, &quests);
+    const auto& groups = section(world, "achievementGroups");
+    if (groups.size() > 256) throw Error("TOO_MANY_GOALS");
+    for (const auto& [id, group] : groups.items()) {
+        identifier(id);
+        fields(group, {"name", "requires", "rewards"});
+        if (!group.contains("name")) throw Error("MISSING_FIELD");
+        text(group.at("name"), 64);
+        if (prerequisites(group, "requires", achievements).empty()) throw Error("INVALID_PREREQUISITES");
+        economy::validate_bundle(section(group, "rewards"), rules);
+    }
     const auto& scenes = section(world, "scenes");
     if (scenes.size() > max_scenes) throw Error("TOO_MANY_SCENES");
     std::size_t total_points = 0;
@@ -405,6 +448,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
     if (action == "waypoint.unlock" || action == "waypoint.discover" ||
         action == "waypoint.teleport" || action == "waypoint.claim")
         waypoint(state, action, args, rules, now);
+    else if (action == "achievement.group.claim") claim_group(state, args, rules, now);
     else if (action == "quest.accept" || action == "quest.progress" || action == "quest.claim" ||
              action == "achievement.progress" || action == "achievement.claim")
         goal(state, action, args, rules, now);

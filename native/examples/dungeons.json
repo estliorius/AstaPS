@@ -31,6 +31,22 @@
       ],
       "rewards": {"103": 2},
       "firstRewards": {"110": 1}
+    },
+    "4": {
+      "name": "双灯守夜",
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "coop": {
+        "pointId": 401,
+        "required": 2,
+        "rescues": 1,
+        "hpPercent": 50,
+        "rewards": {"110": 1}
+      },
+      "rewards": {"101": 2},
+      "firstRewards": {"102": 1}
     }
   }
 }

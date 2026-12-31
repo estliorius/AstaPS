@@ -1,0 +1,23 @@
+{
+  "facilities": {
+    "chairs": {
+      "61": {"sceneId": 1, "name": "望潮长凳", "position": [0, 0, 0], "direction": 90, "range": 2}
+    },
+    "trees": {
+      "71": {"sceneId": 1, "name": "风岸榆", "position": [0, 0, 2], "range": 3, "cooldownSeconds": 30, "rewards": {"42": 2}}
+    },
+    "wood": {
+      "42": {"name": "榆木", "cost": {"101": 2}, "dailyLimit": 5}
+    },
+    "vehicles": {
+      "81": {
+        "sceneId": 1, "name": "巡堤轨车", "cooldownSeconds": 3,
+        "stations": [
+          {"name": "观测站", "position": [0, 0, 0]},
+          {"name": "货场", "position": [4, 0, 0]},
+          {"name": "升降梯", "position": [7, 0, 0]}
+        ]
+      }
+    }
+  }
+}

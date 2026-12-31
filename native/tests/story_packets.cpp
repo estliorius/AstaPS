@@ -21,8 +21,9 @@ int main() {
                       {"item_param_list", Json::array({item, Json{{"item_id", 102}, {"count", 1}}})}};
 
     const auto locked = f.send(lines).at("locked_personal_line_list");
-    require(locked.size() == 2 && locked.front().at("personal_line_id") == 2);
-    require(locked.back().at("lock_reason") == "LockReason_QUEST" && locked.back().at("quest_param").at("quest_id") == 1);
+    require(locked.size() == 3 && locked.front().at("personal_line_id") == 2);
+    require(locked.at(1).at("personal_line_id") == 3 && locked.at(1).at("quest_param").at("quest_id") == 1);
+    require(locked.back().at("lock_reason") == "LockReason_QUEST" && locked.back().at("quest_param").at("quest_id") == 2);
     require(f.send(gates, request).at("_lacking_resource_info").at("_focused_parent_quest_id_list") == Json::array({1}));
     const auto available = f.send(data).at("_anecdote_info_list");
     require(available.front().at("state") == 1 && available.back().value("state", 0) == 0);
@@ -53,9 +54,15 @@ int main() {
     f.denied(choose, choice, "STALE_STORY_SEQUENCE");
     f.players.execute(f.uid, "combat.start", {{"encounterId", 1}, {"avatarId", 7}});
     for (int i = 0; i < 2; ++i) f.players.execute(f.uid, "combat.turn", {{"skill", "basic"}});
-    require(f.send(lines) == empty);
+    const auto remaining = f.send(lines).at("locked_personal_line_list");
+    require(remaining.size() == 1 && remaining.front().at("personal_line_id") == 5);
+    const auto status = [](const Json& response, int story) {
+        for (const auto& row : response.at("_anecdote_info_list"))
+            if (row.at("id") == story) return row.value("state", 0);
+        throw std::runtime_error("Missing story");
+    };
     require(f.send(start, third, true) == third);
-    require(f.send(data).at("_anecdote_info_list").back().at("state") == 2);
+    require(status(f.send(data), 3) == 2);
     require(f.send(gates, request).at("_lacking_resource_info").at("lacked_place_list") == Json::array({71}));
     f.denied(deliver, giving, "STORY_REGION_REQUIRED");
     f.players.execute(f.uid, "scene.move", {{"position", {4, 0, 0}}});
@@ -79,11 +86,11 @@ int main() {
     } catch (const storage::Conflict&) {}
     f.denied(deliver, giving, "STALE_STORY_STAGE");
     const auto finished = f.send(data);
-    require(finished.at("_anecdote_info_list").back().at("state") == 3);
+    require(status(finished, 3) == 3);
     require(finished.at("_anecdote_reward_info").at("_completed_anecdote_id_list") == Json::array({1, 3}));
     require(f.send(claim, reward, true) == reward);
     require(f.players.get(f.uid).state.at("inventory") == Json{{"109", 2}});
-    require(f.send(data).at("_anecdote_info_list").back().at("state") == 4);
+    require(status(f.send(data), 3) == 4);
     f.denied(claim, reward, "REWARD_ALREADY_CLAIMED");
     require(f.tested.size() == protocol::handlers::story_requests.size());
     for (auto name : protocol::handlers::story_requests) require(f.tested.contains(name));

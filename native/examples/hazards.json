@@ -1,0 +1,17 @@
+{
+  "hazards": {
+    "water": {
+      "51": {
+        "sceneId": 1, "name": "回流浅滩",
+        "min": [-1, 0, -4], "max": [1, 0, -2],
+        "seconds": 8, "revive": [0, 0, -1], "reviveSeconds": 3
+      }
+    },
+    "jumps": {
+      "61": {"sceneId": 1, "entityId": 13}
+    },
+    "triggers": {
+      "intake": {"sceneId": 1, "entityId": 11}
+    }
+  }
+}

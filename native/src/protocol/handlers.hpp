@@ -42,7 +42,9 @@ struct Context {
     const Json& in;
     std::optional<std::int64_t> version;
 
-    std::optional<domain::Players::Transaction> transaction;
+    // A single request or a bounded packet bundle borrows its dispatcher's
+    // private transaction. Only the dispatcher may commit it.
+    domain::Players::Transaction* transaction;
 
     std::int64_t now() const {
         return transaction ? transaction->now() : milliseconds_now() / 1000;

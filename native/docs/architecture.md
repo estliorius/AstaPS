@@ -17,8 +17,8 @@ astaps / CLI
             ├─ economy / world / production / expeditions / supplies
             ├─ equipment / gear / progression / training / profile / onboarding / civic
             ├─ combat / field / tower / challenge
-            ├─ scenes / navigation / markers / housing
-            ├─ events / stories / investigation / seasons
+            ├─ scenes / navigation / markers / housing / facilities / residents / hazards
+            ├─ events / stories / investigation / seasons / objectives
             └─ storage → SQLite
 ```
 
@@ -40,6 +40,12 @@ astaps / CLI
 4. 二进制入口先编码应答，再提交写入。即使遇到 Protobuf 字段超出范围，也不会留下部分扣款。
 5. SQLite 只接受与当前版本相符的写入，两名并发写入者最多有一名成功。新版本随成功应答返回。无客户端版本的本地管理操作可以基于更新后的快照重新计算。
 
+### 批处理和跨节点互斥
+
+`UnionCmdNotify` 中的个人操作共享一份 `Players::Transaction`。后续读取能见到前面的修改，只有包含写入的成功批次才会递增版本。连接、房间与社交操作不能混入个人批次。[批处理约定](packets.md#批量个人请求)给出了请求个数和正文大小限制。
+
+个人战斗和占用角色的场景设施在写存档时同时检查多人房间。即使是同一批次中间的一步也会保留该要求。SQLite 的 `BEGIN IMMEDIATE` 覆盖房间检查与版本比对，房间开战时也会检查个人状态和版本。两条路径使用同一数据库，避免不同进程同时将角色投入两场战斗。进行中和允许限时救援的房间都占用角色。
+
 ## 新增和验证功能
 
 新增业务模块时，把公开接口放在 `native/include/io/xiaohua/`，实现放在 `native/src/`。为配置添加启动校验，清楚区分管理员和玩家动作。新增请求处理器要在 `protocol/dispatcher.cpp` 的路由表中声明输入、输出和是否写入，并在 `native/tests/dispatcher.cpp` 中覆盖真实序列化、失败回滚和版本冲突。按功能拆分的路由可以通过 `native/tests/packet_fixture.hpp` 构建真实协议帧，校验写入冲突、返回类型和失败前后的完整状态。社交、房间和连接处理器有独立的测试和事务机制。
@@ -48,10 +54,15 @@ astaps / CLI
 
 | 示例 | 配套章节 |
 | --- | --- |
+| `facilities` | `scenes`、`housing` |
+| `hazards` | `scenes`、`world` |
+| `residents` | `housing`、`training` |
 | `civic` | `scenes`、`world` |
 | `field`、`scenarios` | `scenes` |
 | `dungeons`、`tower`、`challenge` | `combat` |
 | `stories` | `scenes`、`combat`、`dungeons` |
+| `trials` | `combat` |
+| `objectives` | 演示的 `world`、`economy`、`combat`、`field`、`scenes` |
 | `seasons` | 演示的 `economy`、`combat`、`dungeons` |
 | `investigation` | 演示的 `economy`、`scenes`、`stories`、`combat`、`dungeons`、`tower` |
 

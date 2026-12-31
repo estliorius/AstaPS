@@ -3,7 +3,16 @@
 #include "social.hpp"
 #include <io/xiaohua/protocol/connection.hpp>
 #include "handlers.hpp"
+#include "binary.hpp"
+#include <io/xiaohua/domain/rule_data.hpp>
 #include "areas.hpp"
+#include "objectives.hpp"
+#include "trials.hpp"
+#include "hazards.hpp"
+#include "abilities.hpp"
+#include "residents.hpp"
+#include "facilities.hpp"
+#include "growth.hpp"
 #include "presets.hpp"
 #include "civic.hpp"
 #include "field.hpp"
@@ -353,7 +362,10 @@ struct Route {
     bool (*read_only)(const Json&) = nullptr;
 };
 
+Json bundle(Context& ctx);
+
 constexpr Route routes[] = {
+    {"UnionCmdNotify", "UnionCmdNotify", bundle, true},
     {"PingReq", "PingRsp", ping, false},
     {"GetPlayerSocialDetailReq", "GetPlayerSocialDetailRsp", profile, false},
     {"GetOnlinePlayerInfoReq", "GetOnlinePlayerInfoRsp", profile, false},
@@ -505,6 +517,42 @@ constexpr Route routes[] = {
     {"GetReliquaryLockGeneralOptionReq", "GetReliquaryLockGeneralOptionRsp", presets_packet, false},
     {"SetReliquaryLockGeneralOptionReq", "GetReliquaryLockGeneralOptionRsp", presets_packet, true},
     {"ReliquaryFilterStateSaveNotify", "ReliquaryFilterStateNotify", presets_packet, true},
+    {"AvatarPromotionLevelReq", "AvatarPromotionLevelRsp", growth_packet, true},
+    {"TakeAchievementGoalRewardReq", "TakeAchievementGoalRewardRsp", growth_packet, true},
+    {"EvtAvatarLockChairReq", "EvtAvatarLockChairRsp", facilities_packet, true},
+    {"EvtAvatarSitDownNotify", "EvtAvatarSitDownNotify", facilities_packet, true},
+    {"EvtAvatarStandUpNotify", "EvtAvatarStandUpNotify", facilities_packet, true},
+    {"HitTreeNotify", "HitTreeNotify", facilities_packet, true},
+    {"GetHomeExchangeWoodInfoReq", "GetHomeExchangeWoodInfoRsp", facilities_packet, false},
+    {"CreateVehicleReq", "CreateVehicleRsp", facilities_packet, true},
+    {"VehicleInteractReq", "VehicleInteractRsp", facilities_packet, true},
+    {"HomeAvatarSummonEventReq", "HomeAvatarSummonAllEventNotify", residents_packet, true},
+    {"HomeAvatarSummonFinishReq", "HomeAvatarRewardEventNotify", residents_packet, true},
+    {"HomeAvatarTalkReq", "HomeAvatarTalkRsp", residents_packet, true},
+    {"HomeAvatarRewardEventGetReq", "HomeAvatarRewardEventGetRsp", residents_packet, true},
+    {"HomeResourceTakeFetterExpReq", "HomeResourceTakeFetterExpRsp", residents_packet, true},
+    {"ClientAbilityInitFinishNotify", "ClientAbilityInitFinishNotify", abilities_packet, true},
+    {"ClientAbilitiesInitFinishCombineNotify", "ClientAbilitiesInitFinishCombineNotify", abilities_packet, true},
+    {"ClientAbilityChangeNotify", "ClientAbilityChangeNotify", abilities_packet, true},
+    {"AbilityInvocationsNotify", "AbilityInvocationsNotify", abilities_packet, true},
+    {"EvtBulletMoveNotify", "EvtBulletMoveNotify", abilities_packet, true},
+    {"EvtBulletHitNotify", "EvtBulletHitNotify", abilities_packet, true},
+    {"EvtBulletDeactiveNotify", "EvtBulletDeactiveNotify", abilities_packet, true},
+    {"WorldPlayerReviveReq", "ScenePlayerLocationNotify", hazards_packet, true},
+    {"AvatarDieAnimationEndReq", "AvatarDieAnimationEndRsp", hazards_packet, true},
+    {"SceneEntityDrownReq", "LifeStateChangeNotify", hazards_packet, true},
+    {"PersonalSceneJumpReq", "PersonalSceneJumpRsp", hazards_packet, true},
+    {"ExitTransPointRegionNotify", "ExitTransPointRegionNotify", hazards_packet, true},
+    {"ExecuteGroupTriggerReq", "GadgetStateNotify", hazards_packet, true},
+    {"EnterTrialAvatarActivityDungeonReq", "EnterTrialAvatarActivityDungeonRsp", trials_packet, true},
+    {"ReceivedTrialAvatarActivityRewardReq", "ReceivedTrialAvatarActivityRewardRsp", trials_packet, true},
+    {"GetAllSceneGalleryInfoReq", "GetAllSceneGalleryInfoRsp", trials_packet, false},
+    {"AddQuestContentProgressReq", "AddQuestContentProgressRsp", objectives_packet, true},
+    {"_AddQuestContentProgressBatchReq", "_AddQuestContentProgressBatchRsp", objectives_packet, true},
+    {"WatcherEventNotify", "WatcherEventNotify", objectives_packet, true},
+    {"WatcherEventStageNotify", "WatcherEventStageNotify", objectives_packet, true},
+    {"WatcherEventTypeNotify", "WatcherEventTypeNotify", objectives_packet, true},
+    {"CancelCoopTaskReq", "CancelCoopTaskRsp", objectives_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},
@@ -551,6 +599,37 @@ constexpr Route routes[] = {
     {"SetEquipLockStateBatchReq", "SetEquipLockStateBatchRsp", lock_equipment, true},
     {"WeaponUpgradeReq", "WeaponUpgradeRsp", enhance, true},
 };
+
+Json bundle(Context& ctx) {
+    using domain::rule_data::fields;
+    fields(ctx.in, {"cmd_list"});
+    const auto& commands = batch(ctx.in, "cmd_list");
+    if (commands.size() > 16) throw Error("INVALID_BATCH");
+    std::size_t in_size = 0, out_size = 0;
+    Json replies = Json::array();
+    for (const auto& item : commands) {
+        fields(item, {"message_id"}, {"body"});
+        const auto code = domain::number(item.at("message_id"), 1, UINT16_MAX);
+        const auto name = ctx.registry.name(static_cast<std::uint16_t>(code)).value_or("");
+        const auto route = std::ranges::find(routes, name, &Route::request);
+        // Only ordinary player handlers can join this transaction. Cross-user
+        // operations, connection transitions, the heartbeat and nested bundles
+        // are deliberately outside this table or explicitly excluded.
+        if (route == std::end(routes) || route->handler == ping || route->handler == bundle)
+            throw Error("INVALID_BATCH_MEMBER");
+        const auto payload = item.contains("body")
+            ? binary::bytes(item.at("body"), 65536, "BATCH_TOO_LARGE") : std::string{};
+        if ((in_size += payload.size()) > 262144) throw Error("BATCH_TOO_LARGE");
+        const auto input = ctx.registry.decode(name, payload);
+        Context inner{ctx.registry, ctx.players, ctx.uid, ctx.expected, name, input, ctx.version,
+                      ctx.transaction, {}};
+        const auto output = ctx.registry.encode(route->response, route->handler(inner));
+        if ((out_size += output.size()) > 524288) throw Error("BATCH_TOO_LARGE");
+        replies.push_back({{"message_id", ctx.registry.id(route->response).value()},
+                           {"body", binary::base64(output)}});
+    }
+    return {{"cmd_list", std::move(replies)}};
+}
 } // namespace
 
 nlohmann::json Dispatcher::catalog(const Registry& registry, bool include_social, bool include_connections,
@@ -622,16 +701,15 @@ Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional
     if (write && !revision) throw Error("REVISION_REQUIRED");
     const auto response_name = is_social ? extra->response : route->response;
     const auto opcode = registry_.id(response_name).value();
-    Context ctx{registry_, players_, uid, revision, name, input, {}, {}, {}};
-    if (write) {
-        ctx.transaction.emplace(players_, uid, revision.value());
-        ctx.version = revision;
-    }
+    std::optional<domain::Players::Transaction> transaction;
+    if (write) transaction.emplace(players_, uid, revision.value());
+    Context ctx{registry_, players_, uid, revision, name, input, write ? revision : std::nullopt,
+                write ? &transaction.value() : nullptr, {}};
     const auto response = is_social ? extra->handler(*social_, uid, input) : route->handler(ctx);
     // A projection error (including a too-large protobuf reply) must never
     // charge a player for an operation reported as unsuccessful.
     Frame frame{opcode, std::move(header), registry_.encode(response_name, response)};
-    if (ctx.transaction) ctx.version = ctx.transaction->commit().version;
+    if (transaction && transaction->changed()) ctx.version = transaction->commit().version;
     return {std::move(frame), ctx.version};
 }
 } // namespace io::xiaohua::protocol

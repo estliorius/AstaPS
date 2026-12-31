@@ -39,6 +39,7 @@ public:
         Transaction& operator=(const Transaction&) = delete;
         const Json& state() const noexcept { return player_.state; }
         std::int64_t now() const noexcept { return now_; }
+        bool changed() const noexcept { return count_ != 0; }
         const Json& apply(std::string_view action, const Json& args);
         const Json& apply_many(std::string_view action, const Json& args_array);
         // A preview consumes the transaction without publishing or incrementing the revision.
@@ -51,6 +52,7 @@ public:
         std::int64_t now_;
         std::size_t count_ = 0;
         bool closed_ = false;
+        bool needs_idle_room_ = false;
     };
 
     // A supplied revision is a compare-and-swap. Administrative methods must

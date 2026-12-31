@@ -2,7 +2,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
+import shutil
 import sqlite3
+import ssl
 import subprocess
 import unittest
 
@@ -16,12 +18,16 @@ class Probe(unittest.TestCase):
         self.app.setUp()
 
     def probe(self, edition="CN", region="local", transport=None, *, host=system.HOST,
-              game=None, password=None, failure=None, **cleanup):
+              game=None, password=None, failure=None, ca=None, game_host=None, **cleanup):
         app = self.app
         args = ["probe", edition, region, host, str(app.web), str(game or app.game),
                 app.account["username"]]
         if transport:
             args.append(transport)
+        if ca:
+            args.extend(["--ca-file", str(ca)])
+        if game_host:
+            args.extend(["--game-host", game_host])
         report = app.cli(*args, stdin=(password or app.password) + "\n", code=int(bool(failure)))
         # Check the entire report so credentials, raw responses and player fields cannot slip in.
         expected = {"application": "io.xiaohua.astaps", "transport": transport or "http",
@@ -40,10 +46,13 @@ class Probe(unittest.TestCase):
         with closing(sqlite3.connect(self.app.root / "astaps.sqlite3")) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
 
-    def client(self, edition="CN", region="local", transport="http", host=system.HOST):
+    def client(self, edition="CN", region="local", transport="http", host=system.HOST, ca=None):
         app = self.app
-        return [system.BINARY, "play", edition, region, host, str(app.web), str(app.game),
+        args = [system.BINARY, "play", edition, region, host, str(app.web), str(app.game),
                 app.account["username"], transport, "--json"]
+        if ca:
+            args.extend(["--ca-file", str(ca)])
+        return args
 
     def safe(self, output):
         for private in (self.app.password, self.app.account["username"], "enterSceneToken", "accountId",
@@ -62,6 +71,13 @@ class Probe(unittest.TestCase):
     def test_invalid_target(self):
         for host in ("0.0.0.0", "localhost"):
             self.probe(host=host, failure=("input", "LOOPBACK_REQUIRED"))
+        for host in ("https://localhost", "127.01.0.1", "127.0.0.1:8088", "0.0.0.256", "a..b",
+                     "a@b", "user:pass@machine", "h/", "a?", "x" * 64, "localhost.", "-a", "a-"):
+            # A leading dash is a command-line option rather than a positional argument.
+            if not host.startswith("-"):
+                self.probe(host=host, transport="https", failure=("input", "INVALID_HOST"))
+            self.probe(game_host=host if host != "-a" else "example.-a", transport="https",
+                       failure=("input", "INVALID_HOST"))
         self.probe(game=65536, failure=("input", "INVALID_PORT"))
         self.probe(edition="XX", failure=("input", "INVALID_PROFILE"))
         self.assertEqual(self.script("start 1\n", host="localhost", code=1)[0]["error"], "LOOPBACK_REQUIRED")
@@ -81,6 +97,47 @@ class Probe(unittest.TestCase):
             self.assertEqual(app.call("/api/v1/session", token=old)[0], 401)
         self.assert_no_sessions()
         self.assertEqual(app.cli("player", "show", "7001"), before)
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL CLI needed for temporary test certificates")
+    def test_https_profiles(self):
+        app = self.app
+
+        def certificate(name, san):
+            subprocess.run(["openssl", "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
+                            "-days", "1", "-subj", "/CN=private.test", "-addext", "subjectAltName=" + san,
+                            "-keyout", name + ".key", "-out", name + ".pem"], cwd=app.root,
+                           capture_output=True, check=True, timeout=25)
+
+        certificate("server", "IP:127.0.0.1,DNS:localhost")
+        certificate("wrong-host", "IP:127.0.0.1,DNS:private.test")
+        app.config["server"]["http"]["encryption"]["useEncryption"] = True
+        app.config["native"].update(tlsCertificate="server.pem", tlsPrivateKey="server.key")
+        app.config["server"]["dispatch"]["regions"] = [
+            {"Name": "east", "Title": "East", "Ip": system.HOST, "Port": app.game},
+            {"Name": "west", "Title": "West", "Ip": "localhost", "Port": app.game}]
+        app.config["native"]["clientRegions"] = {"CN": ["east"], "OS": ["west"]}
+        app.save()
+        app.context = ssl.create_default_context(cafile=str(app.root / "server.pem"))
+        app.create_user()
+        with app.running("DISPATCH_ONLY"), app.running("GAME_ONLY"):
+            self.probe("CN", "east", "https", failure=("discovery", "TRANSPORT_FAILED"))
+            self.probe("CN", "east", "https", ca="wrong-host.pem", failure=("discovery", "TRANSPORT_FAILED"))
+            self.probe("OS", "west", "https", ca="server.pem", failure=("discovery", "REGION_MISMATCH"))
+            self.assert_no_sessions()
+            self.probe("CN", "east", "https", ca="server.pem")
+            self.probe("OS", "west", "https", game_host="localhost", ca="server.pem")
+            events = self.script("status\nquit\n", region="east", transport="https", ca=app.root / "server.pem")
+            self.assertEqual(events[0]["transport"], "https")
+            self.assertTrue(events[-1]["sessionRevoked"])
+        self.assert_no_sessions()
+        app.config["native"].update(tlsCertificate="wrong-host.pem", tlsPrivateKey="wrong-host.key")
+        app.save()
+        app.context = ssl.create_default_context(cafile=str(app.root / "wrong-host.pem"))
+        with app.running():
+            # Certificate chain is trusted but the game host name is absent.
+            self.probe("OS", "west", "https", game_host="localhost", ca="wrong-host.pem",
+                       failure=("discovery", "TRANSPORT_FAILED"))
+        self.assert_no_sessions()
 
     def test_split_profiles_and_kcp(self):
         app = self.app

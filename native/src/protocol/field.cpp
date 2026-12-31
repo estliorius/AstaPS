@@ -1,11 +1,11 @@
 #include "field.hpp"
+#include <io/xiaohua/domain/abilities.hpp>
+#include "binary.hpp"
 #include "vector.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <openssl/evp.h>
 #include <set>
 
 namespace io::xiaohua::protocol::handlers {
@@ -72,14 +72,8 @@ void report(Context& ctx) {
 // input records below have a binary submessage. Never interpret arbitrary
 // hit, heal or movement-result records, or dispatch embedded opcodes.
 Json submessage(const Registry& schema, string_view type, const Json& data) {
-    const auto& encoded = data.get_ref<const std::string&>();
-    if (encoded.empty() || encoded.size() > 512 || encoded.size() % 4) throw Error("INVALID_INVOCATION");
-    std::array<unsigned char, 384> raw{};
-    const auto n = EVP_DecodeBlock(raw.data(), reinterpret_cast<const unsigned char*>(encoded.data()),
-                                   static_cast<int>(encoded.size()));
-    const int padding = encoded.ends_with("==") ? 2 : encoded.ends_with('=') ? 1 : 0;
-    if (n <= padding) throw Error("INVALID_INVOCATION");
-    const string_view wire(reinterpret_cast<const char*>(raw.data()), static_cast<std::size_t>(n - padding));
+    const auto wire = binary::bytes(data, 384, "INVALID_INVOCATION");
+    if (wire.empty()) throw Error("INVALID_INVOCATION");
     try {
         auto object = schema.decode(type, wire);
         // Reject hidden fields, duplicate tags and non-canonical encodings.
@@ -126,9 +120,8 @@ Json field_packet(Context& ctx) {
     if (name == "EvtDoSkillSuccNotify") {
         fields(ctx.in, {"caster_id", "skill_id"});
         own(ctx, ctx.in, "caster_id");
-        static constexpr const char* abilities[] = {"strike", "burst", "guard", "mend"};
-        const auto index = domain::number(ctx.in.at("skill_id"), 1, 4) - 1;
-        ctx.change("field.skill", {{"skill", abilities[static_cast<std::size_t>(index)]}});
+        const auto index = domain::number(ctx.in.at("skill_id"), 1, domain::field::abilities.size());
+        ctx.change("field.skill", {{"skill", domain::field::ability_name(index)}});
     } else if (name == "MonsterAlertChangeNotify") report(ctx);
     else if (name == "EvtSetAttackTargetNotify") {
         fields(ctx.in, {"evt_set_attack_target_info"});

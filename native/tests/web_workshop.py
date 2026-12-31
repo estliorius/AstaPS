@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 import system
+from web_layout import check_controls
 
 
 def exercise(test, browser, weapon, artifact):
@@ -40,7 +41,7 @@ def exercise(test, browser, weapon, artifact):
     def check_layout(name):
         for width in [320, 390, 768, 960, 1366]:
             page.set_viewport_size({"width": width, "height": 860})
-            test.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (name, width))
+            check_controls(test, page)
             if width in [390, 1366] and (target := os.environ.get("ASTAPS_TEST_SNAPSHOTS")):
                 output = Path(target)
                 output.mkdir(parents=True, exist_ok=True)
@@ -94,6 +95,28 @@ def exercise(test, browser, weapon, artifact):
     test.assertEqual((navigation["day"], navigation["minute"]), (1, 480))
     click("探索地图")
     click("进入场景")
+    page.locator("#hazard-guide summary").click()
+    click("触发引水轮")
+    test.assertIn("usedAt", state()["scene"]["entities"]["11"])
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    click("靠近回流浅滩")
+    test.assertEqual(state()["scene"]["position"], [0, 0, 0])
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("靠近回流浅滩")
+    click("游向安全点")
+    test.assertEqual(state()["scene"]["position"], [0, 0, -1])
+    page.locator("#hazard-guide summary").click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("靠近回流浅滩")
+    check_layout("water")
+    expect(page.get_by_role("button", name="结算落水")).to_be_visible(timeout=14000)
+    click("结算落水")
+    expect(page.get_by_role("button", name="在安全点复活")).to_be_disabled()
+    click("确认倒地")
+    click("在安全点复活")
+    test.assertNotIn("active", state()["hazards"])
+    page.locator("#pick-point").select_option("spawn")
+    click("靠近出发点")
     page.get_by_text("坐标移动与传送点", exact=True).click()
     label("目的地 X").fill("4")
     click("向目的地移动一步")
@@ -102,6 +125,11 @@ def exercise(test, browser, weapon, artifact):
     test.assertEqual(state()["scene"]["position"], [4, 0, 4])
     click("向目的地移动一步")
     click("发现传送点")
+    expect(page.get_by_role("button", name="结束区域记录")).to_be_disabled()
+    label("目的地 X").fill("0")
+    click("向目的地移动一步")
+    click("结束区域记录")
+    test.assertNotIn("region", state()["hazards"])
     click("传送至世界坐标")
     test.assertEqual(state()["world"]["location"]["pointId"], 1)
 
@@ -128,6 +156,26 @@ def exercise(test, browser, weapon, artifact):
     test.assertEqual(home["bestComfort"], 2)
     test.assertGreaterEqual(state()["inventory"]["810"], 1)
 
+    click("交谈 #901")
+    expect(page.locator("#residents")).to_contain_text("一群小鱼")
+    click("邀请伙伴 #91")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("取消邀约")
+    click("邀请伙伴 #91")
+    before = state()["inventory"]
+    click("选择「修好凳边的木牌」")
+    test.assertEqual(state()["inventory"], before)
+    expect(page.locator("#residents")).to_contain_text("不会再走错路")
+    check_layout("residents")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("完成邀约")
+    test.assertIn("91", state()["residents"]["pending"])
+    click("领取邀约奖励 #91")
+    record = state()
+    test.assertEqual(record["inventory"]["101"], before["101"] + 3)
+    test.assertEqual(record["residents"]["balances"]["7"], 10)
+    click("收取好感经验")
+    test.assertEqual(state()["world"]["avatars"]["7"]["fetterExp"], 10)
     click("队伍")
     label("管理装备").select_option("1")
     click("锁定装备")
@@ -180,7 +228,25 @@ def exercise(test, browser, weapon, artifact):
     test.assertTrue(state()["equipment"]["items"]["3"]["locked"])
     click("保存套装规则")
     test.assertEqual(state()["presets"]["schemes"]["41"]["1"]["main"], [{"slot": 3, "properties": [81]}])
+    page.get_by_text("高级条件", exact=True).click()
+    label("槽位 3 · 属性 #82").select_option("main")
+    label("槽位 3 · 属性 #83").select_option("required")
+    label("槽位 4 · 属性 #84").select_option("optional")
+    minimum = label("槽位 4 · 可选至少匹配")
+    minimum.fill("2")
+    click("保存高级条件")
+    test.assertFalse(minimum.evaluate("input => input.validity.valid"))
+    minimum.fill("1")
     check_layout("presets")
+    click("保存高级条件")
+    rule = state()["presets"]["schemes"]["41"]["1"]
+    test.assertEqual(rule["main"], [{"slot": 3, "properties": [81, 82]}])
+    test.assertEqual(rule["append"], [
+        {"slot": 3, "required": [83], "optional": [], "minimum": 0},
+        {"slot": 4, "required": [], "optional": [84], "minimum": 1},
+    ])
+    page.get_by_text("高级条件", exact=True).click()
+    expect(label("槽位 3 · 属性 #83")).to_have_value("required")
     page.once("dialog", lambda dialog: dialog.accept())
     click("删除套装规则")
     page.once("dialog", lambda dialog: dialog.accept())
@@ -249,7 +315,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified movement, clock controls, investigation, season, courtyard editing, equipment, loadouts, bulk locking, cooking and shared supply cooldowns.")
+    print("Verified clock controls, water recovery, waypoints, investigations, seasons, garden editing, residents, gear, loadouts, conditional locks, cooking and supplies.")
 
 
 if __name__ == "__main__":

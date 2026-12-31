@@ -627,7 +627,8 @@ void internal::write_player(sqlite3* db, std::int32_t uid, std::int64_t expected
     if (!sqlite3_changes(db)) throw Conflict("Stale player version");
 }
 
-Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, Json state) {
+Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, Json state,
+                               std::optional<std::int64_t> require_idle_room_at) {
     if (expected_version < 0 || expected_version == std::numeric_limits<std::int64_t>::max())
         throw std::invalid_argument("Invalid player version");
     const auto serialized = internal::encode_player(state);
@@ -637,22 +638,29 @@ Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, 
     Transaction tx(db);
     if (!by_uid(db, uid)) throw std::out_of_range("Unknown account UID");
     internal::write_player(db, uid, expected_version, serialized);
+    if (require_idle_room_at) internal::require_idle_room(db, uid, *require_idle_room_at, true);
     tx.commit();
     return result;
 }
 
-Player Repository::update_player(std::int32_t uid, const std::function<void(Json&)>& edit) {
+Player Repository::update_player(std::int32_t uid, const std::function<void(Json&)>& edit,
+                                 std::optional<std::int64_t> require_idle_room_at) {
     if (!find_by_uid(uid)) throw std::out_of_range("Unknown account UID");
     for (unsigned attempt = 0; attempt < 32; ++attempt) {
         auto player = load_player(uid).value_or(Player{uid, 0, Json::object()});
         edit(player.state);
         try {
-            return save_player(uid, player.version, std::move(player.state));
+            return save_player(uid, player.version, std::move(player.state), require_idle_room_at);
         } catch (const Conflict&) {
             // Another connection committed a new version. Reapply to that snapshot.
         }
     }
     throw Conflict("Player state changed too often during update");
+}
+
+void Repository::require_idle_room(std::int32_t uid, std::int64_t now) const {
+    std::lock_guard lock(impl_->mutex);
+    internal::require_idle_room(impl_->handle.get(), uid, now, false);
 }
 
 namespace {

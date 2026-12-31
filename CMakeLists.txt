@@ -175,7 +175,7 @@ astaps_module(onboarding native/src/domain/onboarding.cpp)
 target_link_libraries(astaps_onboarding PUBLIC io::xiaohua::world io::xiaohua::profile)
 astaps_module(supplies native/src/domain/supplies.cpp)
 target_link_libraries(astaps_supplies PUBLIC io::xiaohua::economy)
-astaps_module(field native/src/domain/field.cpp)
+astaps_module(field native/src/domain/field.cpp native/src/domain/tactics.cpp)
 target_link_libraries(astaps_field PUBLIC io::xiaohua::combat)
 astaps_module(challenge native/src/domain/challenge.cpp)
 target_link_libraries(astaps_challenge PUBLIC io::xiaohua::combat)
@@ -183,6 +183,16 @@ astaps_module(civic native/src/domain/civic.cpp)
 target_link_libraries(astaps_civic PUBLIC io::xiaohua::economy)
 astaps_module(presets native/src/domain/presets.cpp)
 target_link_libraries(astaps_presets PUBLIC io::xiaohua::equipment)
+astaps_module(facilities native/src/domain/facilities.cpp)
+target_link_libraries(astaps_facilities PUBLIC io::xiaohua::scenes io::xiaohua::economy)
+astaps_module(residents native/src/domain/residents.cpp)
+target_link_libraries(astaps_residents PUBLIC io::xiaohua::economy io::xiaohua::training)
+astaps_module(hazards native/src/domain/hazards.cpp)
+target_link_libraries(astaps_hazards PUBLIC io::xiaohua::scenes)
+astaps_module(trials native/src/domain/trials.cpp)
+target_link_libraries(astaps_trials PUBLIC io::xiaohua::combat io::xiaohua::economy)
+astaps_module(objectives native/src/domain/objectives.cpp)
+target_link_libraries(astaps_objectives PUBLIC io::xiaohua::world)
 astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
     native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
@@ -199,6 +209,11 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::challenge
             io::xiaohua::civic
             io::xiaohua::presets
+            io::xiaohua::facilities
+            io::xiaohua::residents
+            io::xiaohua::hazards
+            io::xiaohua::trials
+            io::xiaohua::objectives
             io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
@@ -235,8 +250,8 @@ astaps_module(tables native/src/tables/tables.cpp)
 target_link_libraries(astaps_tables PUBLIC nlohmann_json::nlohmann_json PRIVATE LibArchive::LibArchive)
 target_link_libraries(astaps_settings PRIVATE io::xiaohua::tables)
 astaps_module(migration native/src/migration/migration.cpp native/src/migration/preferences.cpp
-    native/src/migration/mail.cpp)
-target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::xiaohua::support
+    native/src/migration/mail.cpp native/src/migration/progress.cpp)
+target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::xiaohua::support io::xiaohua::world
     io::xiaohua::equipment io::xiaohua::markers io::xiaohua::profile io::xiaohua::economy)
 astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/social.cpp
     native/src/protocol/navigation.cpp
@@ -253,6 +268,13 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/challenge.cpp
     native/src/protocol/civic.cpp
     native/src/protocol/presets.cpp
+    native/src/protocol/growth.cpp
+    native/src/protocol/facilities.cpp
+    native/src/protocol/residents.cpp
+    native/src/protocol/abilities.cpp
+    native/src/protocol/hazards.cpp
+    native/src/protocol/trials.cpp
+    native/src/protocol/objectives.cpp
     native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
@@ -285,6 +307,7 @@ astaps_test(tables LibArchive::LibArchive)
 astaps_test(migration)
 astaps_test(dispatcher Threads::Threads)
 astaps_suite(connection io::xiaohua::dispatcher)
+astaps_suite(bundle_packets io::xiaohua::dispatcher OpenSSL::Crypto)
 astaps_suite(rooms io::xiaohua::players io::xiaohua::social SQLite::SQLite3 Threads::Threads)
 astaps_suite(onboarding io::xiaohua::players)
 astaps_suite(onboarding_packets io::xiaohua::dispatcher)
@@ -294,6 +317,8 @@ astaps_suite(story_packets io::xiaohua::dispatcher)
 astaps_suite(scenarios io::xiaohua::players)
 astaps_suite(scenario_packets io::xiaohua::dispatcher)
 astaps_suite(dungeon_stages io::xiaohua::players Threads::Threads)
+astaps_suite(room_exclusion io::xiaohua::players Threads::Threads SQLite::SQLite3)
+astaps_suite(tactics io::xiaohua::players)
 astaps_suite(field io::xiaohua::players)
 astaps_suite(field_packets io::xiaohua::dispatcher OpenSSL::Crypto)
 astaps_test(challenge)
@@ -302,9 +327,23 @@ astaps_test(civic)
 astaps_suite(civic_packets io::xiaohua::dispatcher)
 astaps_suite(presets_packets io::xiaohua::dispatcher)
 astaps_suite(presets io::xiaohua::presets io::xiaohua::gear io::xiaohua::combat)
+astaps_suite(growth io::xiaohua::players)
+astaps_suite(growth_packets io::xiaohua::dispatcher)
+astaps_suite(facilities_packets io::xiaohua::dispatcher)
+astaps_suite(facilities io::xiaohua::facilities io::xiaohua::housing)
+astaps_suite(residents io::xiaohua::residents io::xiaohua::housing)
+astaps_suite(residents_packets io::xiaohua::dispatcher)
+astaps_suite(abilities_packets io::xiaohua::dispatcher OpenSSL::Crypto)
+astaps_suite(hazards io::xiaohua::hazards io::xiaohua::world)
+astaps_suite(hazards_packets io::xiaohua::dispatcher)
+astaps_suite(trials io::xiaohua::trials)
+astaps_suite(trials_packets io::xiaohua::dispatcher)
+astaps_suite(objectives io::xiaohua::players)
+astaps_suite(objectives_packets io::xiaohua::dispatcher)
 astaps_suite(areas io::xiaohua::dispatcher)
 astaps_suite(investigation_packets io::xiaohua::dispatcher)
 astaps_suite(coop io::xiaohua::dispatcher)
+astaps_suite(coop_points io::xiaohua::players Threads::Threads)
 astaps_suite(tower_packets io::xiaohua::dispatcher)
 astaps_suite(gear_packets io::xiaohua::dispatcher)
 astaps_suite(housing_packets io::xiaohua::dispatcher)

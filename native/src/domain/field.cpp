@@ -1,7 +1,7 @@
 #include <io/xiaohua/domain/field.hpp>
 #include <io/xiaohua/domain/combat.hpp>
 #include <io/xiaohua/domain/economy.hpp>
-#include "collision.hpp"
+#include "tactics.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -133,7 +133,7 @@ void start(Json& state, const Json& args, const Json& rules, std::int64_t now) {
     run["skillAt"] = now;
     run["moveAt"] = now;
     run["guardUntil"] = 0;
-    run["cooldowns"] = {{"strike", 0}, {"burst", 0}, {"guard", 0}, {"mend", 0}};
+    for (const auto name : abilities) run["cooldowns"][std::string(name)] = 0;
     for (auto& enemy : run.at("enemies")) {
         enemy["maxHp"] = enemy.at("hp");
         enemy["moveAt"] = now + positive(enemy.at("moveEvery"));
@@ -149,6 +149,7 @@ void finish(Json& state, const Json& rules, string_view result, std::int64_t now
     const auto key = std::to_string(id);
     Json last{{"id", id}, {"name", run.at("name")}, {"result", result}, {"endedAt", now},
               {"seconds", now - number(run.at("startedAt"), 0, now)}};
+    if (run.contains("lastProjectile")) last["lastProjectile"] = run.at("lastProjectile");
     if (result != "retreat") {
         Json record = section(section(data, "records"), key);
         auto wins = number(record.value("wins", Json(0)));
@@ -218,6 +219,24 @@ void advance_enemy(Json& run, Json& enemy, const Grid& grid, const Point& pos, s
     }
 }
 
+// Each server second resolves the projectile before an enemy can attack.
+// Check contacts again after pursuit so an enemy cannot pass through it.
+void advance_shot(Json& run, const Grid& grid, std::int64_t tick) {
+    if (!run.contains("projectile")) return;
+    auto& shot = run.at("projectile");
+    const auto pos = point(shot.at("position"));
+    const auto step = point(shot.at("direction"));
+    if (step[1] || distance(step, Point{}) != 1) throw Error("INVALID_FIELD_STATE");
+    const auto next = translate(pos, step);
+    if (grid.steps(next) < 0 || !grid.visible(pos, next)) {
+        tactics::stop(run, "blocked", tick);
+        return;
+    }
+    shot.at("position") = next;
+    shot.at("remaining") = number(shot.at("remaining"), 1, 6) - 1;
+    tactics::contact(run, tick);
+}
+
 bool advance(Json& state, const Json& rules, std::int64_t now, Signals& signals, const Grid& grid) {
     auto& run = state.at("field").at("active");
     const auto pos = point(run.at("position"));
@@ -228,13 +247,21 @@ bool advance(Json& state, const Json& rules, std::int64_t now, Signals& signals,
     const auto& enemies = run.at("enemies");
     if (!enemies.is_array() || enemies.empty() || enemies.size() > 8) throw Error("INVALID_FIELD_STATE");
     for (auto tick = last + 1; tick <= now && tick < deadline; ++tick) {
+        advance_shot(run, grid, tick);
         for (auto& enemy : run.at("enemies")) {
             if (number(enemy.at("hp")) == 0) continue;
             advance_enemy(run, enemy, grid, pos, tick);
+            tactics::contact(run, tick);
             if (run.at("member").at("hp") == 0) {
                 finish(state, rules, "defeat", tick, signals);
                 return false;
             }
+        }
+        if (run.contains("projectile") && run.at("projectile").at("remaining") == 0)
+            tactics::stop(run, "expired", tick);
+        if (tactics::cleared(run)) {
+            finish(state, rules, "win", tick, signals);
+            return false;
         }
     }
     if (now >= deadline) {
@@ -268,12 +295,18 @@ void validate_command(string_view action, const Json& args) {
     } else if (action == "field.skill") {
         fields(args, {"skill"}, {"target"});
         const auto name = text(args.at("skill"), 12);
-        if (name != "strike" && name != "burst" && name != "guard" && name != "mend")
+        if (std::ranges::find(abilities, name) == abilities.end())
             throw Error("UNKNOWN_FIELD_SKILL");
         if (args.contains("target")) {
-            if (name == "guard" || name == "mend") throw Error("INVALID_FIELD_TARGET");
+            if (name == "guard" || name == "mend" || name == "dash") throw Error("INVALID_FIELD_TARGET");
             positive(args.at("target"));
         }
+    } else if (action == "field.prepare" || action == "field.change") {
+        fields(args, {"abilities"});
+    } else if (action == "field.invoke") {
+        fields(args, {"abilityId", "sequence"}, {"target"});
+    } else if (action == "field.report") {
+        fields(args, {"projectileId", "phase", "position"}, {"entityId"});
     } else if (action == "field.focus") {
         fields(args, {"mode"}, {"forward"});
         const auto mode = text(args.at("mode"), 8);
@@ -347,14 +380,46 @@ Json& target(Json& run, const Json& args, const Grid& grid, int reach) {
     return *selected;
 }
 
-bool skill(Json& run, const Json& args, std::int64_t now, const Grid& grid) {
+Point aim(Json& run, const Json& args, const Grid& grid) {
+    if (!args.contains("target") && !run.contains("lock") && run.contains("focus"))
+        return tactics::heading(run);
+    const auto pos = point(run.at("position"));
+    const auto to = point(target(run, args, grid, 6).at("position"));
+    if ((to[0] == pos[0]) == (to[2] == pos[2])) throw Error("CARDINAL_DIRECTION_REQUIRED");
+    const auto dir = [](auto delta) { return (delta > 0) - (delta < 0); };
+    return {dir(to[0] - pos[0]), 0, dir(to[2] - pos[2])};
+}
+
+void dash(Json& run, std::int64_t now, const Grid& grid) {
+    const auto direction = tactics::heading(run);
+    if (now < number(run.at("moveAt"), 0, 253402300799)) throw Error("FIELD_MOVE_COOLDOWN");
+    auto pos = point(run.at("position"));
+    for (int i = 0; i < 2; ++i) {
+        const auto next = translate(pos, direction);
+        if (grid.steps(next) < 0 || !grid.visible(pos, next) || occupied(run.at("enemies"), next))
+            throw Error("INVALID_FIELD_STEP");
+        pos = next;
+    }
+    run.at("position") = pos;
+    run.at("moveAt") = now + 1;
+}
+
+bool skill(Json& field, const Json& args, std::int64_t now, const Grid& grid) {
+    auto& run = field.at("active");
     const auto ability = text(args.at("skill"), 12);
+    tactics::require_equipped(run, ability);
     auto& cooldowns = run.at("cooldowns");
     if (!cooldowns.contains(ability)) throw Error("UNKNOWN_FIELD_SKILL");
     if (now < number(run.at("skillAt"), 0, 253402300799) ||
         now < number(cooldowns.at(ability), 0, 253402300799)) throw Error("FIELD_SKILL_COOLDOWN");
     auto& member = run.at("member");
-    if (ability == "guard" || ability == "mend") {
+    if (ability == "bolt") {
+        tactics::fire(field, aim(run, args, grid));
+        cooldowns.at(ability) = now + 4;
+    } else if (ability == "dash") {
+        dash(run, now, grid);
+        cooldowns.at(ability) = now + 5;
+    } else if (ability == "guard" || ability == "mend") {
         if (ability == "guard") {
             run.at("guardUntil") = now + 4;
             cooldowns.at(ability) = now + 6;
@@ -369,16 +434,11 @@ bool skill(Json& run, const Json& args, std::int64_t now, const Grid& grid) {
         const auto burst = ability == "burst";
         auto& foe = target(run, args, grid, burst ? 4 : 2);
         const auto power = number(member.at("attack"), 1, 1000000) * (burst ? 2 : 1);
-        foe.at("hp") = std::max<std::int64_t>(0, number(foe.at("hp")) - power);
-        if (!foe.at("hp").get<std::int64_t>()) {
-            if (run.contains("lock") && run.at("lock") == foe.at("entityId")) run.erase("lock");
-            foe.erase("aim");
-            foe.erase("strikeAt");
-        }
+        tactics::hit(run, foe, power);
         cooldowns.at(ability) = now + (burst ? 5 : 1);
     }
     run.at("skillAt") = now + 1;
-    return std::ranges::all_of(run.at("enemies"), [](const auto& enemy) { return enemy.at("hp") == 0; });
+    return tactics::cleared(run);
 }
 } // namespace
 
@@ -415,7 +475,9 @@ bool apply(Json& state, string_view action, const Json& args, const Json& rules,
            bool /*admin*/, Signals& signals) {
     if (action != "field.start" && action != "field.move" && action != "field.tick" &&
         action != "field.skill" && action != "field.retreat" && action != "field.claim" &&
-        action != "field.focus" && action != "field.lock" && action != "field.observe") return false;
+        action != "field.focus" && action != "field.lock" && action != "field.observe" &&
+        action != "field.prepare" && action != "field.change" && action != "field.invoke" &&
+        action != "field.report") return false;
     if (now < 0 || now > latest) throw Error("INVALID_TIME");
     if (action == "field.start") {
         start(state, args, rules, now);
@@ -430,17 +492,31 @@ bool apply(Json& state, string_view action, const Json& args, const Json& rules,
         state.at("field").at("records").at(key).erase("pendingRewards");
         return true;
     }
+    if (action == "field.report" && state.contains("field") && !state.at("field").contains("active")) {
+        tactics::report(state.at("field"), args);
+        return true;
+    }
     if (!section(state, "field").contains("active")) throw Error("NO_ACTIVE_FIELD");
     auto& run = state.at("field").at("active");
     validate_command(action, args);
     const Grid grid(run, point(run.at("position")));
-    if (!advance(state, rules, now, signals, grid)) return true;
+    if (!advance(state, rules, now, signals, grid)) {
+        if (action == "field.report") tactics::report(state.at("field"), args);
+        return true;
+    }
     if (action == "field.move") move(run, args, now, grid);
     else if (action == "field.focus") focus(run, args);
     else if (action == "field.lock" || action == "field.observe")
         track(run, args, grid, now, action == "field.lock");
     else if (action == "field.retreat") finish(state, rules, "retreat", now, signals);
-    else if (action == "field.skill" && skill(run, args, now, grid)) finish(state, rules, "win", now, signals);
+    else if (action == "field.prepare" || action == "field.change")
+        tactics::bind(run, args, now, action == "field.prepare");
+    else if (action == "field.report") tactics::report(state.at("field"), args);
+    else if (action == "field.skill" || action == "field.invoke") {
+        const auto cast = action == "field.skill" ? args : tactics::command(run, args);
+        if (action == "field.invoke") validate_command("field.skill", cast);
+        if (skill(state.at("field"), cast, now, grid)) finish(state, rules, "win", now, signals);
+    }
     return true;
 }
 } // namespace io::xiaohua::domain::field

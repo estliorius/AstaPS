@@ -56,3 +56,27 @@
 - `EvtSetAttackTargetNotify` 内的 `evt_set_attack_target_info` 接收 `entity_id` 与可选的 `attack_target_id`。`EvtDoSkillSuccNotify` 使用 `caster_id` 和上表中的 `skill_id`，仍需通过射程和冷却检查。
 - `SeeMonsterReq.monster_id` 对应敌人编号。`MonsterAlertChangeNotify` 使用 `avatar_entity_id`、不重复的 `monster_entity_list` 和 0 或 1 的 `is_alert`，要求报告与服务器记录相符。
 - `CombatInvocationsNotify.invoke_list` 在一个存档版本内顺序执行场内移动和选敌，每种最多一次。类型 7 为 `EntityMoveInfo`，类型 4 为 `EvtSetAttackTargetInfo`。将子消息以本服描述符序列化到 `combat_data`，最大 384 字节。不接受额外字段、重复标签、非规范编码或客户端结算。任一步失败则整批回滚，成功时仅返回 `client_sequence_id`。
+
+## 投射物与突进
+
+技能 5 `bolt` 沿 X 轴或 Z 轴发射，每秒前进一格。可以指定六格内直线上可见的敌人，省略目标时优先使用锁定目标。既未指定也未锁定时，沿当前水平瞄准方向射击。没有瞄准时自动选敌。目标离开射线不会让弹体转弯。冷却四秒，同时最多一发在空中。
+
+技能 6 `dash` 沿单轴瞄准方向移动两格，冷却五秒。请先用 `field.focus` 瞄准。两格都必须在边界内且没有墙或活敌人，第一格也会检查。突进同时消耗当秒移动和技能机会。已经移动时无法再突进。
+
+下面的例子接在 `field.start` 之后。第一行可省略。第二行发射，两秒后执行第三行，检查 `field.last.lastProjectile`。如果发现时间回退，服务器拒绝本次操作。
+
+```jsonl
+{"action":"field.prepare","args":{"abilities":[1,3,5,6]}}
+{"action":"field.invoke","args":{"abilityId":5,"sequence":1,"target":111}}
+{"action":"field.tick","args":{}}
+```
+
+每秒先推进投射物，再处理敌人的预警、攻击和追击。弹体接触敌人或敌人走入弹体所在格均造成一次伤害，最大为三倍攻击力。命中即消失，撞墙或出界停在最后一个合法位置，走满六格会过期。`active.projectile` 保存当前弹体，`lastProjectile` 保存最近一次已结束的弹体，包含编号、坐标、时间和 `hit`、`blocked` 或 `expired` 结果。命中还包含实际扣除的生命和目标编号。断线补算按实际击杀时刻结算，晚于截止时间恢复也不会把已胜利的一局误判为超时。
+
+## 装配与确认
+
+不装配时可直接执行 `field.skill`。用 `field.prepare` 初次装配一至四个不同的技能编号后，所有施法接口均受此列表限制。之后用 `field.change` 替换整组，间隔至少三秒，不会重置冷却、在途弹体或施法序号。`field.invoke` 仅在装配后可用。`sequence` 从 1 开始，每次成功调用增加 1，失败可沿用原序号，下一序号见 `active.nextCast`。存档的 `If-Match` 仍然必需。
+
+- `ClientAbilityInitFinishNotify` 和 `ClientAbilityChangeNotify` 的 `entity_id` 为本服 UID。`invokes` 每项的 `argument_type` 为 13，`head.instanced_ability_id` 是技能编号。`ClientAbilitiesInitFinishCombineNotify.entity_invoke_list` 只允许一项本人实体，内容同上。
+- `AbilityInvocationsNotify.invokes` 每次只接受一项。`argument_type` 为 50，`entity_id` 为本人 UID，`event_id` 为施法序号。`head` 含 `instanced_ability_id` 和可选的 `target_id`。不接受免授权、转发或自定义效果。
+- `EvtBulletMoveNotify`、`EvtBulletHitNotify`、`EvtBulletDeactiveNotify` 对应 `field.report` 的 `move`、`hit`、`stop`，均用弹体编号作为 `entity_id`。分别提交 `cur_pos`、`hit_point` 或 `disappear_pos`。命中还须提交 `hit_entity_id`，可选的 `single_bullet_id` 必须与弹体编号相同。只有服务器已经模拟到的位置和命中结果才能确认。相同位置的重复确认会被拒绝。这三条通知均不能改变弹道或指定伤害。

@@ -1,5 +1,6 @@
 #include "fields.hpp"
 #include "mail.hpp"
+#include "progress.hpp"
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/migration/migration.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
@@ -42,7 +43,8 @@ using detail::field;
 using detail::integer;
 
 struct Report {
-    bool include_mail = false;
+    bool include_mail = false, include_progress = false;
+    detail::ProgressCounts progress;
     std::size_t messages = 0, unclaimed = 0, expired = 0, gifts = 0;
     const char* collection = "input";
     std::size_t line = 0, bytes = 0, rows = 0;
@@ -80,6 +82,7 @@ struct Report {
         } else {
             out["excludedCategories"].push_back("mail");
         }
+        if (include_progress) progress.append(out);
         if (markers) out["counts"]["mapMarks"] = markers;
         if (emojis) out["counts"]["emojiIds"] = emojis;
         if (unlocks) out["counts"]["cosmeticUnlocks"] = unlocks;
@@ -532,12 +535,84 @@ void read_mail(const fs::path& directory, Report& report, const std::map<Id, Pla
     });
 }
 
+void read_progress(const fs::path& directory, Report& report, const std::map<Id, Player*>& players,
+                   const Json& rules, std::size_t& bytes) {
+    report.collection = "progress-map";
+    report.line = 0;
+    const auto path = directory / "progress-map.json";
+    check(fs::is_regular_file(fs::symlink_status(path)), "MISSING_OR_UNSAFE_FILE");
+    Json document;
+    try {
+        std::ifstream input(path, std::ios::binary);
+        check(input.is_open(), "READ_FAILED");
+        auto raw = support::read_bounded(input, line_limit);
+        report.bytes += raw.size();
+        document = support::document(raw, line_limit);
+    } catch (const std::invalid_argument&) {
+        throw Failure{"INVALID_PROGRESS_MAP"};
+    } catch (const Json::exception&) {
+        throw Failure{"INVALID_PROGRESS_MAP"};
+    }
+    check(report.bytes <= byte_limit, "INPUT_LIMIT");
+    const auto ids = detail::progress_map(document, rules);
+    auto& counts = report.progress;
+    counts.quests = !ids.quests.empty();
+    counts.achievements = !ids.achievements.empty();
+    for (const auto* name : {"quests", "achievements"}) {
+        const auto file = directory / (std::string(name) + ".jsonl");
+        const bool requested = std::string_view(name) == "quests" ? counts.quests : counts.achievements;
+        check(requested || !fs::exists(fs::symlink_status(file)), "UNMAPPED_PROGRESS_FILE");
+    }
+    if (counts.quests) {
+        std::set<std::string> documents;
+        std::set<std::pair<Id, Id>> seen;
+        std::map<Id, detail::Quests> records;
+        detail::ChildIds children;
+        read_rows(directory, "quests", report, [&](const Json& row) {
+            report.fields(row, {"_id", "ownerUid", "parentQuestId", "state", "isFinished",
+                                "completionRewardGranted", "childQuests"});
+            check(documents.insert(reference(row.at("_id"))).second, "DUPLICATE_DOCUMENT");
+            const auto owner = integer(row.at("ownerUid"), 1);
+            check(players.contains(owner), "UNKNOWN_PLAYER");
+            check(seen.emplace(owner, integer(row.at("parentQuestId"), 1)).second, "DUPLICATE_QUEST");
+            detail::quest(row, report.line, ids.quests, records[owner], children, rules, counts);
+        });
+        for (const auto& [uid, goals] : records) {
+            if (goals.empty()) continue;
+            auto& player = *players.at(uid);
+            auto state = Json::parse(player.projected);
+            detail::project_quests(state.at("world"), rules, goals, report.line);
+            project(player, state, bytes);
+        }
+    }
+    if (counts.achievements) {
+        std::set<std::string> documents;
+        std::set<Id> seen;
+        read_rows(directory, "achievements", report, [&](const Json& row) {
+            report.fields(row, {"_id", "uid", "achievementList", "takenGoalRewardIdList"});
+            check(documents.insert(reference(row.at("_id"))).second, "DUPLICATE_DOCUMENT");
+            const auto owner = integer(row.at("uid"), 1);
+            check(players.contains(owner), "UNKNOWN_PLAYER");
+            check(seen.insert(owner).second, "DUPLICATE_ACHIEVEMENTS");
+            auto& player = *players.at(owner);
+            auto state = Json::parse(player.projected);
+            detail::achievements(row, state.at("world"), rules, ids, counts);
+            project(player, state, bytes);
+        });
+    }
+}
+
 Accounts read_export(const fs::path& directory, Report& report, const Json& rules) {
     auto types = item_types(rules, report);
     check(!directory.empty() && directory.native().find(fs::path::value_type{}) == fs::path::string_type::npos &&
           fs::is_directory(fs::symlink_status(directory)), "INVALID_DIRECTORY");
     for (const auto& entry : fs::directory_iterator(directory)) {
-        if (entry.path().filename() == "mail.jsonl") {
+        const auto file = entry.path().filename();
+        if (file == "quests.jsonl" || file == "achievements.jsonl" || file == "progress-map.json") {
+            check(report.include_progress, "PROGRESS_NOT_REQUESTED");
+            continue;
+        }
+        if (file == "mail.jsonl") {
             check(report.include_mail, "MAIL_NOT_REQUESTED");
             continue;
         }
@@ -613,6 +688,7 @@ Accounts read_export(const fs::path& directory, Report& report, const Json& rule
     owned("items", [&](const Json& row, Player& player, Report& counts) {
         item(row, player, counts, types);
     });
+    if (report.include_progress) read_progress(directory, report, players, rules, bytes);
     if (report.include_mail) read_mail(directory, report, players, types, rules, bytes);
     report.collection = "players";
     for (const auto& [uid, player] : players) {
@@ -635,9 +711,10 @@ void publish(const Accounts& accounts, const fs::path& destination) {
 } // namespace
 
 Json import_records(const fs::path& directory, std::optional<fs::path> destination, const Json& rules,
-                    bool include_mail) {
+                    bool include_mail, bool include_progress) {
     Report report;
     report.include_mail = include_mail;
+    report.include_progress = include_progress;
     try {
         if (destination) {
             report.collection = "destination";

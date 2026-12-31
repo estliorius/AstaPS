@@ -11,11 +11,14 @@ struct Options {
     std::filesystem::path root = ".";
     std::filesystem::path config = "config.json";
     std::filesystem::path source;
+    std::filesystem::path ca_file;
+    std::string game_host;
     std::optional<configuration::Mode> mode;
     bool explicit_config = false;
     bool json = false;
     bool metrics = false;
     bool include_mail = false;
+    bool include_progress = false;
     std::vector<std::string> words;
 };
 

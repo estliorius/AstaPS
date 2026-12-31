@@ -11,15 +11,17 @@ namespace {
 using rule_data::section;
 using rule_data::fields;
 
+void add_items(Json& items, const Json& bonus) {
+    for (const auto& [id, n] : bonus.items()) {
+        auto count = number(n, 1) + number(items.value(id, Json(0)));
+        if (count > INT32_MAX) throw Error("STACK_LIMIT");
+        items[id] = count;
+    }
+}
+
 Json rewards(const Json& definition, bool first) {
     auto items = section(definition, "rewards");
-    if (first) {
-        for (const auto& [id, n] : section(definition, "firstRewards").items()) {
-            auto count = number(n, 1) + number(items.value(id, Json(0)));
-            if (count > INT32_MAX) throw Error("STACK_LIMIT");
-            items[id] = count;
-        }
-    }
+    if (first) add_items(items, section(definition, "firstRewards"));
     return items;
 }
 
@@ -34,6 +36,14 @@ void validate_stages(const Json& def, const Json& encounters) {
         add_point(revive.at("pointId"));
         number(revive.at("perPlayer"), 1, 3);
         number(revive.at("hpPercent"), 1, 100);
+    }
+    if (def.contains("coop")) {
+        const auto& point = def.at("coop");
+        fields(point, {"pointId", "required", "rescues", "hpPercent", "rewards"});
+        add_point(point.at("pointId"));
+        number(point.at("required"), 2, number(def.at("minPlayers"), 2, 4));
+        number(point.at("rescues"), 1, 3);
+        number(point.at("hpPercent"), 1, 100);
     }
     if (!def.contains("nextStages")) return;
     const auto& stages = def.at("nextStages");
@@ -97,7 +107,7 @@ void validate(const Json& rules) {
         identifier(key);
         fields(def, {"name", "encounterId", "minPlayers", "maxPlayers", "turnSeconds"},
                     {"minLevel", "cooldownSeconds", "rewards", "firstRewards", "requiresStory", "sceneId", "pointId",
-                     "revive", "nextStages"});
+                     "revive", "nextStages", "coop"});
         text(def.at("name"), 64);
         if (def.contains("sceneId") || def.contains("pointId")) {
             if (!def.contains("sceneId") || !def.contains("pointId")) throw Error("INVALID_DUNGEON_ENTRY");
@@ -118,7 +128,13 @@ void validate(const Json& rules) {
             throw Error("UNKNOWN_STORY");
         for (const auto* field : {"rewards", "firstRewards"})
             if (def.contains(field)) economy::validate_bundle(def.at(field), rules);
-        economy::validate_bundle(rewards(def, true), rules, true);
+        auto maximum = rewards(def, true);
+        if (def.contains("coop")) {
+            const auto& bonus = def.at("coop").at("rewards");
+            economy::validate_bundle(bonus, rules);
+            add_items(maximum, bonus);
+        }
+        economy::validate_bundle(maximum, rules, true);
     }
 }
 
@@ -140,10 +156,17 @@ Json catalog(const Json& rules) {
 
 void prepare_run(Json& room, const Json& catalog) {
     auto& def = room.at("definition");
-    if (!def.contains("nextStages") && !def.contains("revive")) return;
+    if (!def.contains("nextStages") && !def.contains("revive") && !def.contains("coop")) return;
     room["stageIndex"] = 1;
     room["stageCount"] = 1;
     room["totalTurns"] = 0;
+    if (def.contains("coop")) {
+        const auto& point = def.at("coop");
+        room["coop"] = {{"pointId", point.at("pointId")}, {"required", point.at("required")},
+                        {"rescuesLeft", point.at("rescues")}, {"hpPercent", point.at("hpPercent")},
+                        {"rewards", point.at("rewards")}, {"contributors", Json::array()},
+                        {"handedBy", Json::array()}, {"qualified", false}};
+    }
     if (def.contains("nextStages")) {
         const auto& encounters = catalog.at("combat").at("encounters");
         room["stageCount"] = 1 + def.at("nextStages").size();
@@ -226,8 +249,81 @@ void checkpoint(Json& room, std::int32_t uid, std::string_view action, const Jso
     }
 }
 
+void cooperate(Json& room, std::int32_t uid, std::string_view action, const Json& args, std::int64_t now) {
+    if (room.at("phase") != "active") throw Error("INVALID_ROOM_PHASE");
+    if (!room.contains("coop")) throw Error("COOP_UNAVAILABLE");
+    auto& point = room.at("coop");
+    auto& fight = room.at("fight");
+    auto& fighters = fight.at("members");
+    if (participant(fighters, "avatarId", uid).at("hp") == 0) throw Error("PLAYER_DOWN");
+    if (action == "startCoop") {
+        fields(args, {"pointId"});
+        if (positive(args.at("pointId")) != point.at("pointId")) throw Error("COOP_POINT_MISMATCH");
+        if (point.contains("startedBy")) throw Error("COOP_ALREADY_STARTED");
+        point["startedBy"] = uid;
+        return;
+    }
+    fields(args, {"uid"});
+    if (!point.contains("startedBy")) throw Error("COOP_NOT_STARTED");
+    const auto target = positive(args.at("uid"));
+    if (target == uid) throw Error("SELF_TARGET");
+    const auto& seats = room.at("members");
+    if (std::none_of(seats.begin(), seats.end(), [&](const auto& m) { return m.at("uid") == target; }))
+        throw Error("TARGET_NOT_IN_ROOM");
+    auto& other = participant(fighters, "avatarId", target);
+    if (action == "handoff") {
+        if (room.at("turnUid") != uid) throw Error("TURN_REQUIRED");
+        if (now >= number(room.at("turnDeadline"), 0, 253402300799)) throw Error("TURN_EXPIRED");
+        if (other.at("hp") == 0) throw Error("TARGET_DOWN");
+        if (point.contains("handoffFrom")) throw Error("HANDOFF_PENDING");
+        auto& used = point.at("handedBy");
+        if (std::find(used.begin(), used.end(), uid) != used.end()) throw Error("HANDOFF_USED");
+        used.push_back(uid);
+        point["handoffFrom"] = uid;
+        // No new deadline or simulated turn. The recipient must act or time out.
+        room["turnUid"] = target;
+        return;
+    }
+    if (action != "rescue") throw Error("UNKNOWN_ROOM_ACTION");
+    if (other.at("hp") != 0) throw Error("TARGET_NOT_DOWN");
+    const auto left = number(point.at("rescuesLeft"), 0, 3);
+    if (!left) throw Error("RESCUE_EXHAUSTED");
+    const auto hp = number(other.at("maxHp"), 1) * number(point.at("hpPercent"), 1, 100);
+    other["hp"] = (hp + 99) / 100;
+    fight["updatedAt"] = now;
+    point["rescuesLeft"] = left - 1;
+}
+
+void record_turn(Json& room, std::int32_t actor, bool skipped) {
+    if (!room.contains("coop")) return;
+    auto& point = room.at("coop");
+    point.erase("handoffFrom");
+    if (skipped || !point.contains("startedBy")) return;
+    auto& contributors = point.at("contributors");
+    if (std::find(contributors.begin(), contributors.end(), actor) == contributors.end()) contributors.push_back(actor);
+    point["qualified"] = contributors.size() >= point.at("required").get<std::size_t>();
+}
+
+std::optional<Json> coop_reward(const Json& room, std::int32_t uid) {
+    if (!room.contains("coop")) return {};
+    const auto& point = room.at("coop");
+    if (!point.contains("startedBy")) return {};
+    const auto& contributors = point.at("contributors");
+    const auto& spec = room.at("definition").at("coop");
+    if (contributors.size() < spec.at("required").get<std::size_t>() ||
+        std::find(contributors.begin(), contributors.end(), uid) == contributors.end()) return {};
+    // Merge on a private copy for this contributor. A full inventory defers
+    // the complete award in the same way as an ordinary dungeon clear.
+    auto result = room.at("definition");
+    auto items = section(result, "rewards");
+    add_items(items, spec.at("rewards"));
+    result["rewards"] = std::move(items);
+    result["earnedCoopPoint"] = spec.at("pointId");
+    return result;
+}
+
 void reset_run(Json& room) {
-    for (const auto field : {"stageIndex", "stageCount", "totalTurns", "revive", "rescueUntil"}) room.erase(field);
+    for (const auto field : {"stageIndex", "stageCount", "totalTurns", "revive", "rescueUntil", "coop"}) room.erase(field);
     for (auto& member : room.at("members")) {
         member.erase("reviveBound");
         member.erase("revivesLeft");
@@ -270,6 +366,10 @@ void settle(Json& state, std::int32_t dungeon, const Json& definition, std::int6
         record["pendingRewards"] = items;
     }
     record["clears"] = clears + 1;
+    if (definition.contains("earnedCoopPoint")) {
+        record["coopClears"] = number(record.value("coopClears", Json(0)), 0, clears) + 1;
+        record["lastCoopPointId"] = definition.at("earnedCoopPoint");
+    }
     record["roomId"] = room_id;
     record["attempt"] = attempt;
     record["bestTurns"] = std::min(turns, positive(record.value("bestTurns", Json(turns))));

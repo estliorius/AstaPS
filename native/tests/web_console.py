@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 import system
+from web_layout import check_controls
 
 
 def exercise(test, browser, *, empty_rules=False):
@@ -46,13 +47,14 @@ def exercise(test, browser, *, empty_rules=False):
         expect(page.locator('[aria-busy="true"]')).to_have_count(0)
 
     def no_overflow():
-        test.assertTrue(page.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1"))
+        check_controls(test, page)
 
     def sign_in(password, username=None):
         page.locator("#username").fill(username or test.account["username"])
         page.locator("#password").fill(password)
         click("登录")
         expect(page.locator("#password")).to_have_value("")
+        expect(page.locator("#username")).to_have_value("")
 
     page.goto(url + "/console/")
     expect(page.locator("#status")).to_have_text("服务器在线")
@@ -74,7 +76,9 @@ def exercise(test, browser, *, empty_rules=False):
         return
     screenshot("sign-in")
     sign_in("invalid test password")
-    expect(page.locator("#feedback")).to_contain_text("不正确")
+    expect(page.locator("#feedback")).to_have_text("账号或密码不正确。")
+    expect(page.locator("#content")).to_be_empty()
+    test.assertEqual(page.evaluate("[localStorage.length, sessionStorage.length, document.cookie]"), [0, 0, ""])
     sign_in(test.password)
     expect(page.locator("#workspace")).to_be_visible()
     expect(page.locator("#heading")).to_have_text("概览")
@@ -98,15 +102,27 @@ def exercise(test, browser, *, empty_rules=False):
     expect(page.locator(".hero p")).to_have_text("字符文本 <b>记录</b>")
     expect(page.locator(".hero p b")).to_have_count(0)
     click("仓库")
+    order = page.get_by_label("商品 11 的份数", exact=True)
+    order.fill("3")
     click("购买", True)
+    test.assertFalse(order.evaluate("input => input.validity.valid"))
+    order.fill("2")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    click("购买", True)
+    expect(order).to_have_value("2")
+    page.once("dialog", lambda dialog: dialog.accept())
     click("购买", True)
     expect(page.locator("#notice")).to_have_text("购买成功")
     click("任务")
+    expect(page.locator("#content")).to_contain_text("备齐物资")
+    expect(page.locator("#content")).to_contain_text("按配方 21")
     click("领取奖励", True)
     expect(page.locator("#notice")).to_have_text("奖励已领取")
-    click("接取")
+    page.locator("#quest-card-2").get_by_role("button", name="接取", exact=True).click()
+    expect(page.locator('[aria-busy="true"]')).to_have_count(0)
     click("仓库")
-    click("合成", True)
+    page.get_by_label("配方 21 的份数", exact=True).fill("2")
+    page.once("dialog", lambda dialog: dialog.accept())
     click("合成", True)
     click("任务")
     click("领取奖励", True)
@@ -225,6 +241,45 @@ def exercise(test, browser, *, empty_rules=False):
     click("发送")
     expect(page.locator(".messages .self")).to_have_text("本地联调完成")
     test.assertEqual(test.call("/api/v1/social", token=test.other)[2]["data"]["unread"], 1)
+    click("概览")
+    click("领取等级奖励 #2")
+    click("任务")
+    click("领取成就组 #1")
+    click("队伍")
+    target = page.get_by_label("目标等级", exact=True)
+    target.fill("3")
+    before = test.cli("player", "show", "7001")
+    click("预览升级")
+    expect(page.locator(".proposal")).to_contain_text("#105 × 6")
+    test.assertEqual(test.cli("player", "show", "7001"), before)
+    target.fill("2")
+    expect(page.locator(".proposal")).to_have_count(0)
+    target.fill("3")
+    click("预览升级")
+    click("确认升级")
+    click("预览突破")
+    expect(page.locator(".proposal")).to_contain_text("#103 × 1")
+    click("确认突破")
+    after = test.cli("player", "show", "7001")["state"]
+    avatar = after["world"]["avatars"]["7"]
+    test.assertEqual((avatar["level"], avatar["promoteLevel"]), (3, 1))
+    test.assertNotIn("105", after["inventory"])
+    test.assertIn("claimedAt", after["profile"]["levelRewards"]["2"])
+    test.assertIn("claimedAt", after["world"]["achievementGroups"]["1"])
+    screenshot("growth")
+    click("任务")
+    click("领取成就组 #2")
+    click("队伍")
+    page.get_by_label("成长角色", exact=True).select_option("8")
+    page.get_by_text("手动选择升级材料", exact=True).click()
+    page.get_by_label("经验材料", exact=True).select_option("105")
+    page.get_by_label("材料数量", exact=True).fill("2")
+    click("预览材料升级")
+    expect(page.locator(".proposal")).to_contain_text("#105 × 2")
+    click("确认材料升级")
+    after = test.cli("player", "show", "7001")["state"]
+    test.assertEqual(after["world"]["avatars"]["8"]["level"], 2)
+    test.assertEqual(after["inventory"]["105"], 4)
     for width in [390, 320, 768, 960, 1280]:
         page.set_viewport_size({"width": width, "height": 840})
         for name in ["概览", "邮件", "队伍", "仓库", "任务", "好友"]:
@@ -254,6 +309,7 @@ def exercise(test, browser, *, empty_rules=False):
     test.assertFalse(nickname.evaluate("input => input.validity.valid"))
     name = "海" * 15 + "🌊"
     nickname.fill(name)
+    no_overflow()
     screenshot("starter-mobile")
     page.once("dialog", lambda dialog: dialog.dismiss())
     click("确认选择")
@@ -312,7 +368,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified login, starter selection, tutorials, preferences, stale edits, inventory, packs, offline processing, training, gear previews, quests, expeditions, mail, online privacy, chat, logout and five viewport widths.")
+    print("Verified private sign-in, onboarding, stale edits, bulk purchases, crafting, gear previews, quests, growth, mail, online visibility, chat and logout at five viewport widths.")
 
 
 if __name__ == "__main__":

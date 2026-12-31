@@ -56,7 +56,7 @@ void aim(Fixture& f) {
     require(f.send("EvtAvatarEnterFocusNotify", west) == west);
     f.denied("EvtDoSkillSuccNotify", burst, "NO_FIELD_TARGET");
     f.denied("EvtDoSkillSuccNotify", {{"caster_id", 43}, {"skill_id", 1}}, "UID_MISMATCH");
-    f.denied("EvtDoSkillSuccNotify", {{"caster_id", f.uid}, {"skill_id", 5}}, "OUT_OF_RANGE");
+    f.denied("EvtDoSkillSuccNotify", {{"caster_id", f.uid}, {"skill_id", 7}}, "OUT_OF_RANGE");
     require(f.send("EvtAvatarUpdateFocusNotify", east) == east);
     require(run(f).at("focus") == Json::array({500000, 0, 0}));
     require(f.send("EvtAvatarExitFocusNotify", me) == me);

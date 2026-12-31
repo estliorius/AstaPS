@@ -105,7 +105,15 @@ Json accounts(storage::Repository& db, const std::vector<std::string>& words) {
 }
 } // namespace
 
-nlohmann::json client_command(const std::vector<std::string>& words) {
+nlohmann::json client_command(const Options& options) {
+    const auto& words = options.words;
+    client::Tls tls;
+    tls.enabled = words.size() == 8 && words.at(7) == "https";
+    tls.game_host = options.game_host;
+    if (!options.ca_file.empty()) {
+        const auto file = (options.root / options.ca_file).u8string();
+        tls.ca_file.assign(file.begin(), file.end());
+    }
     const auto dispatch = domain::identifier(words.at(4));
     const auto game = domain::identifier(words.at(5));
     Password password;
@@ -116,9 +124,9 @@ nlohmann::json client_command(const std::vector<std::string>& words) {
                                 password.clear();
                                 std::cout << event.dump() << std::endl;
                                 if (!std::cout) throw std::runtime_error("output unavailable");
-                            });
+                            }, tls);
     return client::probe(words.at(1), words.at(2), words.at(3), dispatch, game, words.at(6),
-                         password.read(), words.size() == 8 && words.at(7) == "kcp");
+                         password.read(), words.size() == 8 && words.at(7) == "kcp", tls);
 }
 
 nlohmann::json create_demo(const Options& options) {

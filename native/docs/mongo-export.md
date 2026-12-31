@@ -54,6 +54,21 @@ build-native/astaps migrate private/export-with-mail --include-mail --json
 
 请先核对[邮件映射、附件限制和未领取数量](migration.md#可选的普通邮件迁移)。默认命令不会查询或输出邮件集合。
 
+## 导出任务和成就
+
+需要迁移进度时按[任务和成就迁移](migration.md#可选的任务和成就迁移)准备 ID 映射和目标规则。两个选项成对传入。这里的 `--config` 指向旧版数据库配置，`--rules` 指向新服的规则 JSON 文件本身，最多 4 MiB。后续 `astaps migrate` 使用指向同一规则文件的新服配置。
+
+```sh
+umask 077
+build-native/astaps-mongo-export --config=private/old.json --output=private/with-progress \
+  --progress-map=private/progress-map.json --rules=private/rules.json
+build-native/astaps --config=private/new.json migrate private/with-progress --include-progress --json
+```
+
+工具先验证映射，再按所选类别从游戏数据库读取 `quests` 或 `achievements`。请给只读账号增加对应集合的读取权限。导出目录中会保留一份校验过的 `progress-map.json`，不复制规则文件和旧配置。任务投影归属、父任务编号、状态和领奖标志。状态为 NONE 时，额外投影子任务的父子编号、状态、接取与完成时间，用于判断是否已接。成就只投影归属、编号、状态、计数、完成时间和领取记录。每个集合还保留原始文档 ID。子任务条件计数、对话、任务变量和插件扩展字段不会写入。
+
+检查 `records.quests`、`records.achievements` 与预演报告中的任务行数和成就文档数。文件内包含未映射条目，导入时会单独统计跳过数。明确待发的历史奖励会中止导出，需在旧服核对处理。若同时迁移邮件，以上两条命令都加 `--include-mail`。
+
 ## 导出和核对
 
 选择自己控制的父目录，输出路径必须尚不存在。以下示例假定已准备好 `private/old.json`。
@@ -68,7 +83,7 @@ build-native/astaps migrate private/export --json
 
 退出码为 0 且顶层 `ok` 为真表示导出成功。`records` 给出每个集合写出的行数。`validation` 是内置迁移预演报告，因此其中的 `dryRun` 为真、`published` 为假。第二条命令可独立复核该报告。请逐项对照旧库记录数，并核查跳过的装备、试用角色、空队伍和其他未迁移的内容。
 
-导出文件保留装备的 `level`、`locked` 和 `equipCharacter`。内置预演不读原生规则，所有装备均计入 `skipped.equipmentRows`。需要迁入装备时，请按[可选的装备迁移](migration.md#可选的装备迁移)设置型号和槽位，再用原生配置单独预演，例如 `build-native/astaps --config=config.json migrate private/export --json`。核对 `counts.equipmentRows` 后使用同一配置正式迁移。
+导出文件保留装备的 `level`、`locked` 和 `equipCharacter`。未指定 `--rules` 时内置预演不读原生规则，所有装备均计入 `skipped.equipmentRows`。需要迁入装备时，请按[可选的装备迁移](migration.md#可选的装备迁移)设置型号和槽位，再用原生配置单独预演，例如 `build-native/astaps --config=config.json migrate private/export --json`。核对 `counts.equipmentRows` 后使用同一配置正式迁移。
 
 失败时退出码为 1。`error` 提供错误码、阶段或集合名及行号。读源失败时请检查地址、认证、权限和 MongoDB 版本。`MISSING_COLLECTION` 表示未找到可见的普通集合。`validation.error` 表示投影未通过迁移校验，请查阅[拒绝导入的情况](migration.md#拒绝导入的情况)。驱动日志及原始错误文本不会写入报告。
 

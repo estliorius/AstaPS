@@ -22,7 +22,8 @@ const Json rules = Json::parse(R"({
     "2":{"name":"relay","turnLimit":4,"waves":[[{"name":"watch","hp":32,"attack":5000}]]}
   }},
   "dungeons":{
-    "1":{"name":"ladder","sceneId":3,"pointId":9,"encounterId":1,"minPlayers":2,"maxPlayers":4,"turnSeconds":10},
+    "1":{"name":"ladder","sceneId":3,"pointId":9,"encounterId":1,"minPlayers":2,"maxPlayers":4,"turnSeconds":10,
+         "coop":{"pointId":401,"required":2,"rescues":1,"hpPercent":50,"rewards":{"44":2}}},
     "2":{"name":"hill","sceneId":3,"pointId":9,"encounterId":1,"minLevel":2,"minPlayers":1,"maxPlayers":2,"turnSeconds":10},
     "3":{"name":"bridge","encounterId":1,"requiresStory":7,"minPlayers":1,"maxPlayers":2,"turnSeconds":10},
     "4":{"name":"bank","encounterId":1,"minPlayers":1,"maxPlayers":4,"turnSeconds":10,
@@ -144,6 +145,16 @@ void run() {
     f.send(42, "PlayerGuestConfirmMatchReq", agreed);
     f.denied(42, "PlayerEnterDungeonReq", enter, f.version(42), "HOST_REQUIRED");
     require(f.send(41, "PlayerEnterDungeonReq", enter).at("point_id") == 9);
+    constexpr auto cooperative = "StartCoopPointReq";
+    const Json assigned{{"coop_point", 401}};
+    const auto pending = f.version(42);
+    f.denied(42, cooperative, empty, pending, "MISSING_FIELD");
+    f.denied(42, cooperative, {{"coop_point", 402}}, pending, "COOP_POINT_MISMATCH");
+    const auto coop = f.send(42, cooperative, assigned);
+    require(coop.at("is_start") == true && coop.at("coop_point") == 401);
+    require(coop.at("start_main_coop").at("id") == 1 && coop.at("start_main_coop").at("status") == "Status_RUNNING");
+    f.denied(42, cooperative, assigned, pending, "CONFLICT");
+    f.denied(41, cooperative, assigned, f.version(41), "COOP_ALREADY_STARTED");
     f.denied(41, "DungeonRestartReq", empty, f.version(41), "INVALID_ROOM_PHASE");
     f.denied(42, "PlayerCancelMatchReq", cancel, f.version(42), "INVALID_ROOM_PHASE");
     for (const auto uid : {41, 42}) {
@@ -152,6 +163,7 @@ void run() {
                               {"args", {{"skill", "basic"}}}});
     }
     require(f.rooms.current(41).at("phase") == "cleared");
+    for (const auto uid : {41, 42}) require(f.players.get(uid).state.at("inventory").at("44") == 2);
     require(f.send(41, "DungeonEntryInfoReq", {{"point_id", 9}}, false, true)
                 .at("dungeon_entry_list").front().at("is_passed") == true);
     require(f.send(41, "DungeonRestartReq").at("dungeon_id") == 1);
@@ -200,6 +212,7 @@ void run() {
     f.rooms.execute(41, {{"action", "create"}, {"args", {{"dungeonId", 4}, {"avatarId", 7}}}});
     f.send(41, "PlayerConfirmMatchReq", agreed);
     f.send(41, "PlayerEnterDungeonReq", {{"dungeon_id", 4}});
+    f.denied(41, cooperative, assigned, f.version(41), "COOP_UNAVAILABLE");
     f.denied(41, relay, waypoint, f.version(41), "RELAY_POINT_MISMATCH");
     f.denied(41, bind, point2, f.version(41), "REVIVE_POINT_MISMATCH");
     auto basic = [&]() {

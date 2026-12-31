@@ -1,0 +1,24 @@
+#pragma once
+
+#include <io/xiaohua/domain/rule_data.hpp>
+
+namespace io::xiaohua::domain::activity {
+inline bool battle_active(const Json& state) {
+    for (const auto* key : {"combat", "tower", "field", "challenge", "trials"})
+        if (rule_data::section(state, key).contains("active")) return true;
+    return false;
+}
+
+inline bool starts_battle(std::string_view action) {
+    return action == "combat.start" || action == "field.start" || action == "tower.select" ||
+           action == "tower.enter" || action == "challenge.enter" || action == "trials.enter";
+}
+
+// An action batch retains this requirement even if a later step releases
+// the avatar. Recheck the room inside the same database write transaction.
+inline bool needs_free_room(std::string_view action) {
+    return starts_battle(action) || action.starts_with("hazards.") || action == "scene.move" ||
+           action == "scene.tick" || action == "facilities.reserve" || action == "facilities.create" ||
+           action == "facilities.sit" || action == "facilities.board";
+}
+} // namespace io::xiaohua::domain::activity

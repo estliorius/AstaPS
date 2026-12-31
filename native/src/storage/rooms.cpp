@@ -120,6 +120,36 @@ bool finish_application(sqlite3* db, std::int64_t room, std::int32_t uid, std::i
 }
 } // namespace
 
+void internal::require_idle_room(sqlite3* db, std::int32_t uid, std::int64_t now, bool writing) {
+    if (uid < 1 || now < 0) throw std::invalid_argument("Invalid room check");
+    if (!scalar(db, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name GLOB 'party_*'")) return;
+    // Older databases can contain membership and battle state without the
+    // application table. Do not instantiate RoomStore or migrate here.
+    std::int64_t expired = 0;
+    {
+        Statement query(db, R"(SELECT r.id,r.expires_at,r.state FROM party_members m
+                                JOIN party_rooms r ON m.room_id=r.id WHERE m.uid=?)");
+        query.bind(1, uid);
+        if (!query.row()) return;
+        if (query.integer(1) > now) {
+            const auto state = support::document(query.text(2, max_room_bytes), max_room_bytes);
+            const auto& phase = state.at("phase");
+            if (phase == "active" || (phase == "defeat" && state.value("rescueUntil", std::int64_t{}) > now))
+                throw RoomOccupied{};
+            return;
+        }
+        expired = query.integer(0);
+    }
+    if (writing) {
+        // A delayed pre-expiry turn must not be able to extend an expired
+        // battle after this player has acquired the solo activity.
+        Statement remove(db, "DELETE FROM party_rooms WHERE id=? AND expires_at<=?");
+        remove.bind(1, expired);
+        remove.bind(2, now);
+        remove.run();
+    }
+}
+
 bool internal::verify_rooms(sqlite3* db) {
     if (!scalar(db, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name GLOB 'party_*'")) return true;
     // Check both indexes even when the room table is empty. A partial backup

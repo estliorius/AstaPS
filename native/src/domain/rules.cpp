@@ -1,4 +1,10 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/objectives.hpp>
+#include <io/xiaohua/domain/trials.hpp>
+#include <io/xiaohua/domain/hazards.hpp>
+#include <io/xiaohua/domain/residents.hpp>
+#include <io/xiaohua/domain/activity.hpp>
+#include <io/xiaohua/domain/facilities.hpp>
 #include <io/xiaohua/domain/presets.hpp>
 #include <io/xiaohua/domain/civic.hpp>
 #include <io/xiaohua/domain/challenge.hpp>
@@ -49,6 +55,7 @@ constexpr Section sections[] = {
     {"training", training::validate, training::catalog},
     {"combat", combat::validate, combat::catalog},
     {"scenes", scenes::validate, scenes::catalog},
+    {"facilities", facilities::validate, facilities::catalog},
     {"field", field::validate, field::catalog},
     {"dungeons", dungeons::validate, dungeons::catalog},
     {"stories", stories::validate, stories::catalog},
@@ -57,6 +64,10 @@ constexpr Section sections[] = {
     {"supplies", supplies::validate, supplies::catalog},
     {"challenge", challenge::validate, challenge::catalog},
     {"civic", civic::validate, civic::catalog},
+    {"residents", residents::validate, residents::catalog},
+    {"hazards", hazards::validate, hazards::catalog},
+    {"trials", trials::validate, trials::catalog},
+    {"objectives", objectives::validate, objectives::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -113,20 +124,24 @@ constexpr Route routes[] = {
     {"dungeon", [](const Action& a) { return dungeons::apply(a.state, a.name, a.args, a.rules); }},
     {"equipment", apply<equipment::apply>},
     {"expedition", [](const Action& a) { return expeditions::apply(a.state, a.name, a.args, a.rules, a.now); }},
+    {"facilities", emit<facilities::apply>},
     {"field", emit<field::apply>},
     {"forge", apply<production::apply>},
     {"gear", apply<gear::apply>},
+    {"hazards", emit<hazards::apply>},
     {"home", apply<housing::apply>},
     {"inventory", apply<economy::apply>},
     {"investigation", apply<investigation::apply>},
     {"item", apply<economy::apply>},
     {"mail", apply<economy::apply>},
     {"map", [](const Action& a) { return markers::apply(a.state, a.name, a.args); }},
+    {"objective", apply<objectives::apply>},
     {"onboarding", apply<onboarding::apply>},
     {"player", apply<progression::apply>},
     {"presets", apply<presets::apply>},
     {"profile", profile_action},
     {"quest", apply<world::apply>},
+    {"residents", apply<residents::apply>},
     {"scene", emit<scenes::apply>},
     {"season", apply<seasons::apply>},
     {"shop", apply<economy::apply>},
@@ -134,6 +149,7 @@ constexpr Route routes[] = {
     {"supplies", apply<supplies::apply>},
     {"team", apply<world::apply>},
     {"tower", emit<tower::apply>},
+    {"trials", apply<trials::apply>},
     {"waypoint", apply<world::apply>},
 };
 
@@ -168,7 +184,9 @@ void progress(Json& state, std::string_view action, const Json& args, const Json
         }
     }
     if (!signals.empty()) {
+        objectives::after(state, signals, now);
         stories::after(state, signals, rules, now);
+        progression::after(state, signals, rules, now);
         seasons::after(state, signals, rules, now);
         investigation::after(state, signals, rules, now);
     }
@@ -187,6 +205,23 @@ Rules::Rules(Json data) : data_(scenes::expand_scenarios(std::move(data))), even
 void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
     if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
     const auto prefix = action.substr(0, action.find('.'));
+    hazards::before(state, action, args, data_, now);
+    const bool starting = activity::starts_battle(action);
+    if ((prefix == "scene" || prefix == "waypoint" || action == "story.deliver" ||
+         (starting && action != "trials.enter")) && rule_data::section(state, "trials").contains("active"))
+        throw Error("TRIAL_IN_PROGRESS");
+    if (action == "quest.progress" && admin && args.contains("questId") &&
+        objectives::managed(data_, state, args.at("questId"))) throw Error("OBJECTIVE_MANAGED");
+    if ((starting || prefix == "team" || action == "scene.move" || action == "scene.interact" ||
+         action == "scene.choose" || action == "scene.spawn") && facilities::occupied(state))
+        throw Error("FACILITY_OCCUPIED");
+    if (prefix == "facilities" && action != "facilities.stand" && action != "facilities.leave" &&
+        action != "facilities.dismiss" && action != "facilities.exchange" && activity::battle_active(state))
+        throw Error("BATTLE_IN_PROGRESS");
+    if ((action == "tower.select" || action == "tower.enter") &&
+        rule_data::section(state, "combat").contains("active")) throw Error("BATTLE_IN_PROGRESS");
+    if (action == "combat.start" && rule_data::section(state, "tower").contains("active"))
+        throw Error("BATTLE_IN_PROGRESS");
     if ((action == "combat.start" || action == "field.start" ||
          action == "tower.select" || action == "tower.enter") &&
         rule_data::section(state, "challenge").contains("active"))
@@ -200,6 +235,9 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
     if (route == std::end(routes) || route->prefix != prefix ||
         !route->run({state, action, args, data_, now, admin, signals}))
         throw Error("UNKNOWN_ACTION");
+    if (action == "quest.accept") objectives::accept(state, args.at("questId"), data_, now);
+    hazards::after(state, action, args, data_, now);
+    facilities::after(state, action, signals);
     if (!admin) {
         events_.after(state, action, args, data_, now);
         progress(state, action, args, data_, now, signals);
@@ -210,6 +248,7 @@ void Rules::clear_dungeon(Json& state, std::int32_t id, const Json& definition, 
                           std::int64_t attempt, std::int32_t turns, std::int64_t now) const {
     dungeons::settle(state, id, definition, room_id, attempt, turns, data_, now);
     Signals signals{{"dungeon.clear", id}};
+    if (definition.contains("earnedCoopPoint")) signals.push_back({"dungeon.coop", id});
     progress(state, {}, Json::object(), data_, now, signals);
 }
 

@@ -284,6 +284,39 @@ class Native(unittest.TestCase):
         self.assertEqual(self.cli("table", archive, path), {"名称":"示例"})
         self.assertEqual(self.cli("table", archive, "规则.json"), {"名称":"示例"})
 
+    def test_import_mapped_quest(self):
+        source = self.root / "任务进度"
+        source.mkdir()
+        quest = {"_id": "quest1", "ownerUid": 7001, "parentQuestId": 7001,
+                 "state": "PARENT_QUEST_STATE_FINISHED", "isFinished": True, "completionRewardGranted": False}
+        for name, row in {"accounts": {"_id": "a", "username": self.account["username"]},
+                          "players": {"_id": 7001, "accountId": "a", "nickname": "任务测试"},
+                          "quests": quest, "avatars": None, "items": None}.items():
+            (source / (name + ".jsonl")).write_text(json.dumps(row) + "\n" if row else "", encoding="utf-8")
+        (source / "progress-map.json").write_text(json.dumps({"quests": {"7001": 1}}), encoding="utf-8")
+        self.config["native"]["rules"] = "world.json"
+        shutil.copy(SOURCE / "native/examples/world.json", self.root / "world.json")
+        self.save()
+        self.assertEqual(self.cli("migrate", source.name, code=1)["error"]["code"], "PROGRESS_NOT_REQUESTED")
+        args = ["migrate", source.name, "--config", "config.json", "--include-progress"]
+        result = self.cli(*args, "astaps.sqlite3", code=1)
+        self.assertEqual(result["error"]["code"], "PENDING_QUEST_REWARD")
+        self.assertFalse((self.root / "astaps.sqlite3").exists())
+        quest["completionRewardGranted"] = True
+        (source / "quests.jsonl").write_text(json.dumps(quest) + "\n", encoding="utf-8")
+        preview = self.cli(*args)
+        self.assertTrue(preview["dryRun"])
+        self.assertEqual(preview["counts"]["quests"], 1)
+        self.assertFalse((self.root / "astaps.sqlite3").exists())
+        imported = self.cli(*args, "astaps.sqlite3")
+        self.assertTrue(imported["published"])
+        self.assertEqual(imported["counts"], preview["counts"])
+        saved = self.cli("player", "show", "7001")["state"]
+        completed = saved["world"]["quests"]["1"]
+        self.assertEqual((completed["progress"], completed["target"], completed["claimedAt"]), (2, 2, 0))
+        self.assertNotIn("pendingRewards", completed)
+        self.assertEqual(saved["inventory"], {})
+
     def test_import_requires_an_explicit_password_reset_and_activation(self):
         source = self.root / "旧服导出"
         source.mkdir()

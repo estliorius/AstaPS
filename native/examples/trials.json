@@ -1,0 +1,14 @@
+{
+  "trials": {
+    "301": {
+      "activityId": 31, "pointId": 1, "name": "守桥练习", "avatarId": 951, "avatarName": "桥头守卫", "level": 2,
+      "encounterId": 1, "turnLimit": 3, "seconds": 180, "dailyLimit": 5,
+      "skills": ["basic", "guard"], "requiredSkill": "guard", "rewards": {"101": 2, "110": 1}
+    },
+    "302": {
+      "activityId": 31, "pointId": 2, "name": "风轮接战", "avatarId": 952, "avatarName": "巡灯人", "level": 4,
+      "requiresTrial": 301, "encounterId": 2, "turnLimit": 6, "seconds": 240, "dailyLimit": 5,
+      "skills": ["basic", "flare", "mend"], "requiredSkill": "flare", "rewards": {"103": 1, "110": 2}
+    }
+  }
+}

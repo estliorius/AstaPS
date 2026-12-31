@@ -1,6 +1,7 @@
 #include "private_directory.hpp"
 #include <io/xiaohua/migration/migration.hpp>
 #include <io/xiaohua/domain/economy.hpp>
+#include <io/xiaohua/domain/world.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/storage/storage.hpp>
 
@@ -506,6 +507,226 @@ void rejection_cases() {
     f.rejects("MISSING_OR_UNSAFE_FILE");
 }
 
+Json progress_rules() {
+    return Json::parse(R"({"world":{
+        "quests":{"1":{"target":2,"rewards":{"11":10}},"2":{"target":1,"requires":[1]}},
+        "achievements":{"3":{"target":2,"requiresQuests":[1],"rewards":{"11":10}},
+                        "4":{"target":6,"requires":[3],"rewards":{"11":1}},
+                        "5":{"target":1,"rewards":{"11":10}},"6":{"target":2,"rewards":{"11":10}},
+                        "7":{"target":1}},
+        "achievementGroups":{"8":{"name":"First","requires":[3],"rewards":{"11":10}},
+                             "9":{"name":"Second","requires":[5],"rewards":{"11":10}}}
+    }})");
+}
+
+void imported_progress() {
+    Fixture f;
+    const auto rules = progress_rules();
+    write(f.input / "progress-map.json", R"({
+        "quests":{"101":1,"102":2},
+        "achievements":{"201":3,"202":4,"203":5,"204":6,"205":7},
+        "achievementGroups":{"301":8,"302":9}
+    })");
+    write(f.input / "quests.jsonl",
+          R"({"_id":"q2","ownerUid":99,"parentQuestId":102,"state":1,"isFinished":true})" "\n"
+          R"({"_id":"q1","ownerUid":99,"parentQuestId":{"$numberInt":"101"},"state":"PARENT_QUEST_STATE_FINISHED","isFinished":true,"completionRewardGranted":true,"childQuests":{"private-token":{}}})" "\n"
+          R"({"_id":"q3","ownerUid":99,"parentQuestId":1,"state":1,"isFinished":true})");
+    write(f.input / "achievements.jsonl", R"({"_id":{"$oid":"111111111111111111111111"},"uid":{"$numberInt":"99"},"achievementList":{"201":{"id":201,"status":"Status_REWARD_TAKEN","totalProgress":5,"curProgress":8,"finishTimestampSec":{"$numberLong":"123"}},"202":{"id":202,"status":"Status_UNFINISHED","totalProgress":6,"curProgress":4,"rewardClaimed":false},"203":{"id":203,"status":1,"totalProgress":1,"curProgress":0,"rewardClaimed":true},"204":{"id":204,"status":1,"totalProgress":2,"curProgress":1},"205":{"id":205,"status":1,"totalProgress":1,"curProgress":0,"rewardClaimed":false},"206":{"id":206,"status":2}},"takenGoalRewardIdList":[301,302,303]})");
+    f.rejects("PROGRESS_NOT_REQUESTED");
+    const auto dry = import_records(f.input, std::nullopt, rules, false, true);
+    require(dry.at("ok") && !fs::exists(f.target));
+    const auto published = import_records(f.input, f.target, rules, false, true);
+    require(published.at("published") && published.at("counts") == dry.at("counts") &&
+            published.at("skipped") == dry.at("skipped"));
+    const auto& counts = published.at("counts");
+    const auto& skipped = published.at("skipped");
+    require(counts.at("quests") == 2 && counts.at("unknownQuestHistories") == 1);
+    require(counts.at("achievementDocuments") == 1 && counts.at("achievements") == 1 &&
+            counts.at("partialAchievements") == 3 && counts.at("revokedAchievements") == 1 &&
+            counts.at("unknownAchievementHistories") == 1 && counts.at("achievementGroupClaims") == 2);
+    require(skipped.at("unmappedQuests") == 1 && skipped.at("unmappedAchievements") == 1 &&
+            skipped.at("unmappedGroupClaims") == 1 && skipped.at("untouchedAchievements") == 1);
+    require(published.dump().find("private-token") == std::string::npos &&
+            read(f.target).find("private-token") == std::string::npos);
+    Repository db(f.target);
+    auto state = db.load_player(99)->state;
+    auto& world = state.at("world");
+    require(world.at("quests").at("1").at("progress") == 2 &&
+            world.at("quests").at("2").at("claimedAt") == 0);
+    const auto& achievements = world.at("achievements");
+    require(achievements.at("3").at("completedAt") == 123 && achievements.at("3").at("progress") == 2);
+    require(achievements.at("4").at("progress") == 4 && !achievements.contains("7"));
+    require(!achievements.at("5").contains("completedAt") && achievements.at("5").at("rewardSuppressed"));
+    require(!world.at("achievementGroups").at("9").contains("completedAt"));
+    require(state.dump().find("pendingRewards") == std::string::npos);
+    auto blocked = [&](const char* action, const Json& args) {
+        try { io::xiaohua::domain::world::apply(state, action, args, rules, 456, false); }
+        catch (const io::xiaohua::domain::Error& error) {
+            require(std::string_view(error.what()) == "REWARD_ALREADY_CLAIMED");
+            return;
+        }
+        require(false);
+    };
+    blocked("quest.claim", {{"questId", 1}});
+    blocked("quest.claim", {{"questId", 2}});
+    blocked("achievement.claim", {{"achievementId", 3}});
+    blocked("achievement.group.claim", {{"groupId", 8}});
+    for (int id : {5, 6}) {
+        require(io::xiaohua::domain::world::apply(state, "achievement.progress",
+            {{"achievementId", id}, {"progress", 2}}, rules, 456, true));
+        blocked("achievement.claim", {{"achievementId", id}});
+    }
+    blocked("achievement.group.claim", {{"groupId", 9}});
+    require(state.at("inventory").empty() && state.dump().find("pendingRewards") == std::string::npos);
+    require(io::xiaohua::domain::world::apply(state, "achievement.progress",
+        {{"achievementId", 4}, {"progress", 6}}, rules, 456, true));
+    require(io::xiaohua::domain::world::apply(state, "achievement.claim", {{"achievementId", 4}}, rules, 456, false));
+    blocked("achievement.claim", {{"achievementId", 4}});
+    require(state.at("inventory").at("11") == 1);
+}
+
+void accepted_quest() {
+    Fixture f;
+    const auto quests = f.input / "quests.jsonl";
+    write(f.input / "progress-map.json", R"({"quests":{"100":1,"200":2}})");
+    auto rules = progress_rules();
+    const auto prereq = Json::parse(R"({"_id":"first","ownerUid":99,"parentQuestId":100,"state":1,"isFinished":true})");
+    auto active = Json::parse(R"({"_id":"later","ownerUid":99,"parentQuestId":200,"state":"PARENT_QUEST_STATE_NONE",
+        "isFinished":false,"completionRewardGranted":false,"childQuests":{
+            "21":{"mainQuestId":200,"subQuestId":21,"state":"QUEST_STATE_UNFINISHED","acceptTime":23,"finishTime":0},
+            "22":{"mainQuestId":200,"subQuestId":22,"state":2,"acceptTime":{"$numberInt":"12"}},
+            "23":{"mainQuestId":200,"subQuestId":23,"state":3,"acceptTime":11,"finishTime":12}}})");
+    const auto dry = [&]() { return import_records(f.input, std::nullopt, rules, false, true); };
+    write(quests, active.dump());
+    require(dry().at("error").at("code") == "PROGRESS_PREREQUISITE_MISSING");
+    auto earlier = active;
+    earlier["_id"] = "first";
+    earlier["parentQuestId"] = 100;
+    write(quests, earlier.dump());
+    require(dry().at("error").at("code") == "CHILD_QUEST_ID_MISMATCH");
+    for (auto& child : earlier["childQuests"]) child["mainQuestId"] = 100;
+    write(quests, earlier.dump() + "\n" + active.dump());
+    require(dry().at("error").at("code") == "DUPLICATE_CHILD_QUEST");
+    earlier["childQuests"] = {{"11", {{"subQuestId", 11}, {"mainQuestId", 100}, {"state", 2}, {"acceptTime", 3}}}};
+    write(quests, earlier.dump() + "\n" + active.dump());
+    require(dry().at("error").at("code") == "PROGRESS_PREREQUISITE_MISSING");
+    earlier["childQuests"]["11"]["finishTime"] = 4;
+    write(quests, earlier.dump());
+    require(dry().at("error").at("code") == "INVALID_CHILD_QUEST_TIME");
+    earlier["childQuests"]["11"]["finishTime"] = 0;
+    earlier["childQuests"]["11"]["acceptTime"] = 0;
+    write(quests, earlier.dump());
+    require(dry().at("skipped").at("unfinishedQuests") == 1);
+    earlier["childQuests"]["11"]["acceptTime"] = 2;
+    earlier.erase("completionRewardGranted");
+    write(quests, earlier.dump());
+    require(dry().at("skipped").at("unfinishedQuests") == 1);
+    write(quests, active.dump() + "\n" + prereq.dump());
+    rules["objectives"]["2"] = Json::array({Json::object()});
+    const auto staged = dry();
+    require(staged.at("ok") && staged.at("skipped").at("objectiveQuests") == 1 &&
+            staged.at("counts").at("acceptedQuests") == 0);
+    rules.erase("objectives");
+    const auto imported = import_records(f.input, f.target, rules, false, true);
+    require(imported.at("published") && imported.at("counts").at("acceptedQuests") == 1);
+    Repository db(f.target);
+    auto state = db.load_player(99)->state;
+    require(state.at("world").at("quests").at("2") ==
+            Json({{"target", 1}, {"progress", 0}, {"startedAt", 12}}));
+    require(io::xiaohua::domain::world::apply(state, "quest.progress", {{"questId", 2}, {"progress", 1}},
+                                             rules, 500, true));
+    require(state.at("world").at("quests").at("2").at("completedAt") == 500);
+}
+
+void progress_rejections() {
+    Fixture f;
+    const auto rules = progress_rules();
+    const auto map = f.input / "progress-map.json", quests = f.input / "quests.jsonl";
+    const auto achievements = f.input / "achievements.jsonl";
+    auto reject = [&](const char* code, const char* source, int line = 0,
+                      std::source_location at = std::source_location::current()) {
+        for (const auto& destination : {std::optional<fs::path>{}, std::optional<fs::path>{f.target}}) {
+            const auto result = import_records(f.input, destination, rules, false, true);
+            require(!result.at("ok") && !result.at("published") && !fs::exists(f.target), at);
+            require(result.at("error") == Json({{"code", code}, {"collection", source}, {"line", line}}), at);
+            require(result.dump().find("private-token") == std::string::npos, at);
+        }
+    };
+    reject("MISSING_OR_UNSAFE_FILE", "progress-map");
+    write(map, R"({"quests":{"1":1,"1":2}})");
+    reject("INVALID_PROGRESS_MAP", "progress-map");
+    write(map, R"({"quests":{"1":1,"2":1}})");
+    reject("DUPLICATE_PROGRESS_TARGET", "progress-map");
+    write(map, R"({"quests":{"1":9}})");
+    reject("UNKNOWN_PROGRESS_TARGET", "progress-map");
+    write(map, R"({"quests":{"1":1},"private-token":{}})");
+    reject("INVALID_PROGRESS_MAP", "progress-map");
+    write(map, R"({"quests":{"1":1,"2":2}})");
+    require(import_records(f.input, std::nullopt, Json::object(), false, true).at("error").at("code") ==
+            "MISSING_PROGRESS_RULES");
+    reject("MISSING_OR_UNSAFE_FILE", "quests");
+    write(achievements, "");
+    reject("UNMAPPED_PROGRESS_FILE", "progress-map");
+    fs::remove(achievements);
+    Json q = {{"_id", "private-token"}, {"ownerUid", 99}, {"parentQuestId", 2}, {"state", 1}, {"isFinished", true}};
+    write(quests, q.dump());
+    reject("PROGRESS_PREREQUISITE_MISSING", "quests", 1);
+    q["completionRewardGranted"] = false;
+    write(quests, q.dump());
+    reject("PENDING_QUEST_REWARD", "quests", 1);
+    q["state"] = "PARENT_QUEST_STATE_NONE";
+    write(quests, q.dump());
+    reject("INVALID_QUEST_STATE", "quests", 1);
+    q["isFinished"] = false;
+    write(quests, q.dump());
+    const auto skipped = import_records(f.input, std::nullopt, rules, false, true);
+    require(skipped.at("ok") && skipped.at("skipped").at("unfinishedQuests") == 1);
+    auto other = q;
+    other["_id"] = "other";
+    write(quests, q.dump() + "\n" + other.dump());
+    reject("DUPLICATE_QUEST", "quests", 2);
+    fs::remove(quests);
+    write(map, R"({"achievements":{"8":5}})");
+    reject("PROGRESS_GROUP_MAP_MISMATCH", "progress-map");
+    write(map, R"({"achievements":{"8":5},"achievementGroups":{"2":9}})");
+    Json doc = Json::parse(R"({"_id":"private-token","uid":99,"achievementList":{"8":{"id":8,"status":2,"curProgress":1,"totalProgress":1,"rewardClaimed":false}}})");
+    auto& entry = doc.at("achievementList").at("8");
+    write(achievements, doc.dump());
+    reject("PENDING_ACHIEVEMENT_REWARD", "achievements", 1);
+    entry["status"] = 3;
+    write(achievements, doc.dump());
+    reject("MISSING_GROUP_HISTORY", "achievements", 1);
+    doc["takenGoalRewardIdList"] = Json::array();
+    write(achievements, doc.dump());
+    reject("PENDING_GROUP_REWARD", "achievements", 1);
+    doc["takenGoalRewardIdList"] = {2, 2};
+    write(achievements, doc.dump());
+    reject("DUPLICATE_GROUP_CLAIM", "achievements", 1);
+    doc["takenGoalRewardIdList"] = {2};
+    entry["id"] = 9;
+    write(achievements, doc.dump());
+    reject("ACHIEVEMENT_ID_MISMATCH", "achievements", 1);
+    entry["id"] = 8;
+    entry["totalProgress"] = 2;
+    write(achievements, doc.dump());
+    reject("INVALID_ACHIEVEMENT_STATE", "achievements", 1);
+    entry["status"] = 1;
+    write(achievements, doc.dump());
+    reject("PROGRESS_TARGET_MISMATCH", "achievements", 1);
+    entry["rewardClaimed"] = "false";
+    write(achievements, doc.dump());
+    reject("INVALID_REWARD_HISTORY", "achievements", 1);
+    entry["rewardClaimed"] = false;
+    entry["curProgress"] = 0;
+    auto duplicate = doc;
+    duplicate["_id"] = "other";
+    write(achievements, doc.dump() + "\n" + duplicate.dump());
+    reject("DUPLICATE_ACHIEVEMENTS", "achievements", 2);
+    doc["uid"] = 101;
+    write(achievements, doc.dump());
+    reject("UNKNOWN_PLAYER", "achievements", 1);
+}
+
 void publication() {
     Fixture f;
     write(f.avatars, R"({"_id":"1","ownerId":99,"avatarId":8,"trialAvatarId":0})");
@@ -539,6 +760,9 @@ int main() {
         equipment_round_trip();
         equipment_rejections();
         rejection_cases();
+        imported_progress();
+        accepted_quest();
+        progress_rejections();
         publication();
         return 0;
     } catch (const std::exception& error) {

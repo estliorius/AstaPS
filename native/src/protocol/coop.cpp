@@ -77,6 +77,7 @@ constexpr RoomRoute routes[] = {
     {"PlayerGuestConfirmMatchReq", "PlayerGuestConfirmMatchRsp", true},
     {"ChangeMpTeamAvatarReq", "ChangeMpTeamAvatarRsp", true},
     {"PlayerEnterDungeonReq", "PlayerEnterDungeonRsp", true},
+    {"StartCoopPointReq", "StartCoopPointRsp", true},
     {"DungeonWayPointActivateReq", "DungeonWayPointActivateRsp", true},
     {"DungeonSlipRevivePointActivateReq", "DungeonSlipRevivePointActivateRsp", true},
     {"DungeonDieOptionReq", "DungeonDieOptionRsp", true},
@@ -236,6 +237,13 @@ Reply dispatch_room(const Registry& registry, domain::Players& players, domain::
                 action = "restart";
             }
             reply = {{"point_id", point}, {"dungeon_id", dungeon}};
+        } else if (name == "StartCoopPointReq") {
+            fields(in, {"coop_point"});
+            const auto point = id(in, "coop_point");
+            action = "startCoop";
+            args = {{"pointId", point}};
+            reply = {{"coop_point", point}, {"is_start", true},
+                     {"start_main_coop", {{"id", dungeon}, {"status", 1}}}};
         } else if (name == "DungeonWayPointActivateReq") {
             fields(in, {"way_point_id"});
             action = "relay";

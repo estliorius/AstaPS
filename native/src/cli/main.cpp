@@ -47,10 +47,13 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
   migrate EXPORT_DIR [DEST]     Check offline exports, or create a new database
                                 Pass --config to use an equipment type mapping
                                 Pass --include-mail to include mail.jsonl
-  probe CN|OS REGION 127.0.0.1 DISPATCH_PORT GAME_PORT USER [http|kcp]
-                                Test local client login and scene loading, read password from stdin
-  play CN|OS REGION 127.0.0.1 DISPATCH_PORT GAME_PORT USER [http|kcp]
-                                Read a password, then local story and battle commands (help, quit)
+                                Pass --include-progress with --config for mapped world goals
+  probe CN|OS REGION HOST DISPATCH_PORT GAME_PORT USER [http|https|kcp]
+                                Test login and scene loading, read password from stdin
+  play CN|OS REGION HOST DISPATCH_PORT GAME_PORT USER [http|https|kcp]
+                                Read a password, then story and battle commands (help, quit)
+                                HTTP and KCP require 127.0.0.1. HTTPS verifies both hosts.
+                                HTTPS options: --ca-file PEM and --game-host HOST
   kcp-ping [PORT]               Check local KCP with a session token from stdin
   kcp-stream PORT               Send 1 to 32 ordered packets on one local connection
   kcp-packet PORT               Read a JSON object with token, hex frame and optional version
@@ -121,7 +124,7 @@ int command(const Options& options) {
     if (w[0] == "demo") {
         print(create_demo(options), options.json);
     } else if (w[0] == "probe" || w[0] == "play") {
-        const auto result = client_command(w);
+        const auto result = client_command(options);
         print(result, options.json || w[0] == "play");
         return result.at("ok").get<bool>() ? 0 : 1;
     } else if (w[0] == "protocol" || w[0] == "kcp-ping" || w[0] == "kcp-packet" || w[0] == "kcp-stream") {
@@ -146,7 +149,7 @@ int command(const Options& options) {
         }
         auto result = migration::import_records(options.root / as_path(w[1]),
             w.size() > 2 ? std::optional(options.root / as_path(w[2])) : std::nullopt, rules,
-            options.include_mail);
+            options.include_mail, options.include_progress);
         print(result, options.json);
         return result.at("ok").get<bool>() ? 0 : 1;
     } else {

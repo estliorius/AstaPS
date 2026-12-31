@@ -1,4 +1,5 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/activity.hpp>
 #include <chrono>
 
 namespace io::xiaohua::domain {
@@ -21,6 +22,17 @@ void check_record(const Json& state) {
 std::int64_t timestamp() {
     return std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+template<class Submit>
+storage::Player submit_player(bool needs_idle_room, Submit submit) {
+    std::optional<std::int64_t> at;
+    if (needs_idle_room) at = timestamp();
+    try {
+        return submit(at);
+    } catch (const storage::RoomOccupied&) {
+        throw Error("ROOM_BATTLE_ACTIVE");
+    }
 }
 } // namespace
 
@@ -49,6 +61,7 @@ const Json& Players::Transaction::apply(std::string_view action, const Json& arg
     closed_ = true;
     if (++count_ > 32) throw Error("INVALID_BATCH");
     players_.rules_.apply(player_.state, action, args, now_, false);
+    needs_idle_room_ = needs_idle_room_ || activity::needs_free_room(action);
     closed_ = false;
     return state();
 }
@@ -65,13 +78,18 @@ const Json& Players::Transaction::apply_many(std::string_view action, const Json
 storage::Player Players::Transaction::preview() {
     if (closed_ || !count_) throw Error("TRANSACTION_CLOSED");
     closed_ = true;
-    return std::move(player_);
+    return submit_player(needs_idle_room_, [&](auto at) {
+        if (at) players_.repository_.require_idle_room(player_.uid, *at);
+        return std::move(player_);
+    });
 }
 
 storage::Player Players::Transaction::commit() {
     if (closed_ || !count_) throw Error("TRANSACTION_CLOSED");
     closed_ = true;
-    return players_.repository_.save_player(player_.uid, player_.version, std::move(player_.state));
+    return submit_player(needs_idle_room_, [&](auto at) {
+        return players_.repository_.save_player(player_.uid, player_.version, std::move(player_.state), at);
+    });
 }
 
 storage::Player Players::execute(std::int32_t uid, std::string_view action, const Json& args,
@@ -95,10 +113,13 @@ storage::Player Players::administer(std::int32_t uid, std::string_view action, c
 
 storage::Player Players::apply(std::int32_t uid, std::string_view action, const Json& args, bool admin) {
     const auto now = timestamp();
-    return repository_.update_player(uid, [&](Json& state) {
+    auto edit = [&](Json& state) {
         if (state.empty()) state = initial(uid);
         check_record(state);
         rules_.apply(state, action, args, now, admin);
+    };
+    return submit_player(activity::needs_free_room(action), [&](auto at) {
+        return repository_.update_player(uid, edit, at);
     });
 }
 } // namespace io::xiaohua::domain
