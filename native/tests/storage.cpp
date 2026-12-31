@@ -418,14 +418,14 @@ int main() {
         Temporary temp;
         accounts(temp.root / "accounts.db");
         imported_uids(temp.root / "imported.db");
-        imported_credentials(temp.root);
+        imported_credentials(Temporary{}.root);
         sessions(temp.root / "sessions.db");
         capacity(temp.root / "capacity.db");
         players(temp.root / "players.db");
         concurrent(temp.root / "concurrent.db");
-        ambiguous_record(temp.root);
-        wal_backup(temp.root);
-        maintenance(temp.root);
+        ambiguous_record(Temporary{}.root);
+        wal_backup(Temporary{}.root);
+        maintenance(Temporary{}.root);
         std::cout << "Storage tests passed\n";
         return 0;
     } catch (const std::exception& error) {
