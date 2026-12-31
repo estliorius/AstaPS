@@ -22,7 +22,7 @@ int main() {
             {"--root=first","--root=second"},{"--json"},{"--doctor","--metrics"},{"--help","serve"},
             {"--mode=HYBRID","--mode=DISPATCH_ONLY"},{"--root","--doctor"},{"--config="},
             {"--doctor=help"},{"--init-config","--version"},{"account","create"},{"protocol","verify","ignored"},
-            {"player","apply","1"},{"backup"},{"migrate"},{"account","show","1","2"},{"serve","more"}}) {
+            {"player","apply","1"},{"backup"},{"journal"},{"journal","off"},{"journal","wal","now"},{"migrate"},{"account","show","1","2"},{"serve","more"}}) {
         try { parse(bad); } catch (const UsageError&) { continue; }
         throw std::runtime_error("accepted malformed command");
     }

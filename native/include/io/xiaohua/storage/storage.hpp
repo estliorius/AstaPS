@@ -74,9 +74,14 @@ public:
     std::size_t active_sessions() const;
     std::size_t purge_expired();
 
+    // Journal changes persist on disk. Only the local operator invokes them.
+    enum class Journal { rollback, wal };
+    std::string journal_mode() const;
+    void set_journal_mode(Journal requested);
+
     // Version 0 means insert only. A stale version throws Conflict.
     std::optional<Player> load_player(std::int32_t uid) const;
-    Player save_player(std::int32_t uid, std::int64_t expected_version, const nlohmann::json& state);
+    Player save_player(std::int32_t uid, std::int64_t expected_version, nlohmann::json state);
 
     // Starts with {} for a new player. A concurrent save may cause the edit to run again.
     // Avoid external side effects in edit. If it throws, no state is saved.

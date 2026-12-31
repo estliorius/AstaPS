@@ -130,6 +130,11 @@ jobs:
       - name: Test modules and disposable local server processes
         run: ctest --test-dir build/native --output-on-failure --parallel 2
 
+      - name: Verify journal modes against disposable accounts
+        run: |
+          python3 -B native/tools/benchmark.py build/native/astaps --clients 2 --requests 12 --journal delete
+          python3 -B native/tools/benchmark.py build/native/astaps --clients 2 --requests 12 --journal wal
+
       - name: Archive the standalone native sources
         run: |
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \

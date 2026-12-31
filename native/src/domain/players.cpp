@@ -105,7 +105,7 @@ const Json& Players::Transaction::apply_many(std::string_view action, const Json
 storage::Player Players::Transaction::commit() {
     if (closed_ || !count_) throw Error("TRANSACTION_CLOSED");
     closed_ = true;
-    return players_.repository_.save_player(player_.uid, player_.version, player_.state);
+    return players_.repository_.save_player(player_.uid, player_.version, std::move(player_.state));
 }
 
 storage::Player Players::execute(std::int32_t uid, std::string_view action, const Json& args,

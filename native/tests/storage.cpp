@@ -232,6 +232,37 @@ void concurrent(const fs::path& file) {
     require(saved.version == 24 && saved.state.at("count") == 24);
 }
 
+void wal_backup(const fs::path& root) {
+    const auto file = root / "live.db";
+    const auto snapshot = root / "single.db";
+    const auto restored = root / "from-single.db";
+    {
+        Repository first(file);
+        require(first.journal_mode() == "delete");
+        first.set_journal_mode(Repository::Journal::wal);
+        require(first.journal_mode() == "wal");
+        const auto user = first.create_account("journal", "test-password");
+        auto token = first.login("journal", "test-password")->token;
+        Repository second(file, Repository::Open::existing);
+        require(second.journal_mode() == "wal" && second.validate(token).has_value());
+        second.save_player(user.uid, 0, {{"value", 7}});
+        require(fs::file_size(root / "live.db-wal") > 0);
+        first.backup(snapshot);
+        second.save_player(user.uid, 1, {{"value", 8}});
+        Repository::verify_backup(snapshot);
+        require(!fs::exists(root / "single.db-wal") && !fs::exists(root / "single.db-shm"));
+        Repository::restore(snapshot, restored);
+        Repository recovered(restored);
+        require(recovered.journal_mode() == "delete" && !recovered.validate(token));
+        require(recovered.load_player(user.uid)->state.at("value") == 7);
+        require(first.load_player(user.uid)->state.at("value") == 8);
+    }
+    Repository reopened(file);
+    require(reopened.journal_mode() == "wal");
+    reopened.set_journal_mode(Repository::Journal::rollback);
+    require(reopened.journal_mode() == "delete" && reopened.healthy());
+}
+
 void maintenance(const fs::path& root) {
     const auto source = root / "data" / "server.db";
     const auto target = root / "backups" / "first.db";
@@ -291,6 +322,7 @@ int main() {
         capacity(temp.root / "capacity.db");
         players(temp.root / "players.db");
         concurrent(temp.root / "concurrent.db");
+        wal_backup(temp.root);
         maintenance(temp.root);
         std::cout << "Storage tests passed\n";
         return 0;

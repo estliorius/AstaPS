@@ -124,3 +124,20 @@ astaps --root native-run restore snapshot.db recovered.sqlite3
 监控用 `GET /health/live` 和 `GET /health/ready`，后者就绪时返回 200。`GET /api/status` 提供启动阶段、线程池和时钟数据。`/status/server` 和 `/api/status` 的人数按有效登录会话统计，可能包括暂时未发请求的用户。`/metrics` 默认返回 403。开放后仍会拒绝带转发标头、Origin 或非本机 Host 的访问。
 
 命令正常结束返回 0，操作失败返回 1，用法错误返回 2，计划重启返回 75。自动化脚本优先使用 `--json`。数据库检查失败时先保护原件，在副本上确认文件权限、可用空间和备份完整性。
+
+## 日志模式与本机性能测量
+
+新文件沿用 SQLite 默认的回滚日志，`journal status` 会显示实际模式。需要提高本地并发读写能力时，可先备份、停止所有访问这个库的节点，再执行 `astaps journal wal`。用 `astaps journal delete` 切换回回滚日志。两个命令只操作已有数据库，切换成功后在下次启动时继续生效。服务端在两种模式下均使用 `synchronous=FULL`。切换失败时请检查连接占用、磁盘空间、文件系统支持以及目录权限。
+
+WAL 只用于同机、本地文件系统。务必将库和同目录的 `-wal`、`-shm` 文件保存在同一个持久卷。在线执行 `backup` 会生成独立的单文件副本，副本和恢复库都使用回滚日志。需要时在恢复库上重新启用 WAL。分服的不同节点必须指向同一个本地目录。
+
+使用以下命令测量 Release 构建在本机的表现。脚本只从指定的二进制启动临时回环实例，不会读写现有实例的配置或数据库。需要 Python 3.10 或更高版本。
+
+```sh
+python3 -B native/tools/benchmark.py astaps --clients 4 --requests 250 --journal delete
+python3 -B native/tools/benchmark.py astaps --clients 4 --requests 250 --journal wal
+```
+
+每个并发连接使用独立账号。脚本预热后分别测量带会话校验的存档读取、二进制心跳、带版本校验和提交的签名修改。输出包括各阶段的请求数、吞吐量、平均耗时和 P50、P95、P99 延迟，Linux 还会提供进程峰值常驻内存。账号创建、登录和预热不计入吞吐量。任一请求失败、关服后版本或签名不一致、数据库检查失败都会使脚本报错退出。
+
+这是客户端观察到的端到端时间，包含本机网络、Python 验证和序列化成本。测试数据很小，未开启 TLS。请用同一台空闲机器、相同编译参数和存储重复测量，避免把一次结果当作生产容量。

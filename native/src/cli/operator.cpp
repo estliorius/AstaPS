@@ -111,6 +111,12 @@ nlohmann::json operate(const Options& options, const server::Settings& settings)
         db.backup(options.root / std::filesystem::path(std::u8string(w[1].begin(), w[1].end())));
         return {{"ok", true}, {"action", "BACKUP_CREATED"}};
     }
+    if (w.front() == "journal") {
+        using Mode = storage::Repository::Journal;
+        if (w[1] == "wal") db.set_journal_mode(Mode::wal);
+        if (w[1] == "delete") db.set_journal_mode(Mode::rollback);
+        return {{"ok", true}, {"journal", db.journal_mode()}};
+    }
     if (w.front() == "check-db") {
         if (!db.healthy()) throw domain::Error("DATABASE_CHECK_FAILED");
         return {{"ok", true}, {"action", "DATABASE_CHECKED"}};

@@ -39,6 +39,7 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
   player apply UID ACTION       Apply one admin action with a JSON object from stdin
   give|take UID ITEM [COUNT]    Change an item stack
   check-db                      Check the SQLite schema, data and foreign keys
+  journal status|wal|delete     Read or change the local database journal mode
   backup DESTINATION            Create a new, consistent SQLite backup
   verify-backup FILE            Check an offline backup without changing it
   restore FILE NEW_DATABASE     Restore to a fresh file and revoke saved sessions

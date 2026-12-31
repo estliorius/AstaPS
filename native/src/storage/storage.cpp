@@ -535,12 +535,13 @@ std::optional<Session> Repository::login(std::string_view username, std::string_
 
 std::optional<Account> Repository::validate(std::string_view token) const {
     if (token.size() != 64) return std::nullopt;
+    const auto digest = token_digest(token);
     std::lock_guard lock(impl_->mutex);
     Statement query(impl_->handle.get(), R"(
         SELECT id,uid,username,disabled,expires_at FROM accounts JOIN sessions USING(uid)
         WHERE digest=? AND disabled=0
     )");
-    query.bind(1, token_digest(token));
+    query.bind(1, digest);
     if (query.row() && query.integer(4) > now()) return query.account();
     return std::nullopt;
 }
@@ -586,6 +587,30 @@ void validate_state(const Json& value, unsigned depth = 0) {
 }
 } // namespace
 
+namespace {
+std::string journal(sqlite3* db, const char* pragma) {
+    Statement result(db, pragma);
+    if (!result.row()) throw std::runtime_error("Journal mode unavailable");
+    return result.text(0);
+}
+
+void select_journal(sqlite3* db, Repository::Journal mode) {
+    const bool wal = mode == Repository::Journal::wal;
+    const auto actual = journal(db, wal ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode=DELETE");
+    if (actual != (wal ? "wal" : "delete")) throw std::runtime_error("Journal mode not changed");
+}
+} // namespace
+
+std::string Repository::journal_mode() const {
+    std::lock_guard lock(impl_->mutex);
+    return journal(impl_->handle.get(), "PRAGMA journal_mode");
+}
+
+void Repository::set_journal_mode(Journal requested) {
+    std::lock_guard lock(impl_->mutex);
+    select_journal(impl_->handle.get(), requested);
+}
+
 std::optional<Player> Repository::load_player(std::int32_t uid) const {
     std::string serialized;
     std::int64_t version;
@@ -606,7 +631,7 @@ std::optional<Player> Repository::load_player(std::int32_t uid) const {
     return Player{uid, version, std::move(state)};
 }
 
-Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, const Json& state) {
+Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, Json state) {
     if (expected_version < 0 || expected_version == std::numeric_limits<std::int64_t>::max())
         throw std::invalid_argument("Invalid player version");
     if (!state.is_object()) throw std::invalid_argument("Player state must be a JSON object");
@@ -619,7 +644,7 @@ Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, 
     }
     if (serialized.size() > max_player_bytes) throw std::invalid_argument("Player record exceeds 16 MiB");
 
-    Player result{uid, expected_version + 1, state};
+    Player result{uid, expected_version + 1, std::move(state)};
     std::lock_guard lock(impl_->mutex);
     auto* db = impl_->handle.get();
     Transaction tx(db);
@@ -647,7 +672,7 @@ Player Repository::update_player(std::int32_t uid, const std::function<void(Json
         auto player = load_player(uid).value_or(Player{uid, 0, Json::object()});
         edit(player.state);
         try {
-            return save_player(uid, player.version, player.state);
+            return save_player(uid, player.version, std::move(player.state));
         } catch (const Conflict&) {
             // Another connection committed a new version. Reapply to that snapshot.
         }
@@ -692,6 +717,9 @@ void publish_copy(sqlite3* source, const fs::path& destination, bool restore) {
         const int result = sqlite3_backup_step(operation, -1);
         check(copy.get(), sqlite3_backup_finish(operation));
         if (result != SQLITE_DONE || !check_integrity(copy.get())) throw std::runtime_error("Invalid backup");
+        // sqlite3_backup can copy the WAL flag in page one. Snapshots must be
+        // portable single files, including when the source still has live WAL frames.
+        select_journal(copy.get(), Repository::Journal::rollback);
         if (restore) {
             // check_integrity rejected custom triggers before modifying this copy.
             // Restoring a revoked token must never make it usable again.
@@ -701,6 +729,7 @@ void publish_copy(sqlite3* source, const fs::path& destination, bool restore) {
             }
         }
         copy.reset();
+        require_no_journals(temporary);
         require_no_journals(destination);
         fs::create_hard_link(temporary, destination);
     } catch (...) {

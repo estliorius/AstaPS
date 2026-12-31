@@ -57,9 +57,11 @@ void set_version(Response& response, std::int64_t version) {
     response.set_header("ETag", "\"" + std::to_string(version) + "\"");
 }
 
-void send_record(Response& response, const storage::Player& record) {
+void send_record(Response& response, storage::Player record) {
     set_version(response, record.version);
-    success(response, {{"uid", record.uid}, {"version", record.version}, {"state", record.state}});
+    Json data = {{"uid", record.uid}, {"version", record.version}};
+    data["state"] = std::move(record.state);
+    success(response, std::move(data));
 }
 
 std::optional<std::int64_t> revision(const Request& request) {
@@ -189,7 +191,7 @@ bool Node::player_route(const Request& request, Response& response) {
                (request.path == "/api/v1/actions" || request.path == "/api/v1/actions/batch")) {
         auto player = transact(*players_, authenticate(request).uid, request);
         ++counters_.mutations;
-        send_record(response, player);
+        send_record(response, std::move(player));
     } else if (request.method == "GET" && request.path == "/api/v1/protocol") {
         success(response, {{"version", "7.3.0"}, {"commands", registry_->command_count()},
                            {"files", registry_->file_count()}, {"handlers", packets_->supported()}});

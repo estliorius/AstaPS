@@ -180,6 +180,35 @@ class Native(unittest.TestCase):
         if os.name == "posix":
             self.assertFalse(self.file.stat().st_mode & 0o077)
 
+    def test_wal_backup_across_live_nodes(self):
+        self.assertEqual(self.cli("journal", "status", code=1)["error"], "DATABASE_MISSING")
+        self.assertEqual(self.cli("journal", "off", code=2)["error"], "USAGE")
+        self.create_user()
+        self.assertEqual(self.cli("journal", "status")["journal"], "delete")
+        self.assertEqual(self.cli("journal", "wal")["journal"], "wal")
+        with self.running("DISPATCH_ONLY"), self.running("GAME_ONLY"):
+            token = self.login()
+            def update(version):
+                return self.call("/api/v1/actions", {"action":"profile.update",
+                                 "args":{"signature":f"user-{version}"}, "version":version},
+                                 token=token, port=self.game)[0]
+            self.assertEqual(update(0), 200)
+            self.assertTrue(self.cli("backup", "online.db")["ok"])
+            self.assertEqual(update(1), 200)
+            self.assertTrue(self.cli("verify-backup", "online.db")["ok"])
+            self.assertTrue(self.cli("restore", "online.db", "restored.db")["ok"])
+            self.assertFalse((self.root / "online.db-wal").exists())
+            self.assertFalse((self.root / "online.db-shm").exists())
+        self.assertEqual(self.cli("player", "show", "7001")["version"], 2)
+        self.assertEqual(self.cli("journal", "delete")["journal"], "delete")
+        self.config["native"]["database"] = "restored.db"
+        self.save()
+        self.assertEqual(self.cli("journal", "status")["journal"], "delete")
+        with self.running():
+            self.assertEqual(self.call("/api/v1/player", token=token)[0], 401)
+            state = self.call("/api/v1/player", token=self.login())[2]["data"]
+            self.assertEqual((state["version"],state["state"]["profile"]["signature"]), (1,"user-0"))
+
     def test_exclusive_init_and_redaction(self):
         self.file.unlink()
         def init(_):
