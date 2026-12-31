@@ -220,6 +220,26 @@ void teams() {
     require(w.at("activeTeamId") == 20 && w.at("activeAvatarId") == 3);
     require(w.at("teams").at("20").at("name") == "测试");
     require(w.at("teams").at("1").at("avatarIds") == Json::array({1}));
+    p.denied("DEFAULT_TEAM", "team.remove", {{"teamId", 1}});
+    p.denied("ACTIVE_TEAM", "team.remove", {{"teamId", 20}});
+    p.denied("UNKNOWN_TEAM", "team.move", {{"sourceId", 1}, {"targetId", 9}});
+    p.run("team.add", Json::object());
+    p.denied("EMPTY_TEAM", "team.select", {{"teamId", 5}});
+    p.run("team.set", {{"teamId", 5}, {"avatarIds", {4}}});
+    p.run("team.move", {{"sourceId", 20}, {"targetId", 1}});
+    const auto& moved = p.state.at("world");
+    require(moved.at("activeTeamId") == 1 && moved.at("activeAvatarId") == 3);
+    require(moved.at("teams").size() == 3 && moved.at("teams").at("1").at("name") == "测试");
+    require(moved.at("teams").at("5").at("avatarIds") == Json::array({1}));
+    require(moved.at("teams").at("20").at("avatarIds") == Json::array({4}));
+    p.run("team.move", {{"sourceId", 1}, {"targetId", 20}});
+    require(p.state.at("world").at("activeTeamId") == 20);
+    p.run("team.remove", {{"teamId", 5}});
+    for (int i = 5; i < 20; ++i) {
+        p.run("team.add", Json::object());
+        require(p.state.at("world").at("teams").contains(std::to_string(i)));
+    }
+    p.denied("TEAM_LIMIT", "team.add", Json::object());
 }
 } // namespace
 

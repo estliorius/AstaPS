@@ -211,6 +211,33 @@ bool contains_avatar(const Json& members, const Json& avatar) {
     return std::find(members.begin(), members.end(), avatar) != members.end();
 }
 
+void move_team(Json& world, Json& teams, const Json& args) {
+    arguments(args, {"sourceId", "targetId"});
+    const auto source = number(args.at("sourceId"), 1, max_teams);
+    const auto target = number(args.at("targetId"), 1, max_teams);
+    if (!teams.contains(std::to_string(source)) || !teams.contains(std::to_string(target)))
+        throw Error("UNKNOWN_TEAM");
+    if (source == target) return;
+    // Move between *populated IDs* in numeric order. Sparse IDs and the
+    // identity of the current team must survive moves in either direction.
+    std::vector<int> ids;
+    for (int i = 1; i <= max_teams; ++i) {
+        if (teams.contains(std::to_string(i))) ids.push_back(i);
+    }
+    auto order = ids;
+    auto from = std::find(order.begin(), order.end(), source);
+    auto to = std::find(order.begin(), order.end(), target);
+    if (from < to) std::rotate(from, from + 1, to + 1);
+    else std::rotate(to, from, from + 1);
+    auto active = positive(world.at("activeTeamId"));
+    Json updated = Json::object();
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        updated[std::to_string(ids[i])] = teams.at(std::to_string(order[i]));
+        if (order[i] == active) world["activeTeamId"] = ids[i];
+    }
+    teams = std::move(updated);
+}
+
 void team(Json& state, std::string_view action, const Json& args, std::int64_t now) {
     auto& world = records(state, "world");
     auto& avatars = records(world, "avatars");
@@ -230,6 +257,17 @@ void team(Json& state, std::string_view action, const Json& args, std::int64_t n
         return;
     }
     if (avatars.empty()) throw Error("EMPTY_ROSTER");
+    if (action == "team.move") return move_team(world, teams, args);
+    if (action == "team.add") {
+        arguments(args, {});
+        for (int i = 5; i <= max_teams; ++i) {
+            auto key = std::to_string(i);
+            if (teams.contains(key)) continue;
+            teams[key] = {{"avatarIds", Json::array()}};
+            return;
+        }
+        throw Error("TEAM_LIMIT");
+    }
     if (action == "team.switch") {
         arguments(args, {"avatarId"});
         const auto avatar = positive(args.at("avatarId"));
@@ -257,10 +295,17 @@ void team(Json& state, std::string_view action, const Json& args, std::int64_t n
         records(teams, key)["avatarIds"] = members;
     } else {
         if (!teams.contains(key)) throw Error("UNKNOWN_TEAM");
+        if (action == "team.remove") {
+            if (team_id < 5) throw Error("DEFAULT_TEAM");
+            if (world.at("activeTeamId") == team_id) throw Error("ACTIVE_TEAM");
+            teams.erase(key);
+            return;
+        }
         if (action == "team.rename") {
             teams.at(key)["name"] = text(args.at("name"), 16);
             return;
         }
+        if (teams.at(key).at("avatarIds").empty()) throw Error("EMPTY_TEAM");
         world["activeTeamId"] = team_id;
     }
     // Keep the current member through reorderings and switches where possible.
@@ -321,7 +366,8 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
              action == "achievement.progress" || action == "achievement.claim")
         goal(state, action, args, rules, now);
     else if (action == "avatar.grant" || action == "team.set" || action == "team.select" ||
-             action == "team.rename" || action == "team.switch")
+             action == "team.rename" || action == "team.switch" || action == "team.move" ||
+             action == "team.add" || action == "team.remove")
         team(state, action, args, now);
     else
         return false;

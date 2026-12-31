@@ -282,6 +282,23 @@ Json select_team(Context& ctx) {
     return {{"cur_team_id", state.at("world").at("activeTeamId")}};
 }
 
+Json move_team(Context& ctx) {
+    const auto source = id(ctx.in, "source_team_id");
+    const auto target = id(ctx.in, "target_team_id");
+    ctx.change("team.move", {{"sourceId", source}, {"targetId", target}});
+    return {{"source_team_id", source}, {"target_team_id", target}};
+}
+
+Json backup_team(Context& ctx) {
+    if (ctx.request == "AddBackupAvatarTeamReq") {
+        ctx.change("team.add", Json::object());
+        return Json::object();
+    }
+    const auto team = id(ctx.in, "backup_avatar_team_id");
+    ctx.change("team.remove", {{"teamId", team}});
+    return {{"backup_avatar_team_id", team}};
+}
+
 Json switch_avatar(Context& ctx) {
     if (ctx.in.contains("move_pos") || ctx.in.contains("skill_id")) throw Error("UNSUPPORTED_AVATAR_ACTION");
     const auto member = identifier(ctx.in.value("guid", ""));
@@ -335,6 +352,13 @@ constexpr Route routes[] = {
     {"ChangeTeamNameReq", "ChangeTeamNameRsp", rename_team, true},
     {"ChooseCurAvatarTeamReq", "ChooseCurAvatarTeamRsp", select_team, true},
     {"ChangeAvatarReq", "ChangeAvatarRsp", switch_avatar, true},
+    {"MoveTeamReq", "MoveTeamRsp", move_team, true},
+    {"AddBackupAvatarTeamReq", "AddBackupAvatarTeamRsp", backup_team, true},
+    {"DelBackupAvatarTeamReq", "DelBackupAvatarTeamRsp", backup_team, true},
+    {"AvatarExpeditionAllDataReq", "AvatarExpeditionAllDataRsp", expedition_overview, false},
+    {"AvatarExpeditionStartReq", "AvatarExpeditionStartRsp", expedition_start, true},
+    {"AvatarExpeditionCallBackReq", "AvatarExpeditionCallBackRsp", expedition_recall, true},
+    {"AvatarExpeditionGetRewardReq", "AvatarExpeditionGetRewardRsp", expedition_claim, true},
     {"ForgeStartReq", "ForgeStartRsp", start_forge, true},
     {"ForgeGetQueueDataReq", "ForgeGetQueueDataRsp", forge_queue, false},
     {"ForgeQueueManipulateReq", "ForgeQueueManipulateRsp", settle_forge, true},

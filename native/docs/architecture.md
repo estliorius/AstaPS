@@ -13,7 +13,8 @@ astaps / CLI
        ├─ kcp (local UDP)
        ├─ dispatcher → protocol
        ├─ social → SQLite
-       └─ players → Rules → economy / world / production / equipment / progression
+       └─ players → Rules → economy / world / production / expeditions
+            ├─ equipment / progression / profile / markers
             ├─ events → world
             └─ storage → SQLite
 ```

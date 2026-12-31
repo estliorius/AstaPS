@@ -30,7 +30,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 心跳与玩家存档（49 种）
+## 心跳与玩家存档（56 种）
 
 表中的 `Req` 对应同名前缀的 `Rsp`。使用通知的请求单独标明回复类型。
 
@@ -73,6 +73,13 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `ChangeTeamNameReq` | 是 | `team_id`、`team_name`，最多 16 个码点 |
 | `ChooseCurAvatarTeamReq` | 是 | 切换至已有的 `team_id` |
 | `ChangeAvatarReq` | 是 | 按 `guid` 切换队内成员，不接受同时移动或释放技能 |
+| `MoveTeamReq` | 是 | 将 `source_team_id` 移到 `target_team_id` 的位置，按编号顺移中间的现有队伍 |
+| `AddBackupAvatarTeamReq` | 是 | 在 5 至 20 之间的首个空闲编号创建空队伍 |
+| `DelBackupAvatarTeamReq` | 是 | 删除非当前的备用队伍 `backup_avatar_team_id` |
+| `AvatarExpeditionAllDataReq` | 否 | 返回当前等级可用的路线、上限和按角色 GUID 索引的派遣状态 |
+| `AvatarExpeditionStartReq` | 是 | 传入 `_basic_info_list`，每项含 `avatar_guid`、`exp_id` 和 `hour_time`。仅支持原始时长 |
+| `AvatarExpeditionCallBackReq` | 是 | 按 `avatar_guid` 列表召回尚未完成的派遣，整批成败一致 |
+| `AvatarExpeditionGetRewardReq` | 是 | 按 `avatar_guid` 领取，或只传 `_is_claim_all = true` 领取全部已完成的派遣 |
 | `ForgeStartReq` | 是 | 按 `forge_id` 和 `forge_count` 下单，可选本人已拥有的 `avatar_id` |
 | `ForgeGetQueueDataReq` | 否 | 返回可用队列数、订单 ID、已完成和未完成数量、下一件与整单完成时间 |
 | `ForgeQueueManipulateReq` | 是 | `forge_queue_id` 指定订单，`manipulate_type` 为 0 时领取，为 1 时取消并退还材料 |

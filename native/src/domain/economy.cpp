@@ -1,8 +1,9 @@
 #include <io/xiaohua/domain/economy.hpp>
 
+#include <io/xiaohua/domain/rule_data.hpp>
+
 #include <algorithm>
 #include <chrono>
-#include <initializer_list>
 #include <utility>
 
 namespace io::xiaohua::domain::economy {
@@ -14,27 +15,8 @@ constexpr std::size_t max_offers = 4096;
 constexpr std::size_t max_mail = 500;
 constexpr std::int64_t max_time = 253402300799; // Last second of 9999 UTC.
 
-const Json& section(const Json& root, std::string_view key) {
-    auto it = root.find(key);
-    if (it == root.end()) return empty;
-    if (!it->is_object()) throw Error("INVALID_SECTION");
-    return *it;
-}
-
-using Fields = std::initializer_list<std::string_view>;
-
-void fields(const Json& obj, Fields required, Fields optional = {}) {
-    if (!obj.is_object() || obj.size() > required.size() + optional.size()) throw Error("INVALID_FIELDS");
-    for (auto key : required) {
-        if (!obj.contains(key)) throw Error("MISSING_FIELD");
-    }
-    for (const auto& [key, value] : obj.items()) {
-        if (std::find(required.begin(), required.end(), key) == required.end() &&
-            std::find(optional.begin(), optional.end(), key) == optional.end()) {
-            throw Error("INVALID_FIELDS");
-        }
-    }
-}
+using rule_data::fields;
+using rule_data::section;
 
 struct Limits {
     std::size_t slots = 4096;

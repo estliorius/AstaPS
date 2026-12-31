@@ -1,8 +1,9 @@
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 
+#include <io/xiaohua/domain/rule_data.hpp>
+
 #include <algorithm>
-#include <initializer_list>
 #include <map>
 #include <utility>
 
@@ -12,27 +13,9 @@ namespace {
 constexpr std::size_t max_items = 4096;
 constexpr std::size_t max_types = 4096;
 constexpr std::size_t max_level = 255;
-const Json empty = Json::object();
 
-using Keys = std::initializer_list<std::string_view>;
-
-void fields(const Json& obj, Keys required, Keys optional = {}) {
-    if (!obj.is_object() || obj.size() > required.size() + optional.size()) throw Error("INVALID_FIELDS");
-    for (auto key : required) {
-        if (!obj.contains(key)) throw Error("MISSING_FIELD");
-    }
-    for (const auto& [key, value] : obj.items()) {
-        if (std::find(required.begin(), required.end(), key) == required.end() &&
-            std::find(optional.begin(), optional.end(), key) == optional.end()) throw Error("INVALID_FIELDS");
-    }
-}
-
-const Json& section(const Json& parent, std::string_view key) {
-    const auto it = parent.find(key);
-    if (it == parent.end()) return empty;
-    if (!it->is_object()) throw Error("INVALID_SECTION");
-    return *it;
-}
+using rule_data::fields;
+using rule_data::section;
 
 std::size_t capacity(const Json& config) {
     return config.contains("capacity") ? number(config.at("capacity"), 1, max_items) : 1024;

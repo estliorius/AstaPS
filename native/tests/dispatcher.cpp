@@ -47,7 +47,7 @@ Json rules() {
         }
     })");
     const auto examples = std::filesystem::path(__FILE__).parent_path().parent_path() / "examples";
-    for (const auto* filename : {"production.json", "equipment.json", "progression.json"}) {
+    for (const auto* filename : {"production.json", "equipment.json", "progression.json", "expeditions.json"}) {
         std::ifstream file(examples / filename);
         require(file.good());
         result.update(Json::parse(file));
@@ -241,6 +241,43 @@ void world(Fixture& f) {
     f.error("ChangeAvatarReq", {{"guid", "7"}, {"skill_id", 1}}, "UNSUPPORTED_AVATAR_ACTION");
 }
 
+void teams_and_expeditions(Fixture& f) {
+    require(f.send("AddBackupAvatarTeamReq").empty());
+    f.error("ChooseCurAvatarTeamReq", {{"team_id", 5}}, "EMPTY_TEAM");
+    const Json move{{"source_team_id", 2}, {"target_team_id", 1}};
+    require(f.send("MoveTeamReq", move) == move);
+    require(f.players.get(f.uid).state.at("world").at("activeTeamId") == 1);
+    Json remove{{"backup_avatar_team_id", 5}};
+    require(f.send("DelBackupAvatarTeamReq", remove) == remove);
+    f.error("DelBackupAvatarTeamReq", remove, "UNKNOWN_TEAM");
+
+    auto overview = f.send("AvatarExpeditionAllDataReq", Json::object(), false);
+    require(overview.at("expedition_count_limit") == 2);
+    require(overview.at("open_expedition_list") == Json::array({1}));
+    const Json member{{"avatar_guid", "7"}, {"exp_id", 1}, {"hour_time", 1}};
+    const Json start{{"_basic_info_list", Json::array({member})}};
+    f.error("AvatarExpeditionStartReq", {{"_basic_info_list", Json::array({member,member})}}, "AVATAR_ON_EXPEDITION");
+    auto started = f.send("AvatarExpeditionStartReq", start);
+    require(started.at("_expedition_basic_info_list").at(0) == member);
+    require(started.at("expedition_info_map").at("7").at("state") == "AvatarExpeditionState_AVATAR_EXPEDITION_DOING");
+    f.error("AvatarExpeditionGetRewardReq", {{"avatar_guid", "7"}}, "EXPEDITION_NOT_READY");
+    require(f.send("AvatarExpeditionCallBackReq", {{"avatar_guid", {"7"}}}).empty());
+    f.send("AvatarExpeditionStartReq", start);
+    f.db.update_player(f.uid, [](Json& state) {
+        auto& job = state.at("expeditions").at("7");
+        job["startedAt"] = 1;
+        job["finishAt"] = 3601;
+    });
+    auto complete = f.send("AvatarExpeditionAllDataReq", Json::object(), false);
+    require(complete.at("expedition_info_map").at("7").at("state") ==
+            "AvatarExpeditionState_AVATAR_EXPEDITION_FINISH_WAIT_REWARD");
+    const Json claim{{"_is_claim_all", true}};
+    const auto reward = f.send("AvatarExpeditionGetRewardReq", claim).at("_expedition_reward_list").at(0);
+    require(reward.at("basic_info") == member);
+    require(reward.at("item_list").at(0) == Json({{"item_id", 101}, {"count", 2}}));
+    f.error("AvatarExpeditionGetRewardReq", claim, "NO_FINISHED_EXPEDITIONS");
+}
+
 void packet_projection_rollback(Fixture& f) {
     f.admin("mail.send", {{"title", "Future"}, {"content", "test"}});
     const auto before = f.db.update_player(f.uid, [](Json& state) {
@@ -404,6 +441,7 @@ int main() {
     mail(fixture);
     economy(fixture);
     world(fixture);
+    teams_and_expeditions(fixture);
     concurrent_purchase(fixture);
     frozen_rewards(fixture);
     map_pins(fixture);

@@ -147,7 +147,7 @@ astaps_module(production native/src/domain/production.cpp)
 target_link_libraries(astaps_production PUBLIC io::xiaohua::economy)
 astaps_module(events native/src/domain/events.cpp)
 target_link_libraries(astaps_events PUBLIC io::xiaohua::world)
-foreach(name IN ITEMS equipment progression)
+foreach(name IN ITEMS equipment progression expeditions)
     astaps_module(${name} native/src/domain/${name}.cpp)
     target_link_libraries(astaps_${name} PUBLIC io::xiaohua::economy)
     astaps_test(${name})
@@ -155,7 +155,7 @@ endforeach()
 astaps_module(players native/src/domain/players.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
     PRIVATE io::xiaohua::world io::xiaohua::economy io::xiaohua::production
-            io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile io::xiaohua::markers)
+            io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile io::xiaohua::markers io::xiaohua::expeditions)
 astaps_test(economy)
 astaps_test(world)
 astaps_test(production)
@@ -193,7 +193,7 @@ target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::x
     io::xiaohua::equipment OpenSSL::Crypto)
 astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/social.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
-    native/src/protocol/markers.cpp)
+    native/src/protocol/markers.cpp native/src/protocol/expeditions.cpp)
 target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social)
 target_link_libraries(astaps_server PRIVATE io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 

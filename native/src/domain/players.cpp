@@ -6,6 +6,7 @@
 #include <io/xiaohua/domain/production.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/domain/progression.hpp>
+#include <io/xiaohua/domain/expeditions.hpp>
 
 #include <chrono>
 
@@ -36,11 +37,12 @@ std::int64_t timestamp() {
 Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
     for (const auto& [key, value] : data_.items()) {
         if (key != "economy" && key != "world" && key != "production" && key != "events" &&
-            key != "equipment" && key != "progression") throw Error("UNKNOWN_RULE_SECTION");
+            key != "equipment" && key != "progression" && key != "expeditions") throw Error("UNKNOWN_RULE_SECTION");
     }
     economy::validate(data_);
     world::validate(data_);
     production::validate(data_);
+    expeditions::validate(data_);
     equipment::validate(data_);
     progression::validate(data_);
 }
@@ -51,6 +53,7 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
         && !markers::apply(state, action, args)
         && !world::apply(state, action, args, data_, now, admin)
         && !production::apply(state, action, args, data_, now, admin)
+        && !expeditions::apply(state, action, args, data_, now)
         && !equipment::apply(state, action, args, data_, now, admin)
         && !progression::apply(state, action, args, data_, now, admin)) {
         throw Error("UNKNOWN_ACTION");
@@ -60,6 +63,7 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
 
 Json Rules::catalog() const {
     return {{"economy", economy::catalog(data_)}, {"world", world::catalog(data_)},
+            {"expeditions", expeditions::catalog(data_)},
             {"production", production::catalog(data_)}, {"equipment", equipment::catalog(data_)},
             {"progression", progression::catalog(data_)}};
 }

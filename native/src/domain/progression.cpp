@@ -1,8 +1,9 @@
 #include <io/xiaohua/domain/progression.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 
+#include <io/xiaohua/domain/rule_data.hpp>
+
 #include <algorithm>
-#include <initializer_list>
 
 namespace io::xiaohua::domain::progression {
 namespace {
@@ -10,25 +11,8 @@ constexpr std::int64_t max_level = 255;
 constexpr std::int64_t max_time = 253402300799;
 constexpr std::size_t max_entries = 4096;
 const Json empty = Json::object();
-using Keys = std::initializer_list<std::string_view>;
-
-void fields(const Json& object, Keys required, Keys optional = {}) {
-    if (!object.is_object()) throw Error("INVALID_FIELDS");
-    for (auto field : required) {
-        if (!object.contains(field)) throw Error("MISSING_FIELD");
-    }
-    for (const auto& [key, value] : object.items()) {
-        if (std::find(required.begin(), required.end(), key) == required.end() &&
-            std::find(optional.begin(), optional.end(), key) == optional.end()) throw Error("INVALID_FIELDS");
-    }
-}
-
-const Json& section(const Json& object, std::string_view key) {
-    if (!object.contains(key)) return empty;
-    const auto& value = object.at(key);
-    if (!value.is_object()) throw Error("INVALID_SECTION");
-    return value;
-}
+using rule_data::fields;
+using rule_data::section;
 
 std::int64_t check_curve(const Json& curve) {
     if (!curve.is_array() || curve.empty() || curve.size() >= max_level) throw Error("INVALID_EXP_CURVE");
