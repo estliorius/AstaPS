@@ -253,6 +253,23 @@ void packet_projection_rollback(Fixture& f) {
     require(after.version == before.version && after.state == before.state);
 }
 
+void map_pins(Fixture& f) {
+    const Json get{{"op", "Operation_GET"}};
+    const auto initial = f.players.get(f.uid);
+    require(f.send("MarkMapReq", get, false).empty());
+    auto mark = Json::parse(R"({"scene_id":5,"_map_layer_id":2,"name":"营地","pos":{"x":3.75,"z":-8.5},"point_type":"MapMarkPointType_MINE"})");
+    const Json add{{"mark", mark}};
+    require(f.send("MarkMapReq", add).at("mark_list").at(0) == mark);
+    f.error("MarkMapReq", add, "MARK_EXISTS");
+    auto updated = mark;
+    updated["pos"]["x"] = 6;
+    require(f.send("MarkMapReq", {{"op", "Operation_MOD"}, {"old", mark}, {"mark", updated}}).at("mark_list").at(0) == updated);
+    require(f.send("MarkMapReq", get, false).at("mark_list").at(0) == updated);
+    f.error("MarkMapReq", {{"op", "Operation_DEL"}, {"mark", mark}}, "MARK_NOT_FOUND");
+    require(f.send("MarkMapReq", {{"op", "Operation_DEL"}, {"mark", updated}}).empty());
+    require(f.players.get(f.uid).state.at("world") == initial.state.at("world"));
+}
+
 void preferences(Fixture& f) {
     f.error("SetNameCardReq", {{"name_card_id", 51}}, "NAME_CARD_LOCKED");
     f.error("SetPlayerHeadImageReq", {{"profile_picture_id", 52}}, "PICTURE_LOCKED");
@@ -389,6 +406,7 @@ int main() {
     world(fixture);
     concurrent_purchase(fixture);
     frozen_rewards(fixture);
+    map_pins(fixture);
     preferences(fixture);
     packet_projection_rollback(fixture);
     crafting(fixture);

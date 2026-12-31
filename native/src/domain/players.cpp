@@ -1,5 +1,6 @@
 #include <io/xiaohua/domain/players.hpp>
 #include <io/xiaohua/domain/profile.hpp>
+#include <io/xiaohua/domain/markers.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/world.hpp>
 #include <io/xiaohua/domain/production.hpp>
@@ -47,6 +48,7 @@ Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
 void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
     if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
     if (!profile::apply(state, action, args, admin) && !economy::apply(state, action, args, data_, now, admin)
+        && !markers::apply(state, action, args)
         && !world::apply(state, action, args, data_, now, admin)
         && !production::apply(state, action, args, data_, now, admin)
         && !equipment::apply(state, action, args, data_, now, admin)

@@ -76,6 +76,8 @@ inline Json item_list(const Json& items, std::int64_t multiplier = 1, const char
     return result;
 }
 
+bool read_markers(const Json& input);
+Json markers(Context& ctx);
 Json profile(Context& ctx);
 Json edit_profile(Context& ctx);
 Json cosmetics(Context& ctx);

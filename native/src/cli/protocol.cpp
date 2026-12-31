@@ -1,6 +1,7 @@
 #include "operator.hpp"
 #include <io/xiaohua/domain/values.hpp>
 #include <io/xiaohua/protocol/registry.hpp>
+#include <io/xiaohua/protocol/dispatcher.hpp>
 #include <io/xiaohua/protocol/frame.hpp>
 #include <io/xiaohua/kcp/local.hpp>
 #include <io/xiaohua/support/json.hpp>
@@ -72,10 +73,11 @@ nlohmann::json protocol_command(const std::vector<std::string>& words) {
         return result;
     }
     if (words[1] == "list") return registry.list();
+    if (words[1] == "handlers") return protocol::Dispatcher::catalog(registry);
     if (words[1] == "verify") {
         registry.verify_all();
         return {{"ok",true}, {"package","io.xiaohua.protocol"}, {"commands",registry.command_count()},
-                {"files",registry.file_count()}};
+                {"files",registry.file_count()}, {"handlers",protocol::Dispatcher::catalog(registry).size()}};
     }
     std::string_view name = words[2];
     if (name.front() >= '0' && name.front() <= '9') {

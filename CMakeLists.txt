@@ -116,6 +116,9 @@ astaps_test(support)
 astaps_module(settings native/src/server/settings.cpp)
 target_link_libraries(astaps_settings PUBLIC io::xiaohua::configuration io::xiaohua::transport io::xiaohua::support)
 
+astaps_module(markers native/src/domain/markers.cpp)
+target_link_libraries(astaps_markers PUBLIC nlohmann_json::nlohmann_json)
+astaps_test(markers)
 astaps_module(profile native/src/domain/profile.cpp)
 target_link_libraries(astaps_profile PUBLIC nlohmann_json::nlohmann_json)
 astaps_module(economy native/src/domain/economy.cpp)
@@ -134,7 +137,7 @@ endforeach()
 astaps_module(players native/src/domain/players.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
     PRIVATE io::xiaohua::world io::xiaohua::economy io::xiaohua::production
-            io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile)
+            io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile io::xiaohua::markers)
 astaps_test(economy)
 astaps_test(world)
 astaps_test(production)
@@ -171,13 +174,14 @@ astaps_module(migration native/src/migration/migration.cpp)
 target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::xiaohua::support
     io::xiaohua::equipment OpenSSL::Crypto)
 astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/social.cpp
-    native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp)
+    native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
+    native/src/protocol/markers.cpp)
 target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social)
 target_link_libraries(astaps_server PRIVATE io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
 target_link_libraries(astaps_operator PRIVATE io::xiaohua::cli io::xiaohua::settings io::xiaohua::players
-    io::xiaohua::protocol io::xiaohua::kcp OpenSSL::Crypto)
+    io::xiaohua::protocol io::xiaohua::dispatcher io::xiaohua::kcp OpenSSL::Crypto)
 
 add_executable(astaps native/src/cli/main.cpp)
 target_compile_definitions(astaps PRIVATE ASTAPS_VERSION="${PROJECT_VERSION}")
@@ -202,6 +206,8 @@ if(BUILD_TESTING)
     add_test(NAME system COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/system.py" $<TARGET_FILE:astaps>)
     set_tests_properties(system PROPERTIES TIMEOUT 180)
+    add_test(NAME catalog COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/native/tests/catalog.py" $<TARGET_FILE:astaps>)
 endif()
 
 astaps_test(kcp Threads::Threads)

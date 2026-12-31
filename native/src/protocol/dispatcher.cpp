@@ -294,6 +294,7 @@ struct Route {
     string_view response;
     Json (*handler)(Context&);
     bool mutates;
+    bool (*read_only)(const Json&) = nullptr;
 };
 
 constexpr Route routes[] = {
@@ -325,6 +326,7 @@ constexpr Route routes[] = {
     {"_GetShopBatchReq", "_GetShopBatchRsp", shop, false},
     {"BuyGoodsReq", "BuyGoodsRsp", purchase, true},
     {"BatchBuyGoodsReq", "BatchBuyGoodsRsp", purchase, true},
+    {"MarkMapReq", "MarkMapRsp", markers, true, read_markers},
     {"GetScenePointReq", "GetScenePointRsp", scene_points, false},
     {"SceneTransToPointReq", "SceneTransToPointRsp", teleport, true},
     {"_QuestQuickLaunchReq", "_QuestQuickLaunchRsp", quest, true},
@@ -348,6 +350,26 @@ constexpr Route routes[] = {
 };
 } // namespace
 
+nlohmann::json Dispatcher::catalog(const Registry& registry, bool include_social) {
+    auto result = Json::array();
+    std::set<std::uint16_t> requests;
+    auto append = [&](string_view request, string_view response, string_view category, string_view match) {
+        const auto req = registry.id(request);
+        const auto rsp = registry.id(response);
+        if (!req || !rsp || !requests.insert(*req).second) throw std::logic_error("invalid handler registration");
+        result.push_back({{"request", request}, {"opcode", *req}, {"response", response}, {"responseOpcode", *rsp},
+                          {"scope", category}, {"ifMatch", match}});
+    };
+    for (const auto& route : routes) {
+        const auto* match = route.read_only ? "conditional" : route.mutates ? "required" : "none";
+        append(route.request, route.response, route.handler == ping ? "heartbeat" : "player", match);
+    }
+    if (include_social) {
+        for (const auto& route : social_routes()) append(route.request, route.response, "social", "none");
+    }
+    return result;
+}
+
 nlohmann::json Dispatcher::supported() const {
     auto result = Json::array();
     for (const auto& route : routes) result.push_back(route.request);
@@ -368,11 +390,12 @@ Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional
     if (head.contains("_fragment_count") || head.contains("_fragment_index") || head.contains("_raw_length"))
         throw std::invalid_argument("expected complete uncompressed packet");
     const auto input = registry_.decode(name, request.body);
-    if (!is_social && route->mutates && !revision) throw Error("REVISION_REQUIRED");
+    const bool write = !is_social && route->mutates && (!route->read_only || !route->read_only(input));
+    if (write && !revision) throw Error("REVISION_REQUIRED");
     const auto response_name = is_social ? extra->response : route->response;
     const auto opcode = registry_.id(response_name).value();
     Context ctx{players_, uid, revision, name, input, {}, {}, {}};
-    if (!is_social && route->mutates) {
+    if (write) {
         ctx.transaction.emplace(players_, uid, revision.value());
         ctx.version = revision;
     }

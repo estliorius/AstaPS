@@ -4,7 +4,7 @@
 
 修改存档前，先用 `GET /api/v1/player` 读取自己的存档。响应头中的 `ETag` 标识存档版本，例如 `"0"`。每次写入存档时都要把该值连同引号放入 `If-Match`。写入成功后，后续操作使用最新的 `ETag`。同一版本只能提交一次。读取存档的请求会返回实际读取的版本。心跳和社交操作无需 `If-Match`，也不返回存档版本。
 
-`GET /api/v1/protocol` 的 `data.handlers` 列出可执行的请求。命令表中其他消息可以通过命令行检查和编解码。服务只执行本页所列的处理器。
+`GET /api/v1/protocol` 的 `data.handlers` 列出可执行的请求。命令表中其他消息可以通过命令行检查和编解码。可以离线运行 `astaps protocol handlers --json` 查看请求和应答命令号以及存档版本要求。服务只执行本页所列的处理器。
 
 ## 心跳示例
 
@@ -30,9 +30,9 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 心跳与玩家存档（38 种）
+## 心跳与玩家存档（49 种）
 
-表中的 `Req` 对应同名前缀的 `Rsp`。两个使用通知的请求单独标明回复类型。
+表中的 `Req` 对应同名前缀的 `Rsp`。使用通知的请求单独标明回复类型。
 
 | 请求 | 写存档 | 字段及行为 |
 | --- | --- | --- |
@@ -42,6 +42,16 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `SetPlayerNameReq` | 是 | `nick_name`，最多 16 个 Unicode 码点 |
 | `SetPlayerSignatureReq` | 是 | `signature`，最多 140 个码点，空字符串可清除签名 |
 | `SetPlayerBirthdayReq` | 是 | `birthday.month`、`birthday.day`，只能设置一次 |
+| `GetAllUnlockNameCardReq` | 否 | 查询已解锁的名片编号，也包括导入的当前名片 |
+| `GetProfilePictureDataReq` | 否 | 查询已解锁的特殊头像和头像框编号 |
+| `SetNameCardReq` | 是 | `name_card_id` 需要本人已解锁 |
+| `SetPlayerHeadImageReq` | 是 | `profile_picture_id` 选择本人已拥有的角色编号或已解锁头像 |
+| `SetPlayerProfileFrameReq` | 是 | `profile_frame_id` 选择已解锁头像框，0 表示取消 |
+| `UpdatePlayerShowAvatarListReq` | 是 | `show_avatar_id_list` 有序展示列表，`is_show_avatar` 控制好友可见性 |
+| `UpdatePlayerShowNameCardListReq` | 是 | `show_name_card_id_list` 设置好友可以查看的名片编号，空列表表示取消展示 |
+| `GetChatEmojiCollectionReq` | 否 | 返回本人的表情与分组收藏编号 |
+| `SetChatEmojiCollectionReq` | 是 | `chat_emoji_collection_data` 中保存 `emoji_id_list` 和 `_emoji_set_id_list` |
+| `ChangeMailStarNotify` | 是 | 按 `mail_id_list` 与 `is_star` 设置星标，不改变已读状态，回复 `MailChangeNotify` |
 | `GetAllMailReq` | 否 | 获取未过期邮件 |
 | `GetAllMailNotify` | 否 | 返回一页 `GetAllMailResultNotify`，含未过期邮件 |
 | `ReadMailNotify` | 是 | 按 `mail_id_list` 标为已读，返回 `MailChangeNotify` |
@@ -54,6 +64,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `_GetShopBatchReq` | 否 | `shop_type_list = [1]`，返回同一商店 |
 | `BuyGoodsReq` | 是 | `shop_type = 1`、`goods.goods_id`、`buy_count`，忽略客户端声明的商品内容与价格 |
 | `BatchBuyGoodsReq` | 是 | `shop_type = 1`，`buy_goods_list` 中各项指定 `goods.goods_id` 和 `buy_count` |
+| `MarkMapReq` | 视操作 | `Operation_GET` 只读。用 `mark` 新增或删除，移动时还需 `old` |
 | `GetScenePointReq` | 否 | `scene_id`、可选本人 `belong_uid`，返回已解锁和配置中强制锁定的传送点 |
 | `SceneTransToPointReq` | 是 | `scene_id`、`point_id`，只传送至已解锁且满足条件的点，坐标来自规则 |
 | `_QuestQuickLaunchReq` | 是 | 按 `quest_id` 接取任务，不支持专注模式 |
@@ -77,9 +88,9 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 角色 GUID 使用本人角色 ID，装备 GUID 使用本人装备实例 ID，二者在 Protobuf JSON 中都用十进制字符串表示。锻造队列编号使用单调递增的订单 ID。超过无符号 32 位 Unix 秒范围的时间戳无法用队列消息表达，此时请使用 JSON 存档。所有写存档的协议先在内存中计算变更并编码应答。若应答无法编码，数据库保留原来的存档。
 
-## 好友、屏蔽与私聊（10 种）
+## 好友、屏蔽与私聊（11 种）
 
-游戏节点接入 `social::Service` 时共支持 48 种请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
+游戏节点接入 `social::Service` 时共支持 60 种请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
 
 | 请求 | 行为 |
 | --- | --- |
@@ -92,6 +103,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `PrivateChatReq` | 只接受 `text`，最多 256 个 Unicode 码点。保存后向发送方返回一帧 `PrivateChatNotify`，含 `chat_info` |
 | `PullPrivateChatReq` | 查询一位好友的历史记录，`pull_num` 为 1 至 50，默认 20。用 `from_sequence` 获取严格早于该编号的消息 |
 | `PullRecentChatReq` | 每位可私聊的好友只取最新一条消息，再按 `begin_sequence` 筛出编号更小的条目。取最近的 `pull_num` 条，范围 1 至 60，默认 60 |
+| `GetFriendShowAvatarInfoReq` | 使用 `uid` 指定好友，返回其选择公开的角色编号。未公开时列表为空 |
 | `ReadPrivateChatReq` | 请求没有消息编号。标记至服务端查询时该对话的最新一条，之后到达的消息仍未读。空对话无需更新 |
 
 除 `PrivateChatReq` 外，回复为同名前缀的 `Rsp`。列表中的 `FriendBrief` 仅填充 `uid`，不读取对方的存档、在线状态或已读位置。当前命令表没有添加和移除屏蔽的请求。屏蔽、解除屏蔽和撤回已发申请请使用 `POST /api/v1/social` 的 `friend.block`、`friend.unblock` 和 `friend.cancel`。

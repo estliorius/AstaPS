@@ -65,3 +65,20 @@
 ## 存储与备份
 
 `io::xiaohua::social::Service` 在 `storage::Repository` 初始化数据库后打开同一 SQLite 文件。社交数据使用独立的 `social_*` 表和版本记录，不修改玩家存档版本。写操作在同一事务内检查账号、权限、屏蔽和名额，再更新关系与消息。数据库备份包含好友关系、屏蔽名单、已读位置和私聊原文。请限制数据库和备份的读取权限。删除当前对话不会清除已有备份中的数据。
+
+## 资料展示与隐私
+
+登录后可在 [玩家动作接口](operations.md) 使用以下操作。修改资料需要最新的玩家存档版本。所有编号仅表示本服记录，服务不提供图片或表情资源。
+
+| 动作 | 参数示例 | 行为 |
+| --- | --- | --- |
+| `profile.unlock` | `{"type":"nameCard","id":51}` | 仅本地管理员。类型为 `nameCard`、`picture` 或 `frame`，每类最多 4096 个 |
+| `profile.nameCard` | `{"nameCardId":51}` | 选择已解锁名片 |
+| `profile.picture` | `{"pictureId":7}` | 使用已拥有角色的编号或已解锁特殊头像 |
+| `profile.frame` | `{"frameId":0}` | 0 移除头像框，其他值需先解锁 |
+| `profile.showAvatars` | `{"avatarIds":[7,8],"visible":true}` | 顺序保存最多 12 个本人角色编号。默认隐藏，设为 false 时仍保留自己的选择 |
+| `profile.showCards` | `{"nameCardIds":[51]}` | 最多 9 个已解锁名片编号。默认空列表，清空即取消展示 |
+| `profile.emoji` | `{"emojiIds":[12,13],"setIds":[2]}` | 仅本人能查看。最多 100 个表情和 32 个分组，每个列表不得重复 |
+| `mail.star` | `{"id":1,"starred":true}` | 标记或取消星标，不会自动领取、续期或标为已读 |
+
+在 `POST /api/v1/social` 提交 `{"action":"friend.showcase","args":{"targetUid":101}}` 可查看好友主动展示的内容。只有双方账号可用、已成为好友并且没有屏蔽关系时才能读取。返回值只有 `avatarIds` 和 `nameCardIds` 两个列表。查询不会返回昵称、签名、生日、表情、其他角色或未公开的进度。

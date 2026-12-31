@@ -47,6 +47,7 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
   kcp-ping [PORT]               Check local KCP with a session token from stdin
   kcp-packet PORT               Read a JSON object with token, hex frame and optional version
   protocol verify|list          Verify schemas or list command numbers
+  protocol handlers             List implemented request, reply and version requirements
   protocol show TYPE            Describe a message by name or command number
   protocol encode|decode TYPE   Read JSON or a hexadecimal payload from stdin
   table FILE [ENTRY]            Read JSON/TSV/TSJ from a local file or ZIP member

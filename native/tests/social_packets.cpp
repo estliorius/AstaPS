@@ -1,3 +1,4 @@
+#include "private_directory.hpp"
 #include <io/xiaohua/protocol/dispatcher.hpp>
 #include <io/xiaohua/social/service.hpp>
 
@@ -31,7 +32,7 @@ void rejects(Action action, string_view code = {}, std::source_location where = 
 
 struct Temporary {
     fs::path root = fs::temp_directory_path() / ("astaps-social-packets-" + std::to_string(std::random_device{}()));
-    Temporary() { require(fs::create_directory(root)); }
+    Temporary() { require(io::xiaohua::test::create_private_directory(root)); }
     ~Temporary() {
         std::error_code ignored;
         fs::remove_all(root, ignored);
@@ -86,7 +87,7 @@ struct Fixture {
 void availability(Fixture& f) {
     const protocol::Dispatcher base(f.registry, f.players);
     auto expected = base.supported();
-    require(expected.size() == 48);
+    require(expected.size() == 49);
     for (auto name : {"GetPlayerFriendListReq", "GetPlayerAskFriendListReq", "GetPlayerBlacklistReq",
                       "AskAddFriendReq", "DealAddFriendReq", "DeleteFriendReq", "PrivateChatReq",
                       "PullPrivateChatReq", "PullRecentChatReq", "ReadPrivateChatReq", "GetFriendShowAvatarInfoReq"}) {

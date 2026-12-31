@@ -75,7 +75,7 @@ Options parse(const std::vector<std::string>& args) {
             valid = (w[1] == "show" && n == 3) || (w[1] == "apply" && n == 4);
         } else if (w[0] == "give" || w[0] == "take") valid = n == 3 || n == 4;
         else if (w[0] == "protocol" && n >= 2) {
-            valid = ((w[1] == "verify" || w[1] == "list") && n == 2) ||
+            valid = ((w[1] == "verify" || w[1] == "list" || w[1] == "handlers") && n == 2) ||
                     ((w[1] == "show" || w[1] == "encode" || w[1] == "decode") && n == 3);
         } else if (w[0] == "table" || w[0] == "migrate") valid = n == 2 || n == 3;
         else if (w[0] == "kcp-ping") valid = n <= 2;

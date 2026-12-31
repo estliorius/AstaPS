@@ -20,6 +20,8 @@ public:
     // All dependencies are borrowed. Omit the service to disable social packets.
     Dispatcher(const Registry& registry, domain::Players& players, social::Service* social = nullptr)
         : registry_(registry), players_(players), social_(social) {}
+    // A read-only manifest is available even before a database is created.
+    static nlohmann::json catalog(const Registry& registry, bool include_social = true);
     nlohmann::json supported() const;
     Reply dispatch(std::int32_t uid, const Frame& request, std::optional<std::int64_t> revision) const;
 
