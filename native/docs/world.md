@@ -21,6 +21,12 @@
 | 9 | 管理员 | `achievement.progress` | `{"achievementId":1,"progress":1}` | 完成成就 |
 | 10 | 玩家 | `achievement.claim` | `{"achievementId":1}` | 领取 1 件物品 102 |
 
+## 在场景中发现传送点
+
+同时配置[场景脚本](scenes.md)和同号的 `world.scenes` 后，玩家可执行 `waypoint.discover`，参数为 `{"sceneId":1,"pointId":1}`。服务端要求玩家已进入该场景，玩家与传送点均在场景范围内，三维距离不超过 2 个单位。点位的锁定状态、前置任务、探索度、一次性奖励和背包满时的补领逻辑与管理员解锁共用。只有管理员可以调用 `waypoint.unlock`。
+
+`waypoint.teleport` 仍只改变 `world.location`，不能修改脚本场景中的位置或触发区域。目的地有同号脚本场景时还会检查该场景要求的标记。如果目的地配置了 `gateOnly`，则需先通过门进入该场景。只有旧版传送点规则时仍按原有流程传送。
+
 ## 规则和状态
 
 - 所有 ID、目标、物品数量和提交的进度均为 1 至 2147483647 的整数。JSON 对象键使用无前导零的十进制字符串。奖励 `rewards` 为物品 ID 到数量的映射，可省略。启动时会检查配置字段和背包容量限制。

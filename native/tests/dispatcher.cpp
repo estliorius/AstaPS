@@ -1,5 +1,11 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 
+#include "../src/protocol/areas.hpp"
+#include "../src/protocol/tower.hpp"
+#include "../src/protocol/gear.hpp"
+#include "../src/protocol/housing.hpp"
+#include "../src/protocol/seasons.hpp"
+#include "../src/protocol/navigation.hpp"
 #include <future>
 #include <filesystem>
 #include <fstream>
@@ -108,7 +114,6 @@ struct Fixture {
 void framing(Fixture& f) {
     f.error("PingRsp", Json::object(), "UNSUPPORTED_PACKET");
     f.error("GmTalkReq", Json::object(), "UNSUPPORTED_PACKET");
-    f.error("UnlockTransPointReq", Json::object(), "UNSUPPORTED_PACKET");
     rejects<domain::Error>([&] { f.dispatcher.dispatch(f.uid, Frame{65535, {}, {}}, {}); }, "UNSUPPORTED_PACKET");
     auto bad = f.frame("SetPlayerNameReq", {{"nick_name", "Changed"}});
     bad.header = f.registry.encode("PacketHead", {{"_fragment_count", 2}});
@@ -566,6 +571,13 @@ int main() {
     use_item(fixture);
     processing(fixture);
     loadout(fixture);
+    // The complete roundtrips for these routes live in the areas test.
+    for (auto request : protocol::handlers::area_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::navigation_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::season_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::housing_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::gear_requests) require(fixture.tested.emplace(request).second);
+    for (auto request : protocol::handlers::tower_requests) require(fixture.tested.emplace(request).second);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

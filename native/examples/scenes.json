@@ -1,0 +1,121 @@
+{
+  "scenes": {
+    "1": {
+      "name": "潮汐观测站",
+      "spawn": [0, 0, 0],
+      "radius": 24,
+      "maxStep": 4,
+      "entities": {
+        "11": {
+          "name": "引水轮",
+          "kind": "switch",
+          "position": [1, 0, 0],
+          "range": 2,
+          "states": ["idle", "running", "ready"],
+          "initialState": "idle",
+          "once": true,
+          "onInteract": [
+            {"op": "state", "entityId": 11, "state": "running"},
+            {"op": "flag", "flagId": 101},
+            {"op": "after", "timerId": 501}
+          ]
+        },
+        "12": {
+          "name": "浮箱",
+          "kind": "chest",
+          "position": [4, 0, 0],
+          "range": 1,
+          "states": ["submerged", "floating", "open"],
+          "initialState": "submerged",
+          "once": true,
+          "requiresFlags": [102],
+          "requiresState": "floating",
+          "rewards": {"42": 3},
+          "onInteract": [
+            {"op": "state", "entityId": 12, "state": "open"},
+            {"op": "flag", "flagId": 103}
+          ]
+        },
+        "13": {
+          "name": "堤顶升降梯",
+          "kind": "gate",
+          "position": [7, 0, 0],
+          "range": 2,
+          "states": ["closed", "ready"],
+          "initialState": "closed",
+          "requiresFlags": [103],
+          "requiresState": "ready",
+          "cooldownSeconds": 5,
+          "destination": 2
+        }
+      },
+      "timers": {
+        "501": {
+          "delaySeconds": 3,
+          "steps": [
+            {"op": "state", "entityId": 11, "state": "ready"},
+            {"op": "state", "entityId": 12, "state": "floating"},
+            {"op": "flag", "flagId": 102}
+          ]
+        }
+      },
+      "zones": [
+        {
+          "position": [7, 0, 0],
+          "range": 2,
+          "regionId": 71,
+          "target": 2,
+          "onEnter": [{"op": "state", "entityId": 13, "state": "ready"}],
+          "onLeave": [{"op": "reset", "entityId": 13}],
+          "onComplete": [{"op": "flag", "flagId": 105}]
+        }
+      ]
+    },
+    "2": {
+      "name": "堤顶瞭望台",
+      "gateOnly": true,
+      "requiresFlags": [103],
+      "spawn": [0, 4, 0],
+      "radius": 8,
+      "maxStep": 4,
+      "onEnter": [{"op": "flag", "flagId": 104}],
+      "timers": {
+        "502": {"delaySeconds": 5, "steps": [{"op": "reset", "entityId": 22}]}
+      },
+      "entities": {
+        "21": {
+          "name": "值班员",
+          "kind": "npc",
+          "position": [0, 4, 1],
+          "range": 2,
+          "states": ["waiting", "greeted"],
+          "initialState": "waiting",
+          "cooldownSeconds": 10,
+          "onInteract": [{"op": "state", "entityId": 21, "state": "greeted"}]
+        },
+        "22": {
+          "name": "航标控制台",
+          "kind": "switch",
+          "position": [1, 4, 0],
+          "range": 2,
+          "states": ["idle", "east", "west"],
+          "initialState": "idle",
+          "requiresState": "idle",
+          "cooldownSeconds": 5,
+          "onInteract": [{"op": "after", "timerId": 502}],
+          "options": {
+            "1": {
+              "name": "照亮东堤",
+              "steps": [{"op": "state", "entityId": 22, "state": "east"}, {"op": "flag", "flagId": 106}]
+            },
+            "2": {
+              "name": "照亮西堤",
+              "requiresFlags": [105],
+              "steps": [{"op": "state", "entityId": 22, "state": "west"}, {"op": "flag", "flagId": 107}]
+            }
+          }
+        }
+      }
+    }
+  }
+}

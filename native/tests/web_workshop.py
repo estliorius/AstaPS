@@ -1,0 +1,177 @@
+"""Exercise the clock, travel, season track, furniture workshop and equipment bench."""
+import json
+import os
+from pathlib import Path
+import shutil
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+import system
+
+
+def exercise(test, browser, weapon, artifact):
+    origin = f"http://{system.HOST}:{test.web}"
+    page = browser.new_page(viewport={"width": 1366, "height": 860}, locale="zh-CN", service_workers="block")
+    page.set_default_timeout(12000)
+    failures = []
+    page.on("pageerror", lambda error: failures.append(str(error)))
+    page.on("console", lambda msg: failures.append(msg.text) if msg.type == "error" else None)
+
+    def local_only(route):
+        if urlsplit(route.request.url).netloc == urlsplit(origin).netloc:
+            route.continue_()
+        else:
+            failures.append("unexpected external request")
+            route.abort()
+
+    page.route("**/*", local_only)
+
+    def click(name):
+        page.get_by_role("button", name=name, exact=True).click()
+        expect(page.locator('[aria-busy="true"]')).to_have_count(0)
+
+    def state():
+        return test.cli("player", "show", "7001")["state"]
+
+    def label(name):
+        return page.get_by_label(name, exact=True)
+
+    def check_layout(name):
+        for width in [320, 390, 768, 960, 1366]:
+            page.set_viewport_size({"width": width, "height": 860})
+            test.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (name, width))
+            if width in [390, 1366] and (target := os.environ.get("ASTAPS_TEST_SNAPSHOTS")):
+                output = Path(target)
+                output.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=output / f"{name}-{width}.png", full_page=True, animations="disabled")
+
+    page.goto(origin + "/console/")
+    page.locator("#username").fill(test.account["username"])
+    page.locator("#password").fill(test.password)
+    click("登录")
+    click("赛季")
+    click("标为已阅")
+    click("前往概览")
+    click("领取")
+    click("赛季")
+    click("领取积分 #1")
+    check_layout("season")
+    click("领取今日里程")
+    label("奖励方案").select_option("2")
+    expect(page.locator("#content")).to_contain_text("方案预览")
+    click("切换方案")
+    click("领取第 1 档")
+    season = state()["seasons"]["1"]
+    test.assertEqual(season["score"], 10)
+    test.assertEqual(season["tiers"]["1"]["planId"], 2)
+
+    click("冒险")
+    click("游戏时钟")
+    click("同步时钟")
+    click("暂停时钟")
+    test.assertTrue(state()["navigation"]["paused"])
+    click("恢复时钟")
+    label("目标时刻").fill("08:00")
+    label("额外天数").fill("1")
+    click("推进时间")
+    navigation = state()["navigation"]
+    test.assertEqual((navigation["day"], navigation["minute"]), (1, 480))
+    click("探索地图")
+    click("进入场景")
+    page.get_by_text("坐标移动与传送点", exact=True).click()
+    label("目的地 X").fill("4")
+    click("向目的地移动一步")
+    label("目的地 Z").fill("8")
+    click("向目的地移动一步")
+    test.assertEqual(state()["scene"]["position"], [4, 0, 4])
+    click("向目的地移动一步")
+    click("发现传送点")
+    click("传送至世界坐标")
+    test.assertEqual(state()["world"]["location"]["pointId"], 1)
+
+    click("家园")
+    click("进入家园")
+    click("制作漂木凳")
+    click("领取漂木凳")
+    click("编辑庭院")
+    click("方格 1 / 1")
+    page.locator("#tile").press("ArrowDown")
+    expect(page.locator("#tile")).to_have_attribute("aria-label", "方格 1 / 2")
+    click("放置家具")
+    click("旋转 90°")
+    click("保存模板")
+    check_layout("garden")
+    click("收回家具")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("应用模板")
+    click("结束编辑")
+    click("领取等级 1")
+    click("领取收益")
+    home = state()["housing"]
+    test.assertEqual(home["placements"], [{"furnitureId": 801, "x": 1, "z": 2, "rotation": 90}])
+    test.assertEqual(home["bestComfort"], 2)
+    test.assertGreaterEqual(state()["inventory"]["810"], 1)
+
+    click("队伍")
+    label("管理装备").select_option("1")
+    click("锁定装备")
+    click("强化装备")
+    click("装备升阶")
+    label("精炼材料装备").select_option(str(weapon))
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("精炼武器")
+    record = state()
+    test.assertNotIn(str(weapon), record["equipment"]["items"])
+    test.assertTrue(record["equipment"]["items"]["1"]["locked"])
+    test.assertEqual(record["gear"]["items"]["1"]["refinement"], 1)
+    test.assertEqual(record["gear"]["items"]["1"]["promotion"], 1)
+    label("管理装备").select_option(str(artifact))
+    click("收藏饰品")
+    expect(page.get_by_role("button", name="分解装备")).to_be_disabled()
+    click("强化装备")
+    click("装备升阶")
+    page.get_by_text("角色筛选与预设", exact=True).click()
+    label("附加属性").select_option("82")
+    click("保存筛选")
+    click("保存预设")
+    gear = state()["gear"]
+    test.assertEqual(gear["filters"]["7"]["slots"][0]["affixes"], [82])
+    test.assertEqual(gear["presets"]["7"]["1"]["priority"], [81])
+    check_layout("gear")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("删除预设")
+    click("退出登录")
+    test.assertFalse(failures, failures)
+    page.close()
+
+
+def main():
+    test = system.Native()
+    try:
+        test.setUp()
+        test.seed_demo()
+        # Keep the same eligibility, costs and rewards, shorten only the test's wait.
+        path = test.root / "rules.json"
+        rules = json.loads(path.read_bytes())
+        rules["housing"]["intervalSeconds"] = 2
+        path.write_text(json.dumps(rules), encoding="utf-8")
+        test.cli("give", "7001", "42", "1")
+        instances = []
+        for kind in [501, 601]:
+            record = test.cli("player", "apply", "7001", "equipment.grant", stdin=json.dumps({"itemId": kind}))
+            instances.append(record["state"]["equipment"]["lastId"])
+        with test.running(), sync_playwright() as pw:
+            executable = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
+            browser = pw.chromium.launch(executable_path=executable, headless=True)
+            try:
+                exercise(test, browser, *instances)
+            finally:
+                browser.close()
+    finally:
+        test.doCleanups()
+    print("Verified movement, clock controls, seasonal rewards, courtyard editing, equipment and filters.")
+
+
+if __name__ == "__main__":
+    main()

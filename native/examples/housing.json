@@ -1,0 +1,18 @@
+{
+  "housing": {
+    "sceneId": 301,
+    "gridSize": 12,
+    "workstations": 2,
+    "coinItemId": 810,
+    "coinLimit": 60,
+    "intervalSeconds": 30,
+    "furniture": {
+      "801": {"name": "漂木凳", "seconds": 5, "cost": {"42": 1}, "comfort": 2, "coins": 1},
+      "802": {"name": "潮汐灯", "seconds": 10, "cost": {"42": 2}, "comfort": 5, "coins": 2}
+    },
+    "levels": {
+      "1": {"comfort": 2, "rewards": {"42": 1}},
+      "2": {"comfort": 7, "rewards": {"42": 2}}
+    }
+  }
+}

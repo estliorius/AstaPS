@@ -144,8 +144,10 @@ jobs:
             chromium-headless-shell fonts-noto-cjk python3-venv
           python3 -m venv build/ui-test
           build/ui-test/bin/python -m pip install --only-binary=:all: playwright==1.62.0
-          CHROMIUM=/usr/bin/chromium-headless-shell build/ui-test/bin/python -B \
-            native/tests/web_console.py build/native/astaps
+          export CHROMIUM=/usr/bin/chromium-headless-shell
+          for suite in console adventure dungeons workshop; do
+            build/ui-test/bin/python -B "native/tests/web_${suite}.py" build/native/astaps
+          done
 
       - name: Archive the standalone native sources
         run: |

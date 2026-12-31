@@ -193,6 +193,37 @@ void exploration() {
     require(full.state.at("inventory") == Json{{"101", 2}});
 }
 
+void discovery() {
+    Player p;
+    const Json first = {{"sceneId", 1}, {"pointId", 1}}, second = {{"sceneId", 1}, {"pointId", 2}};
+    p.denied("NO_ACTIVE_SCENE", "waypoint.discover", first);
+    std::ifstream file(std::filesystem::path(__FILE__).parent_path().parent_path() / "examples/scenes.json");
+    p.rules.update(Json::parse(file));
+    p.denied("NO_ACTIVE_SCENE", "waypoint.discover", first);
+    p.state["scene"] = {{"sceneId", 2}, {"position", {0, 0, 0}}, {"lastAt", p.now}};
+    p.denied("NO_ACTIVE_SCENE", "waypoint.discover", first);
+    p.state["scene"]["sceneId"] = 1;
+    p.denied("INVALID_ARGUMENTS", "waypoint.discover", {{"sceneId", 1}, {"pointId", 1}, {"position", {0, 1, 0}}});
+    p.state["scene"]["position"] = {1, 1, 2};
+    p.denied("WAYPOINT_TOO_FAR", "waypoint.discover", first);
+    p.state["scene"]["position"] = {0, 1, UINT64_MAX};
+    p.denied("INVALID_NUMBER", "waypoint.discover", first);
+    p.state["scene"]["position"] = {0, 1, 2};
+    p.run("waypoint.discover", first);
+    p.run("waypoint.discover", first);
+    require(p.state.at("inventory") == Json{{"101", 2}});
+    p.state["scene"]["position"] = {9, 0, -3};
+    p.denied("PREREQUISITE_NOT_MET", "waypoint.discover", second);
+    p.rules["scenes"]["1"]["requiresFlags"] = Json::array({101});
+    p.denied("SCENE_LOCKED", "waypoint.teleport", first);
+    p.state["scene"]["flags"]["101"] = true;
+    p.run("waypoint.teleport", first);
+    require(p.state.at("scene").at("position") == Json::array({9, 0, -3}));
+    p.rules["scenes"]["1"]["gateOnly"] = true;
+    p.state["scene"]["sceneId"] = 2;
+    p.denied("GATE_REQUIRED", "waypoint.teleport", first);
+}
+
 void teams() {
     Player p;
     p.rules = Json::object();
@@ -249,6 +280,7 @@ int main() {
         permissions();
         progression();
         exploration();
+        discovery();
         teams();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';

@@ -1,0 +1,57 @@
+{
+  "stories": {
+    "1": {
+      "title": "航标试灯",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "入夜前赶到潮汐观测站。",
+          "signal": "scene.enter", "id": 1, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "转动引水轮，给岸边的信号灯供电。",
+          "signal": "scene.interact", "id": 11, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "dialogue", "speaker": "值班员",
+          "text": "试灯只够照亮一条航道。练习场的草编哨兵能测出光束够不够远。先给哪边打信号？",
+          "choices": {
+            "1": {"text": "给近岸的夜渡船引路。", "next": 4},
+            "2": {"text": "给外海的渔队指明礁石的位置。", "next": 5}
+          }
+        },
+        "4": {
+          "type": "objective", "text": "在晨雾练习场击败草编哨兵，校准近岸灯。",
+          "signal": "combat.win", "id": 1, "target": 1, "next": 6
+        },
+        "5": {
+          "type": "objective", "text": "在晨雾练习场击败草编哨兵，校准远光灯。",
+          "signal": "combat.win", "id": 1, "target": 1, "next": 7
+        },
+        "6": {
+          "type": "ending", "text": "夜渡船在灯下靠岸。船夫捎来了对岸的第一封回信。",
+          "rewards": {"101": 1}
+        },
+        "7": {
+          "type": "ending", "text": "渔队绕过暗礁，桅顶亮起三盏小灯，向观测站报平安。",
+          "rewards": {"102": 1}
+        }
+      }
+    },
+    "2": {
+      "title": "长夜巡检",
+      "requires": [1],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "完成一次「灯塔巡检」，确认补给线畅通。",
+          "signal": "dungeon.clear", "id": 1, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "下一班值守带来了足够的灯油，两条航道都亮了起来。",
+          "rewards": {"103": 1}
+        }
+      }
+    }
+  }
+}

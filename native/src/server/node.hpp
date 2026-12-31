@@ -1,6 +1,7 @@
 #pragma once
 
 #include <io/xiaohua/protocol/connection.hpp>
+#include <io/xiaohua/domain/rooms.hpp>
 #include <io/xiaohua/kcp/local.hpp>
 #include <io/xiaohua/social/service.hpp>
 #include <io/xiaohua/server/application.hpp>
@@ -66,6 +67,7 @@ private:
     std::unique_ptr<protocol::Registry> registry_;
     std::unique_ptr<social::Service> social_;
     std::unique_ptr<kcp::LocalServer> local_;
+    std::unique_ptr<domain::Rooms> rooms_;
     std::unique_ptr<protocol::Connections> connections_;
     std::unique_ptr<protocol::Dispatcher> packets_;
     std::unique_ptr<transport::Listener> dispatch_;

@@ -1,0 +1,23 @@
+{
+  "dungeons": {
+    "1": {
+      "name": "灯塔巡检",
+      "encounterId": 2,
+      "minPlayers": 1,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "rewards": {"101": 3},
+      "firstRewards": {"110": 1}
+    },
+    "2": {
+      "name": "潮门协防",
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 20,
+      "cooldownSeconds": 60,
+      "rewards": {"102": 3},
+      "firstRewards": {"109": 2}
+    }
+  }
+}

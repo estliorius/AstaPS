@@ -127,6 +127,11 @@ void validate(const Json& rules) {
     }
 }
 
+void check_state(Json& state) {
+    if (!state.contains("equipment")) throw Error("EQUIPMENT_NOT_FOUND");
+    check_records(state.at("equipment"), section(section(state, "world"), "avatars"));
+}
+
 Json catalog(const Json& rules) {
     const auto& config = section(rules, "equipment");
     Json types = Json::object();
@@ -218,8 +223,11 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
         } else {
             if (item.at("locked") == true) throw Error("EQUIPMENT_LOCKED");
             if (item.at("avatarId") != 0) throw Error("EQUIPMENT_IN_USE");
+            const auto& metadata = section(section(state, "gear"), "items");
+            if (section(metadata, it.key()).value("favorite", false)) throw Error("EQUIPMENT_FAVORITE");
             if (!type.contains("salvage") || type.at("salvage").empty()) throw Error("SALVAGE_DISABLED");
             economy::grant(state, type.at("salvage"), rules);
+            if (metadata.contains(it.key())) state.at("gear").at("items").erase(it.key());
             items.erase(it);
         }
     }

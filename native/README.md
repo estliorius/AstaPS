@@ -2,7 +2,7 @@
 
 **`io.xiaohua.astaps`** 是可独立启动的原生服务器。它使用 SQLite 保存账号与进度，支持同机分服、本地命令行管理、HTTP JSON 接口和有版本保护的 Protobuf 请求。首次运行不需要 Java、MongoDB、游戏安装包或外部资源。示例使用自定义的数字编号。
 
-当前版本面向服务端开发、联调和数据迁移。协议表能描述和编解码 7.3.0 的 2,199 个命令，实际实现范围见[协议处理器清单](docs/packets.md)与[旧服请求移植对照](docs/coverage.md)。**不能用原版 OS/CN 客户端直接登录。** 本机 KCP 接口有独立的会话封包。战斗、场景实体与脚本、完整任务链、联机副本和 Java 插件尚未移植。旧服切换前请对照[存档映射和缺项](docs/migration.md)。
+当前版本面向服务端开发、联调和数据迁移。协议表能描述和编解码 7.3.0 的 2,199 个命令，实际实现范围见[协议处理器清单](docs/packets.md)与[旧服请求移植对照](docs/coverage.md)。[自有客户端](docs/connections.md)可使用 OS、CN 分区和本服认证，**未经修改的原版 OS/CN 客户端不能直接登录**。本机 KCP 使用独立的会话封包。原生版提供自定义回合战斗、场景脚本、分支剧情和联机副本。它们使用独立的规则与存档，不能直接加载原作内容、旧服脚本或 Java 插件。旧服切换前请对照[存档映射和缺项](docs/migration.md)。
 
 ## 启动一个本地实例
 
@@ -72,6 +72,8 @@ astaps --root native-demo serve
 6. 在队伍页选择试穿角色 7，把槽位 1 和 2 分别换成装备 1 和 3。点“预览换装”核对交换结果，再选择确认或取消。
 7. 在队伍页选择角色和路线开始派遣。重新启动服务，确认派遣记录仍在。完成前可以召回，完成后可以领奖。
 
+也可以直接进入“冒险”，接取「航标试灯」，前往潮汐观测站，启动引水轮并选择分支。在晨雾练习场获胜后回到剧情领取奖励。多人流程见[双人体验](docs/dungeons.md#双人体验)，两名玩家可以在不同浏览器中共享同一场战斗。示例规则可在服务停止后编辑，修改前请保留副本。
+
 玩家页面适用于混合节点的 HTTP 端口，另有独立的 [API 和安全说明](docs/operations.md)。账号创建、重设密码、发放物品和备份只通过本机命令行进行。准备真实实例时请按下一节单独初始化。
 
 ### 新建私有目录和账号
@@ -119,6 +121,10 @@ docker compose -f compose.native.yaml down
 | 接收和发送消息 | [二进制协议](docs/packets.md) · [本机 KCP](docs/kcp.md) · [好友与私聊](docs/social.md) |
 | 配置材料、商店、合成、邮件与定时订单 | [经济规则](docs/economy.md) · [锻造](docs/production.md) |
 | 配置队伍、离线派遣、传送点、任务、成就和升级 | [世界进度](docs/world.md) · [事件联动](docs/events.md) · [升级、突破与技能](docs/progression.md) · [装备](docs/equipment.md) |
+| 使用本服账号登录并进入场景 | [分区与进场](docs/connections.md) · [区域交互](docs/areas.md) · [时钟和路线](docs/navigation.md) |
+| 编写场景和任务 | [脚本与区域](docs/scenes.md) · [分支剧情](docs/stories.md) · [赛季活动](docs/seasons.md) |
+| 配置战斗与多人房间 | [战斗](docs/combat.md) · [联机副本](docs/dungeons.md) · [周期挑战](docs/tower.md) |
+| 管理家园与进阶装备 | [家园与家具](docs/housing.md) · [装备突破与筛选](docs/gear.md) |
 | 读取数据表和 ZIP | [表格工具](docs/tables.md) |
 
 本项目保留上游 GPL-3.0 许可和作者署名。KCP 参考实现遵循 MIT 许可，随发行包提供独立许可证。

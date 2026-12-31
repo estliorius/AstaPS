@@ -639,7 +639,13 @@ class Native(unittest.TestCase):
         self.save()
         self.assertTrue(self.cli("--doctor")["ok"])
         with self.running():
-            self.assertEqual(self.call("/api/status")[2]["native"]["schedulerPending"], 1)
+            # Session, idle connection and inactive room cleanup stay enabled.
+            self.assertEqual(self.call("/api/status")[2]["native"]["schedulerPending"], 3)
+        self.config["server"]["game"]["watchdog"].update(enableDatabaseMonitor=True,
+                                                         databaseCheckIntervalSeconds=60)
+        self.save()
+        with self.running():
+            self.assertEqual(self.call("/api/status")[2]["native"]["schedulerPending"], 4)
 
     def test_damaged_database_is_never_initialized(self):
         db = self.root / "astaps.sqlite3"

@@ -21,14 +21,6 @@
       "32": { "groupId": 1, "seconds": 15, "maxCount": 4, "cost": { "109": 2 }, "items": { "110": 1 } }
     }
   },
-  "equipment": {
-    "capacity": 48,
-    "types": {
-      "501": { "slot": 1, "costs": [{"101": 2}] },
-      "502": { "slot": 1 },
-      "503": { "slot": 2 }
-    }
-  },
   "training": {
     "7": {
       "skills": { "701": [{ "cost": { "101": 1 } }, { "cost": { "102": 2 } }] },
@@ -61,5 +53,348 @@
     { "action": "shop.buy", "id": 11, "questId": 1 },
     { "action": "craft", "id": 21, "questId": 2 },
     { "action": "quest.claim", "id": 1, "achievementId": 2 }
-  ]
+  ],
+  "scenes": {
+    "1": {
+      "name": "潮汐观测站",
+      "spawn": [0, 0, 0],
+      "radius": 24,
+      "maxStep": 4,
+      "entities": {
+        "11": {
+          "name": "引水轮",
+          "kind": "switch",
+          "position": [1, 0, 0],
+          "range": 2,
+          "states": ["idle", "running", "ready"],
+          "initialState": "idle",
+          "once": true,
+          "onInteract": [
+            {"op": "state", "entityId": 11, "state": "running"},
+            {"op": "flag", "flagId": 101},
+            {"op": "after", "timerId": 501}
+          ]
+        },
+        "12": {
+          "name": "浮箱",
+          "kind": "chest",
+          "position": [4, 0, 0],
+          "range": 1,
+          "states": ["submerged", "floating", "open"],
+          "initialState": "submerged",
+          "once": true,
+          "requiresFlags": [102],
+          "requiresState": "floating",
+          "rewards": {"42": 3},
+          "onInteract": [
+            {"op": "state", "entityId": 12, "state": "open"},
+            {"op": "flag", "flagId": 103}
+          ]
+        },
+        "13": {
+          "name": "堤顶升降梯",
+          "kind": "gate",
+          "position": [7, 0, 0],
+          "range": 2,
+          "states": ["closed", "ready"],
+          "initialState": "closed",
+          "requiresFlags": [103],
+          "requiresState": "ready",
+          "cooldownSeconds": 5,
+          "destination": 2
+        }
+      },
+      "timers": {
+        "501": {
+          "delaySeconds": 3,
+          "steps": [
+            {"op": "state", "entityId": 11, "state": "ready"},
+            {"op": "state", "entityId": 12, "state": "floating"},
+            {"op": "flag", "flagId": 102}
+          ]
+        }
+      },
+      "zones": [
+        {
+          "position": [7, 0, 0],
+          "range": 2,
+          "regionId": 71,
+          "target": 2,
+          "onEnter": [{"op": "state", "entityId": 13, "state": "ready"}],
+          "onLeave": [{"op": "reset", "entityId": 13}],
+          "onComplete": [{"op": "flag", "flagId": 105}]
+        }
+      ]
+    },
+    "2": {
+      "name": "堤顶瞭望台",
+      "gateOnly": true,
+      "requiresFlags": [103],
+      "spawn": [0, 4, 0],
+      "radius": 8,
+      "maxStep": 4,
+      "onEnter": [{"op": "flag", "flagId": 104}],
+      "timers": {
+        "502": {"delaySeconds": 5, "steps": [{"op": "reset", "entityId": 22}]}
+      },
+      "entities": {
+        "21": {
+          "name": "值班员",
+          "kind": "npc",
+          "position": [0, 4, 1],
+          "range": 2,
+          "states": ["waiting", "greeted"],
+          "initialState": "waiting",
+          "cooldownSeconds": 10,
+          "onInteract": [{"op": "state", "entityId": 21, "state": "greeted"}]
+        },
+        "22": {
+          "name": "航标控制台",
+          "kind": "switch",
+          "position": [1, 4, 0],
+          "range": 2,
+          "states": ["idle", "east", "west"],
+          "initialState": "idle",
+          "requiresState": "idle",
+          "cooldownSeconds": 5,
+          "onInteract": [{"op": "after", "timerId": 502}],
+          "options": {
+            "1": {
+              "name": "照亮东堤",
+              "steps": [{"op": "state", "entityId": 22, "state": "east"}, {"op": "flag", "flagId": 106}]
+            },
+            "2": {
+              "name": "照亮西堤",
+              "requiresFlags": [105],
+              "steps": [{"op": "state", "entityId": 22, "state": "west"}, {"op": "flag", "flagId": 107}]
+            }
+          }
+        }
+      }
+    }
+  },
+  "combat": {
+    "encounters": {
+      "1": {
+        "name": "晨雾练习场",
+        "turnLimit": 8,
+        "waves": [
+          [{"name": "草编哨兵", "hp": 32, "attack": 9}]
+        ],
+        "rewards": {"101": 2},
+        "firstRewards": {"102": 1}
+      },
+      "2": {
+        "name": "风车哨站",
+        "turnLimit": 16,
+        "waves": [
+          [
+            {"name": "铜翼", "hp": 24, "attack": 7, "chargeEvery": 3},
+            {"name": "锡翼", "hp": 28, "attack": 6, "defense": 2}
+          ],
+          [{"name": "发条巡卫", "hp": 74, "attack": 14, "defense": 3, "chargeEvery": 4}]
+        ],
+        "rewards": {"101": 4},
+        "firstRewards": {"101": 1, "103": 1}
+      },
+      "3": {
+        "name": "石潮闸门",
+        "minLevel": 3,
+        "turnLimit": 24,
+        "waves": [
+          [{"name": "灰岩兽", "hp": 54, "attack": 13, "defense": 6}],
+          [
+            {"name": "潮灯", "hp": 48, "attack": 18, "chargeEvery": 3},
+            {"name": "潮灯", "hp": 48, "attack": 18, "chargeEvery": 3}
+          ],
+          [{"name": "玄武岩巨像", "hp": 172, "attack": 22, "defense": 8, "chargeEvery": 3}]
+        ],
+        "firstRewards": {"104": 1}
+      }
+    }
+  },
+  "dungeons": {
+    "1": {
+      "name": "灯塔巡检",
+      "encounterId": 2,
+      "minPlayers": 1,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "rewards": {"101": 3},
+      "firstRewards": {"110": 1}
+    },
+    "2": {
+      "name": "潮门协防",
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 20,
+      "cooldownSeconds": 60,
+      "rewards": {"102": 3},
+      "firstRewards": {"109": 2}
+    }
+  },
+  "stories": {
+    "1": {
+      "title": "航标试灯",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "入夜前赶到潮汐观测站。",
+          "signal": "scene.enter", "id": 1, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "转动引水轮，给岸边的信号灯供电。",
+          "signal": "scene.interact", "id": 11, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "dialogue", "speaker": "值班员",
+          "text": "试灯只够照亮一条航道。练习场的草编哨兵能测出光束够不够远。先给哪边打信号？",
+          "choices": {
+            "1": {"text": "给近岸的夜渡船引路。", "next": 4},
+            "2": {"text": "给外海的渔队指明礁石的位置。", "next": 5}
+          }
+        },
+        "4": {
+          "type": "objective", "text": "在晨雾练习场击败草编哨兵，校准近岸灯。",
+          "signal": "combat.win", "id": 1, "target": 1, "next": 6
+        },
+        "5": {
+          "type": "objective", "text": "在晨雾练习场击败草编哨兵，校准远光灯。",
+          "signal": "combat.win", "id": 1, "target": 1, "next": 7
+        },
+        "6": {
+          "type": "ending", "text": "夜渡船在灯下靠岸。船夫捎来了对岸的第一封回信。",
+          "rewards": {"101": 1}
+        },
+        "7": {
+          "type": "ending", "text": "渔队绕过暗礁，桅顶亮起三盏小灯，向观测站报平安。",
+          "rewards": {"102": 1}
+        }
+      }
+    },
+    "2": {
+      "title": "长夜巡检",
+      "requires": [1],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "完成一次「灯塔巡检」，确认补给线畅通。",
+          "signal": "dungeon.clear", "id": 1, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "下一班值守带来了足够的灯油，两条航道都亮了起来。",
+          "rewards": {"103": 1}
+        }
+      }
+    }
+  },
+  "navigation": {
+    "startMinute": 360,
+    "secondsPerMinute": 2,
+    "maxAdvanceMinutes": 2880,
+    "allowPause": true,
+    "sunrise": 360,
+    "sunset": 1080
+  },
+  "seasons": {
+    "1": {
+      "title": "灯港值勤簿",
+      "startsAt": 1,
+      "endsAt": 4102444800,
+      "scoreLimit": 100,
+      "weeklyCap": 60,
+      "tasks": {
+        "1": {"title": "报到", "signal": "daily.claim", "id": 1, "target": 1, "reset": "daily", "points": 10},
+        "2": {"title": "添置灯芯", "signal": "shop.buy", "id": 11, "target": 2, "reset": "daily", "points": 10},
+        "3": {"title": "晨间演练", "signal": "combat.win", "id": 1, "target": 2, "reset": "weekly", "points": 25},
+        "4": {"title": "首轮巡检", "signal": "dungeon.clear", "id": 1, "target": 1, "reset": "never", "points": 30}
+      },
+      "tiers": {
+        "1": {"points": 10, "plans": {"1": {"101": 2}, "2": {"102": 1}}},
+        "2": {"points": 30, "plans": {"1": {"103": 2}, "2": {"104": 1}}},
+        "3": {"points": 60, "plans": {"1": {"105": 2}, "2": {"108": 2}}},
+        "4": {"points": 100, "plans": {"1": {"109": 2}, "2": {"110": 2}}}
+      },
+      "milestones": {
+        "1": {"points": 10, "rewards": {"101": 1}},
+        "2": {"points": 20, "rewards": {"102": 1}}
+      }
+    }
+  },
+  "housing": {
+    "sceneId": 301,
+    "gridSize": 12,
+    "workstations": 2,
+    "coinItemId": 810,
+    "coinLimit": 60,
+    "intervalSeconds": 30,
+    "furniture": {
+      "801": {"name": "漂木凳", "seconds": 5, "cost": {"42": 1}, "comfort": 2, "coins": 1},
+      "802": {"name": "潮汐灯", "seconds": 10, "cost": {"42": 2}, "comfort": 5, "coins": 2}
+    },
+    "levels": {
+      "1": {"comfort": 2, "rewards": {"42": 1}},
+      "2": {"comfort": 7, "rewards": {"42": 2}}
+    }
+  },
+  "equipment": {
+    "capacity": 48,
+    "types": {
+      "501": {"slot": 1, "costs": [{"101": 2}, {"101": 4, "103": 1}], "salvage": {"102": 1}},
+      "502": {"slot": 1, "salvage": {"102": 2}},
+      "503": {"slot": 2},
+      "601": {"slot": 3, "costs": [{"101": 2}, {"101": 4}], "salvage": {"102": 2}},
+      "602": {"slot": 4, "costs": [{"101": 1}], "salvage": {"102": 1}}
+    }
+  },
+  "gear": {
+    "types": {
+      "501": {
+        "kind": "weapon",
+        "promotions": [{"level": 2, "cost": {"101": 1}}, {"level": 3, "cost": {"101": 2}}],
+        "refinements": [{"copies": 1, "cost": {"101": 1}}, {"copies": 2, "cost": {"101": 2}}]
+      },
+      "601": {
+        "kind": "artifact",
+        "setId": 41,
+        "properties": [81, 82, 83],
+        "promotions": [{"level": 2, "cost": {"101": 1}}]
+      },
+      "602": {"kind": "artifact", "setId": 41, "properties": [81, 82, 84]}
+    }
+  },
+  "tower": {
+    "title": "雾钟塔",
+    "startsAt": 0,
+    "endsAt": 4102444800,
+    "cycleSeconds": 604800,
+    "buffs": {
+      "1": {"title": "裂帆", "effect": "reduceHp", "percent": 25},
+      "2": {"title": "消音罩", "effect": "reduceAttack", "percent": 40},
+      "3": {"title": "轻型绞盘", "effect": "reduceHp", "percent": 35}
+    },
+    "floors": {
+      "1": {
+        "title": "校钟室",
+        "levels": [
+          {"encounterId": 1, "parTurns": 1, "minHpPercent": 95, "buffIds": [1, 2]},
+          {"encounterId": 2, "parTurns": 8, "minHpPercent": 50, "buffIds": [2, 3]}
+        ],
+        "requiredStars": 4,
+        "starRewards": {"110": 1},
+        "repeatRewards": {"101": 2}
+      },
+      "2": {
+        "title": "逆风平台",
+        "levels": [
+          {"encounterId": 2, "parTurns": 6, "minHpPercent": 70, "buffIds": [1, 2]},
+          {"encounterId": 2, "parTurns": 5, "minHpPercent": 65, "buffIds": [2, 3]}
+        ],
+        "requiredStars": 5,
+        "starRewards": {"109": 2},
+        "repeatRewards": {"101": 3}
+      }
+    }
+  }
 }

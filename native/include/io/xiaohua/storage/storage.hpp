@@ -108,6 +108,7 @@ public:
     bool healthy() const noexcept;
 
 private:
+    friend class RoomStore;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

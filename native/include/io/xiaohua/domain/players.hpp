@@ -4,6 +4,7 @@
 #include <io/xiaohua/storage/storage.hpp>
 
 namespace io::xiaohua::domain {
+class Rooms;
 
 // Build a validated, immutable set of rules before opening any storage. Keep
 // the event index and the document it describes together across every retry.
@@ -14,6 +15,9 @@ public:
     void apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const;
 
 private:
+    friend class Rooms;
+    void clear_dungeon(Json& state, std::int32_t id, const Json& definition, std::int64_t room_id,
+                       std::int64_t attempt, std::int32_t turns, std::int64_t now) const;
     Json data_;
     events::Events events_;
 };
@@ -59,6 +63,7 @@ public:
     const Json& catalog() const noexcept { return catalog_; }
 
 private:
+    friend class Rooms;
     storage::Player apply(std::int32_t uid, std::string_view action, const Json& args, bool admin);
     storage::Repository& repository_;
     const Rules rules_;

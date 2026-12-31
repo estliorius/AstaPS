@@ -21,6 +21,7 @@ void Node::monitor() {
     if (options_.check_interval > 0s) {
         timers_.every(options_.check_interval, [this] { db_down_ = !db_->available(); });
     }
+    if (rooms_) timers_.every(1min, [this] { rooms_->purge(); });
     if (connections_) timers_.every(1min, [this] { connections_->purge(); });
     timers_.every(5min, [this] { db_->purge_expired(); });
     if (options_.restart_interval > 0h) {
@@ -44,9 +45,16 @@ int Node::serve(const std::function<bool()>& interrupted) {
             social_ = std::make_unique<social::Service>(options_.database);
             players_ = std::make_unique<domain::Players>(*db_, std::move(rules));
             registry_ = std::make_unique<protocol::Registry>();
+            rooms_ = std::make_unique<domain::Rooms>(*players_);
             connections_ = std::make_unique<protocol::Connections>(options_.discovery);
             packets_ = std::make_unique<protocol::Dispatcher>(*registry_, *players_, social_.get(), connections_.get());
-        }, {{Order::services, [this] { packets_.reset(); connections_.reset(); players_.reset(); registry_.reset(); social_.reset(); }}}});
+        }, {{Order::services, [this] {
+            packets_.reset();
+            connections_.reset();
+            rooms_.reset();
+            players_.reset();
+            registry_.reset();
+            social_.reset(); }}}});
     }
     steps.push_back({"SERVER_INSTANCES", [this] {
         auto listener = [this](const transport::Endpoint& endpoint, Role role) {

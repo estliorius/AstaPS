@@ -35,6 +35,11 @@ void timeout() {
     gateway.purge(start + 901s);
     check(gateway.begin(one, setup, start + 901s).at("phase") == "connected");
     rejects("CONNECTION_REQUIRED", [&] { gateway.status(fresh, start + 901s); });
+    // Direct begin at the idle boundary must agree with begin after a purge.
+    const auto expired = gateway.begin(one, setup, start + 1201s);
+    check(expired.at("reconnect") == false && expired.at("next") == "PlayerLoginReq");
+    gateway.purge(start + 1501s);
+    check(gateway.begin(one, setup, start + 1501s).at("reconnect") == expired.at("reconnect"));
 }
 
 void lifecycle() {

@@ -108,6 +108,109 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 角色 GUID 使用本人角色 ID，装备 GUID 使用本人装备实例 ID，二者在 Protobuf JSON 中都用十进制字符串表示。锻造队列编号使用单调递增的订单 ID。超过无符号 32 位 Unix 秒范围的时间戳无法用队列消息表达，此时请使用 JSON 存档。所有写存档的协议先在内存中计算变更并编码应答。若应答无法编码，数据库保留原来的存档。
 
+## 场景与交互
+
+[详细参数和状态约束](areas.md)列出场景准入、实体编号和位置检查。除单独标明的通知外，均返回同名的 Rsp。
+
+| 请求 | 行为 |
+| --- | --- |
+| `GetSceneAreaReq` | 返回场景编号，已到访时 `area_id_list` 含该区域。可选 `belong_uid` 只接受本人 |
+| `GetMapAreaReq` | 列出配置中的全部区域，`is_open` 表示本人是否到访过 |
+| `GetAreaExplorePointReq` | 按输入顺序返回各区累计探索点数 |
+| `_GetMultiAreaExplorePercentReq` | 返回所选区域总点数占总上限的整数百分比 `_area_explore_percent` |
+| `GetSceneNpcPositionReq` | 返回已到访场景中所选 NPC 的配置位置。省略列表时返回该场景全部 NPC，指定时最多 32 个不同 ID |
+| `EnterWorldAreaReq` | 进入脚本场景。`area_type` 默认 1，禁止直接进入要求通过门到达的场景 |
+| `SceneEntityMoveReq` | 仅允许移动本人。`motion_info` 仅接收 `pos`，坐标为有限整数，省略轴为零。服务端检查最大步长和场景半径 |
+| `GadgetInteractReq` | 操作本场景的开关、门或宝箱。可选 `gadget_id` 必须与实体一致，`interact_count` 只能为 1。仅处理默认完成操作，不支持付费参数或开始阶段 |
+| `NpcTalkReq` | 仅操作当前场景的 NPC。可选 `entity_id` 必须是本人 UID，`talk_id` 必须匹配 NPC 编号。响应中的 `cur_talk_id` 为该 NPC 编号 |
+| `UnlockTransPointReq` | 调用 [`waypoint.discover`](world.md)，同时要求配置同号脚本场景与传送点，并在服务端确认玩家距传送点不超过 2 个单位 |
+| `SelectWorktopOptionReq` | 校验当前实体、交互距离和可用选项，执行已配置的选项 |
+| `_ExecuteGroupInterActionReq` | 仅接受当前场景内的交互和选项事件，来源必须为本人 |
+| `EnterTransPointRegionNotify` | 服务端确认距离和前置条件后解锁传送点，返回 `ScenePointUnlockNotify` |
+| `QuestTransmitReq` | 任务已完成且传送点已解锁时，前往对应目标 |
+| `GetRegionSearchReq` | 读取区域的探索情况，返回 `RegionSearchNotify` |
+
+## 世界时钟和路线
+
+[规则与示例](navigation.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `ChangeGameTimeReq` | 是 | 按服务器配置调整个人世界时钟 |
+| `ClientSetGameTimeReq` | 是 | 设定当日分钟数，拒绝超过上限的调整 |
+| `ClientLockGameTimeNotify` | 是 | 暂停或恢复场景时钟，返回 `PlayerGameTimeNotify` |
+| `QueryPathReq` | 否 | 从本人当前坐标计算满足场景步长限制的移动路径 |
+| `ToTheMoonQueryPathReq` | 否 | 在当前脚本场景内计算路径，仍需逐步提交移动 |
+
+## 活动与免费通行证
+
+[规则与示例](seasons.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `GetActivityInfoReq` | 否 | 读取本服活动窗口与个人进度 |
+| `ActivityTakeWatcherRewardReq` | 是 | 按活动和任务编号领取达标任务积分 |
+| `SetBattlePassViewedReq` | 是 | 记录当前赛季的查看状态 |
+| `TakeBattlePassMissionPointReq` | 是 | 领取已完成任务的通行证积分 |
+| `TakeBattlePassRewardReq` | 是 | 领取已解锁的免费奖励档位 |
+| `_BattlePassSetRewardPlanReq` | 是 | 选择服务端配置的奖励计划 |
+| `_TakeDailyTaskScoreRewardReq` | 是 | 领取当日达标奖励或签到奖励 |
+
+## 家园与家具
+
+[规则与示例](housing.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `TryEnterHomeReq` | 是 | 进入自己的家园 |
+| `HomeChangeEditModeReq` | 是 | 请求切换编辑模式 |
+| `HomeEnterEditModeFinishReq` | 是 | 确认进入编辑模式 |
+| `HomeUpdateArrangementInfoReq` | 是 | 校验家具库存与坐标并保存布置 |
+| `FurnitureMakeReq` | 否 | 查询家具制作队列 |
+| `FurnitureMakeStartReq` | 是 | 扣除材料，排队制作家具 |
+| `FurnitureMakeCancelReq` | 是 | 取消制作并退还材料 |
+| `TakeFurnitureMakeReq` | 是 | 领取已完成的家具 |
+| `HomeResourceTakeHomeCoinReq` | 是 | 领取累积的家园币 |
+| `GetHomeLevelUpRewardReq` | 是 | 领取家园等级奖励 |
+| `GetFurnitureCurModuleArrangeCountReq` | 否 | 统计当前家具布置数量，返回 FurnitureCurModuleArrangeCountNotify |
+| `HomeGetArrangementInfoReq` | 否 | 读取当前布置 |
+| `HomeGetBlueprintSlotInfoReq` | 否 | 列出自己的蓝图 |
+| `HomePreviewBlueprintReq` | 否 | 预览一个已保存的蓝图 |
+| `HomeCreateBlueprintReq` | 是 | 保存当前布置为蓝图 |
+| `HomeDeleteBlueprintReq` | 是 | 删除自己的蓝图 |
+
+## 装备进阶
+
+[规则与示例](gear.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `WeaponPromoteReq` | 是 | 按等级和材料条件突破武器 |
+| `ReliquaryPromoteReq` | 是 | 按等级和材料条件突破饰品 |
+| `WeaponAwakenReq` | 是 | 消耗指定副本精炼武器，保护已装备或锁定物品 |
+| `ReliquaryUpgradeReq` | 是 | 升级饰品并校验材料 |
+| `ReliquaryDecomposeReq` | 是 | 拆解指定饰品并发放材料 |
+| `_SetReliquaryStarStateReq` | 是 | 标记或取消收藏饰品 |
+| `SaveAvatarReliquaryFilterReq` | 是 | 保存角色筛选条件 |
+| `SaveReliquaryWearCustomDataReq` | 是 | 保存配装预设 |
+| `DeleteReliquaryWearCustomDataReq` | 是 | 删除配装预设 |
+| `CalcWeaponUpgradeReturnItemsReq` | 否 | 计算单次升级多余的材料 |
+| `GetAvatarReliquaryFilterReq` | 否 | 获取角色筛选条件 |
+| `GetReliquaryWearCustomDataReq` | 否 | 获取已保存的配装预设 |
+
+## 周期挑战塔
+
+[规则与示例](tower.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `TowerAllDataReq` | 否 | 读取本周期楼层和个人进度 |
+| `TowerTeamSelectReq` | 是 | 选取楼层和本人角色组成挑战队伍 |
+| `TowerEnterLevelReq` | 是 | 开始下一关或重试未通过的关卡 |
+| `TowerBuffSelectReq` | 是 | 选择本关提供的增益 |
+| `TowerSurrenderReq` | 是 | 退出当次挑战 |
+| `TowerGetFloorStarRewardReq` | 是 | 按楼层达成情况领取本期奖励 |
+
 ## 已认证连接与进场
 
 以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。
@@ -147,7 +250,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 ## 数据约定与限制
 
-- 玩家身份只取自会话。查询本人资料或传送点时，UID 省略或为 0 代表本人。管理员授予物品、解锁传送点、记录任务或成就进度等操作均未开放为玩家数据包。
+- 玩家身份只取自会话。查询本人资料或传送点时，UID 省略或为 0 代表本人。管理员发放物品、强制解锁传送点、记录任务或成就进度等操作均未开放为玩家数据包。
 - 原生存档每种材料只保留一个堆叠，每种角色只保留一条记录。因此材料 GUID 使用物品编号，角色 GUID 使用角色编号。两者分别在自己的类别内查找。Protobuf JSON 中以十进制字符串表示 64 位 GUID，允许的编号范围为 1 至 2147483647。
 - 邮件操作、批量购买、材料丢弃及成就领取每次接受 1 至 32 个不同编号，按输入顺序处理。整批共用一个版本，任一项失败都会取消整批。邮箱仅支持普通邮件，不接受 `is_collected = true`。
 - `ShopGoods` 只有一个产出字段。二进制商店只列出单种产出的商品，多种产出的组合包可以通过 `GET /api/v1/catalog` 查询，再用 `POST /api/v1/actions` 的 `shop.buy` 购买。商店仅对限购商品记录购买次数。

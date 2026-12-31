@@ -201,6 +201,21 @@ bool Node::player_route(const Request& request, Response& response) {
         }
     } else if (request.method == "GET" && request.path == "/api/v1/player") {
         send_record(response, players_->get(authenticate(request).uid));
+    } else if (request.path == "/api/v1/dungeons" && request.method == "GET") {
+        const auto user = authenticate(request);
+        std::int64_t cursor = 0;
+        if (!request.params.empty()) {
+            if (request.params.size() != 1 || !request.has_param("after")) throw domain::Error("INVALID_CURSOR");
+            const auto value = request.get_param_value("after");
+            const auto end = value.data() + value.size();
+            const auto [position, ec] = std::from_chars(value.data(), end, cursor);
+            if (position != end || ec != std::errc{} || cursor < 0) throw domain::Error("INVALID_CURSOR");
+        }
+        success(response, rooms_->view(user.uid, cursor));
+    } else if (request.path == "/api/v1/dungeons" && request.method == "POST") {
+        const auto user = authenticate(request);
+        success(response, rooms_->execute(user.uid, input(request, 4096)));
+        ++counters_.mutations;
     } else if (request.method == "GET" && request.path == "/api/v1/social") {
         success(response, social_->view(authenticate(request).uid));
     } else if (request.method == "POST" && request.path == "/api/v1/social") {
@@ -257,7 +272,7 @@ void Node::handle(Role role, const Request& request, Response& response) {
             if (options_.registration) endpoints.push_back("/api/v1/register");
         }
         if (options_.has_game()) {
-            for (auto route : {"/api/v1/connect", "/api/v1/connect/snapshot", "/api/v1/player", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
+            for (auto route : {"/api/v1/connect", "/api/v1/connect/snapshot", "/api/v1/player", "/api/v1/dungeons", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
                                "/api/v1/actions/batch", "/api/v1/actions/preview", "/api/v1/packet",
                                "/api/v1/protocol"}) endpoints.push_back(route);
         }

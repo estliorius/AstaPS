@@ -115,6 +115,48 @@ void claim(Json& state, Json& entry, const Json& rules, std::int64_t now) {
     entry["claimedAt"] = now;
 }
 
+// Discovery is limited to the authoritative position of a matching scripted
+// scene. Legacy world locations and map marks are never a position source.
+void check_scene_access(const Json& state, const Json& rules, const std::string& key,
+                        const Json& point, bool discover, std::int64_t now) {
+    const auto& scripts = section(rules, "scenes");
+    if (!scripts.contains(key)) {
+        if (discover) throw Error("NO_ACTIVE_SCENE");
+        return;
+    }
+    const auto& script = scripts.at(key);
+    const auto& record = section(state, "scene");
+    const bool current = record.contains("sceneId") && positive(record.at("sceneId")) == identifier(key);
+    if (discover && !current) throw Error("NO_ACTIVE_SCENE");
+    if (script.value("gateOnly", false) && !current) throw Error("GATE_REQUIRED");
+    if (script.contains("requiresFlags")) {
+        const auto& flags = section(record, "flags");
+        for (const auto& id : script.at("requiresFlags")) {
+            const auto found = flags.find(std::to_string(positive(id)));
+            if (found == flags.end() || *found != true) throw Error("SCENE_LOCKED");
+        }
+    }
+    if (!discover) return;
+
+    if (!record.contains("lastAt") || !record.contains("position")) throw Error("INVALID_SCENE_STATE");
+    if (number(record.at("lastAt"), 0, 253402300799) > now) throw Error("CLOCK_ROLLBACK");
+    const auto& pos = record.at("position");
+    if (!pos.is_array() || pos.size() != 3) throw Error("INVALID_POSITION");
+    const auto radius = number(script.at("radius"), 1, 1'000'000);
+    double distance = 0, player_radius = 0, point_radius = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const double origin = number(script.at("spawn").at(i), -1'000'000, 1'000'000);
+        const double player = number(pos.at(i), -1'000'000, 1'000'000);
+        const double target = point.at("position").at(i).get<double>();
+        if (!std::isfinite(target)) throw Error("INVALID_POSITION");
+        distance += (target - player) * (target - player);
+        player_radius += (player - origin) * (player - origin);
+        point_radius += (target - origin) * (target - origin);
+    }
+    if (player_radius > radius * radius || point_radius > radius * radius) throw Error("OUTSIDE_SCENE");
+    if (distance > 4) throw Error("WAYPOINT_TOO_FAR");
+}
+
 void waypoint(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now) {
     arguments(args, {"sceneId", "pointId"});
     const auto scene_id = positive(args.at("sceneId"));
@@ -126,6 +168,8 @@ void waypoint(Json& state, std::string_view action, const Json& args, const Json
     const auto& points = scenes.at(scene_key).at("points");
     if (!points.contains(point_key)) throw Error("UNKNOWN_WAYPOINT");
     const auto& point = points.at(point_key);
+    if (action == "waypoint.discover" || action == "waypoint.teleport")
+        check_scene_access(state, rules, scene_key, point, action == "waypoint.discover", now);
 
     auto& world = records(state, "world");
     auto& visited = records(world, "scenes");
@@ -358,7 +402,8 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
                    action == "achievement.progress" || action == "avatar.grant"))
         throw Error("ADMIN_REQUIRED");
 
-    if (action == "waypoint.unlock" || action == "waypoint.teleport" || action == "waypoint.claim")
+    if (action == "waypoint.unlock" || action == "waypoint.discover" ||
+        action == "waypoint.teleport" || action == "waypoint.claim")
         waypoint(state, action, args, rules, now);
     else if (action == "quest.accept" || action == "quest.progress" || action == "quest.claim" ||
              action == "achievement.progress" || action == "achievement.claim")

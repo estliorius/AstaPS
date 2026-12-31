@@ -1,0 +1,292 @@
+#include <io/xiaohua/domain/stories.hpp>
+#include <io/xiaohua/domain/economy.hpp>
+#include <io/xiaohua/domain/rule_data.hpp>
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <vector>
+
+namespace io::xiaohua::domain::stories {
+namespace {
+
+using rule_data::fields;
+using rule_data::section;
+using Graph = std::map<std::int32_t, std::vector<std::int32_t>>;
+constexpr std::size_t max_stories = 1024;
+constexpr std::size_t max_active = 16;
+constexpr std::size_t max_stages = 128;
+constexpr std::size_t max_script_bytes = 64 * 1024;
+constexpr std::int64_t last_second = 253402300799;
+
+// For a finite DAG, every node is reachable from the start iff it is the
+// only source. Prerequisites may have multiple independent roots.
+void check_graph(const Graph& edges, std::int32_t start = 0) {
+    std::map<std::int32_t, std::size_t> incoming;
+    for (const auto& [id, targets] : edges) {
+        incoming.try_emplace(id, 0);
+        for (auto target : targets) {
+            if (!edges.contains(target)) throw Error(start ? "UNKNOWN_STORY_STAGE" : "INVALID_PREREQUISITES");
+            ++incoming[target];
+        }
+    }
+    std::vector<std::int32_t> ready;
+    for (const auto& [id, count] : incoming) {
+        if (count != 0) continue;
+        if (start && id != start) throw Error("UNREACHABLE_STORY_STAGE");
+        ready.push_back(id);
+    }
+    for (std::size_t i = 0; i < ready.size(); ++i) {
+        for (auto target : edges.at(ready[i])) {
+            if (--incoming.at(target) == 0) ready.push_back(target);
+        }
+    }
+    if (ready.size() != edges.size()) throw Error(start ? "CYCLIC_STORY" : "CYCLIC_PREREQUISITES");
+}
+
+// Entering a branch is irreversible. Even an optional branch would trap the
+// player if the required dungeon unlocks only after this story or a successor.
+void check_dungeon_gates(const Json& rules, const Graph& prerequisites) {
+    std::map<std::int32_t, std::set<std::int32_t>> gates;
+    const auto& dungeons = section(rules, "dungeons");
+    if (dungeons.empty()) return;
+    for (const auto& [story, script] : rules.at("stories").items()) {
+        for (const auto& stage : script.at("stages")) {
+            if (!stage.contains("signal") || stage.at("signal") != "dungeon.clear") continue;
+            const auto& dungeon = dungeons.at(std::to_string(positive(stage.at("id"))));
+            if (dungeon.contains("requiresStory"))
+                gates[positive(dungeon.at("requiresStory"))].insert(identifier(story));
+        }
+    }
+    for (const auto& [gate, waiting] : gates) {
+        std::vector<std::int32_t> pending{gate};
+        std::set<std::int32_t> seen;
+        while (!pending.empty()) {
+            const auto id = pending.back();
+            pending.pop_back();
+            if (!seen.insert(id).second) continue;
+            if (waiting.contains(id)) throw Error("CYCLIC_STORY_DUNGEON");
+            const auto it = prerequisites.find(id);
+            if (it == prerequisites.end()) throw Error("UNKNOWN_STORY");
+            pending.insert(pending.end(), it->second.begin(), it->second.end());
+        }
+    }
+}
+
+void check_stage(const Json& stage, std::vector<std::int32_t>& targets, const Json& rules,
+                 const SignalSources& sources) {
+    if (!stage.contains("type") || !stage.contains("text")) throw Error("MISSING_FIELD");
+    text(stage.at("text"), 1024);
+    const auto& type = stage.at("type");
+    if (type == "objective") {
+        fields(stage, {"type", "text", "signal", "id", "target", "next"}, {"retroactive"});
+        const auto signal = text(stage.at("signal"), 32);
+        if (!sources.known(signal)) throw Error("UNKNOWN_STORY_SIGNAL");
+        const auto id = positive(stage.at("id"));
+        if (!sources.contains(signal, id)) throw Error("UNKNOWN_STORY_SOURCE");
+        const auto target = positive(stage.at("target"));
+        if (sources.once(signal, id) && target != 1) throw Error("INVALID_STORY_TARGET");
+        if (stage.contains("retroactive") && !stage.at("retroactive").is_boolean())
+            throw Error("INVALID_STORY_HISTORY");
+        const bool historical = signal == "scene.enter" || signal == "scene.interact" || signal == "scene.flag";
+        if (stage.value("retroactive", false) && (target != 1 || !historical))
+            throw Error("INVALID_STORY_HISTORY");
+        targets.push_back(positive(stage.at("next")));
+    } else if (type == "dialogue") {
+        fields(stage, {"type", "text", "speaker", "choices"});
+        text(stage.at("speaker"), 64);
+        const auto& choices = section(stage, "choices");
+        if (choices.empty() || choices.size() > 16) throw Error("INVALID_STORY_CHOICES");
+        for (const auto& [id, choice] : choices.items()) {
+            identifier(id);
+            fields(choice, {"text", "next"});
+            text(choice.at("text"), 256);
+            targets.push_back(positive(choice.at("next")));
+        }
+    } else if (type == "ending") {
+        fields(stage, {"type", "text"}, {"rewards"});
+        economy::validate_bundle(section(stage, "rewards"), rules, true);
+    } else {
+        throw Error("INVALID_STORY_STAGE");
+    }
+}
+
+void start(Json& state, const std::string& key, const Json& rules, std::int64_t now) {
+    const auto& records = section(state, "stories");
+    if (records.contains(key)) return;
+    const auto& scripts = section(rules, "stories");
+    if (!scripts.contains(key)) throw Error("UNKNOWN_STORY");
+    const auto& script = scripts.at(key);
+    if (script.contains("requires")) {
+        for (const auto& id : script.at("requires")) {
+            const auto it = records.find(std::to_string(positive(id)));
+            if (it == records.end() || !it->contains("completedAt")) throw Error("PREREQUISITE_NOT_MET");
+        }
+    }
+    if (records.size() >= max_stories) throw Error("TOO_MANY_STORIES");
+    std::size_t active = 0;
+    for (const auto& record : records) {
+        if (!record.contains("completedAt") && ++active >= max_active) throw Error("TOO_MANY_ACTIVE_STORIES");
+    }
+    // A rule reload must never reinterpret a saved branch or alter its payout.
+    state["stories"][key] = {{"startedAt", now}, {"stageId", script.at("start")}, {"progress", 0},
+                             {"choices", Json::object()}, {"script", script}};
+}
+
+const Json& current_stage(const Json& record) {
+    const auto& stages = section(section(record, "script"), "stages");
+    if (!record.contains("stageId")) throw Error("INVALID_STORY_STATE");
+    const auto it = stages.find(std::to_string(positive(record.at("stageId"))));
+    if (it == stages.end()) throw Error("INVALID_STORY_STATE");
+    return *it;
+}
+
+void advance(Json& record, std::int32_t next, std::int64_t now) {
+    record["stageId"] = next;
+    record["progress"] = 0;
+    const auto& stage = current_stage(record);
+    if (stage.at("type") != "ending") return;
+    record["completedAt"] = now;
+    record["title"] = record.at("script").at("title");
+    record["ending"] = stage.at("text");
+    record["pendingRewards"] = section(stage, "rewards");
+    record.erase("script");
+}
+
+bool matches(const Signal& signal, const Json& stage) {
+    return signal.type == stage.at("signal").get_ref<const std::string&>() && signal.id == stage.at("id");
+}
+
+// Check durable scene facts only when the author explicitly enabled history.
+// Exclude this action's signals: a single interaction may also set flags.
+void check_history(const Json& state, Json& record, std::int64_t now, const Signals& emitted = {}) {
+    const auto& scene = section(state, "scene");
+    for (std::size_t i = 0; i < max_stages; ++i) {
+        if (record.contains("completedAt")) return;
+        const auto& stage = current_stage(record);
+        if (!stage.value("retroactive", false)) return;
+        if (std::any_of(emitted.begin(), emitted.end(), [&](const auto& s) { return matches(s, stage); })) return;
+        const auto& signal = stage.at("signal");
+        const auto key = std::to_string(positive(stage.at("id")));
+        if (signal == "scene.enter") {
+            if (!scene.contains("sceneId") || scene.at("sceneId") != stage.at("id")) return;
+        } else if (signal == "scene.interact") {
+            const auto& entity = section(section(scene, "entities"), key);
+            if (!entity.contains("usedAt") || number(entity.at("usedAt"), 0, last_second) == 0) return;
+        } else if (signal == "scene.flag") {
+            const auto& flags = section(scene, "flags");
+            if (!flags.contains(key) || flags.at(key) != true) return;
+        } else {
+            throw Error("INVALID_STORY_HISTORY");
+        }
+        advance(record, positive(stage.at("next")), now);
+    }
+    throw Error("INVALID_STORY_STATE");
+}
+
+void choose(Json& record, const Json& args, std::int64_t now) {
+    const auto stage_id = positive(args.at("stageId"));
+    const auto choice_id = positive(args.at("choiceId"));
+    if (record.contains("completedAt") || record.at("stageId") != stage_id) throw Error("STALE_STORY_STAGE");
+    const auto& stage = current_stage(record);
+    if (stage.at("type") != "dialogue") throw Error("NOT_STORY_DIALOGUE");
+    const auto& choices = stage.at("choices");
+    const auto choice = choices.find(std::to_string(choice_id));
+    if (choice == choices.end()) throw Error("UNKNOWN_STORY_CHOICE");
+    record.at("choices")[std::to_string(stage_id)] = choice_id;
+    advance(record, positive(choice->at("next")), now);
+}
+
+void claim(Json& state, Json& record, const Json& rules, std::int64_t now) {
+    if (record.contains("claimedAt")) throw Error("REWARD_ALREADY_CLAIMED");
+    if (!record.contains("completedAt") || !record.contains("pendingRewards")) throw Error("REWARD_NOT_READY");
+    economy::grant(state, record.at("pendingRewards"), rules);
+    record.erase("pendingRewards");
+    record["claimedAt"] = now;
+}
+
+} // namespace
+
+void validate(const Json& rules) {
+    if (!rules.is_object()) throw Error("INVALID_RULES");
+    const auto& scripts = section(rules, "stories");
+    if (scripts.size() > max_stories) throw Error("TOO_MANY_STORIES");
+    if (scripts.empty()) return;
+    const SignalSources sources(rules);
+    Graph prerequisites;
+    for (const auto& [id, script] : scripts.items()) {
+        auto& dependencies = prerequisites[identifier(id)];
+        fields(script, {"title", "start", "stages"}, {"requires"});
+        text(script.at("title"), 128);
+        if (script.contains("requires")) {
+            const auto& list = script.at("requires");
+            if (!list.is_array() || list.size() > 16) throw Error("INVALID_PREREQUISITES");
+            std::set<std::int32_t> unique;
+            for (const auto& item : list) {
+                const auto required = positive(item);
+                if (!unique.insert(required).second) throw Error("INVALID_PREREQUISITES");
+                dependencies.push_back(required);
+            }
+        }
+        const auto& stages = section(script, "stages");
+        if (stages.empty() || stages.size() > max_stages) throw Error("INVALID_STORY_STAGES");
+        Graph edges;
+        for (const auto& [key, stage] : stages.items()) check_stage(stage, edges[identifier(key)], rules, sources);
+        const auto first = positive(script.at("start"));
+        const auto it = stages.find(std::to_string(first));
+        if (it == stages.end() || it->at("type") == "ending") throw Error("INVALID_STORY_START");
+        check_graph(edges, first);
+        if (script.dump().size() > max_script_bytes) throw Error("STORY_TOO_LARGE");
+    }
+    check_graph(prerequisites);
+    check_dungeon_gates(rules, prerequisites);
+}
+
+Json catalog(const Json& rules) { return section(rules, "stories"); }
+
+bool apply(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now, bool) {
+    if (action != "story.start" && action != "story.choose" && action != "story.claim") return false;
+    if (now < 0 || now > last_second) throw Error("INVALID_TIME");
+    if (action == "story.choose") fields(args, {"storyId", "stageId", "choiceId"});
+    else fields(args, {"storyId"});
+    const auto key = std::to_string(positive(args.at("storyId")));
+    if (action == "story.start") start(state, key, rules, now);
+    if (!section(state, "stories").contains(key)) throw Error("STORY_NOT_STARTED");
+    auto& record = state.at("stories").at(key);
+    if (action == "story.claim") {
+        claim(state, record, rules, now);
+    } else {
+        if (action == "story.choose") choose(record, args, now);
+        check_history(state, record, now);
+    }
+    return true;
+}
+
+void after(Json& state, const Signals& signals, const Json&, std::int64_t now) {
+    if (signals.empty() || !state.contains("stories")) return;
+    if (now < 0 || now > last_second) throw Error("INVALID_TIME");
+    auto& records = state.at("stories");
+    if (!records.is_object()) throw Error("INVALID_STORY_STATE");
+    // Multiple signals from a single action can satisfy only the stage active
+    // before that action. Neither extra signals nor excess units carry over.
+    for (auto& record : records) {
+        if (record.contains("completedAt")) continue;
+        const auto& stage = current_stage(record);
+        if (stage.at("type") != "objective") continue;
+        const auto target = positive(stage.at("target"));
+        auto progress = number(record.at("progress"), 0, target - 1);
+        for (const auto& signal : signals) {
+            if (!matches(signal, stage)) continue;
+            if (signal.amount < 1) throw Error("INVALID_STORY_SIGNAL");
+            progress += signal.amount;
+            if (progress >= target) {
+                advance(record, positive(stage.at("next")), now);
+                check_history(state, record, now, signals);
+                break;
+            }
+            record["progress"] = progress;
+        }
+    }
+}
+
+} // namespace io::xiaohua::domain::stories

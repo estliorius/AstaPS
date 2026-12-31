@@ -1,0 +1,165 @@
+"""Drive two isolated Chromium sessions against a disposable local co-op server."""
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+import system
+
+
+def exercise(test, browser, guest_password):
+    origin = f"http://{system.HOST}:{test.web}"
+    failures = []
+
+    def local_only(route):
+        if urlsplit(route.request.url).netloc == urlsplit(origin).netloc:
+            route.continue_()
+        else:
+            failures.append("external request")
+            route.abort()
+
+    def click(page, name):
+        page.get_by_role("button", name=name, exact=True).click()
+        expect(page.locator('[aria-busy="true"]')).to_have_count(0)
+
+    def login(name, password, width):
+        page = browser.new_page(viewport={"width": width, "height": 840}, locale="zh-CN", service_workers="block")
+        page.set_default_timeout(10000)
+        page.on("pageerror", lambda error: failures.append(str(error)))
+        page.route("**/*", local_only)
+        page.goto(origin + "/console/")
+        page.locator("#username").fill(name)
+        page.locator("#password").fill(password)
+        click(page, "登录")
+        click(page, "副本")
+        return page
+
+    def check_page(page, label):
+        test.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+        if output := os.environ.get("ASTAPS_TEST_SNAPSHOTS"):
+            target = Path(output)
+            target.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=target / f"{label}.png", full_page=True, animations="disabled")
+
+    def join(page):
+        page.get_by_role("button", name=re.compile(r"^加入 #\d+$")).click()
+        expect(page.locator("#room-status")).to_be_visible()
+
+    host = login(test.account["username"], test.password, 1366)
+    guest = login("guest", guest_password, 320)
+    click(host, "创建房间")
+    click(guest, "同步大厅")
+    expect(guest.get_by_role("button", name=re.compile("^加入 #"))).to_have_count(0)
+    host.get_by_label("邀请玩家 UID").fill("7002")
+    click(host, "发出邀请")
+    click(host, "撤回邀请 7002")
+    click(guest, "同步大厅")
+    expect(guest.get_by_role("button", name=re.compile("^加入 #"))).to_have_count(0)
+    host.get_by_label("邀请玩家 UID").fill("7002")
+    click(host, "发出邀请")
+    click(guest, "同步大厅")
+    expect(guest.locator("#content")).to_contain_text("收到邀请")
+    join(guest)
+
+    # The guest joined after the host last fetched the room. No automatic replay.
+    draft = "先打 <b>锡翼</b>"
+    host.get_by_label("输入队伍消息").fill(draft)
+    click(host, "发送消息")
+    expect(host.locator("#notice")).to_contain_text("房间已变化")
+    expect(host.get_by_label("输入队伍消息")).to_have_value(draft)
+    expect(host.locator(".chat-entry")).to_have_count(0)
+    click(host, "发送消息")
+    click(guest, "同步房间")
+    expect(guest.locator(".chat-entry p")).to_have_text(draft)
+    expect(guest.locator(".chat-entry b")).to_have_count(0)
+    check_page(guest, "dungeon-lobby-mobile")
+    click(guest, "准备就绪")
+    click(host, "同步房间")
+    expect(host.get_by_role("button", name="开始副本")).to_be_disabled()
+    click(host, "准备就绪")
+    click(host, "开始副本")
+    expect(host.locator("#room-fight")).to_contain_text("轮到你行动")
+    click(host, "选择目标 2 · 锡翼")
+    check_page(host, "dungeon-fight")
+    click(host, "火花 强化攻击 · 灼烧")
+    expect(host.locator("#room-fight")).to_contain_text("等待 UID 7002")
+    expect(host.locator("#skill-basic")).to_have_count(0)
+
+    # Both players picked avatar 7. Each user has a separate set of cooldowns.
+    click(guest, "同步房间")
+    check_page(guest, "dungeon-fight-mobile")
+    click(guest, "火花 强化攻击 · 灼烧")
+    expect(guest.locator("#room-fight")).to_contain_text("第 2 / 2 波")
+    for page, skill in [(host, "普攻 单体攻击"), (guest, "普攻 单体攻击"),
+                        (host, "火花 强化攻击 · 灼烧"), (guest, "普攻 单体攻击")]:
+        click(page, "同步回合")
+        expect(page.locator("#room-fight")).to_contain_text("轮到你行动")
+        click(page, skill)
+    click(host, "同步回合")
+    for page, uid in [(host, "7001"), (guest, "7002")]:
+        expect(page.locator("#room-status")).to_contain_text("副本通关")
+        record = test.cli("player", "show", uid)
+        test.assertEqual(record["state"]["dungeons"]["1"]["clears"], 1)
+        expect(page.locator("#revision")).to_have_text("存档 v" + str(record["version"]))
+        if uid == "7001":
+            test.assertEqual(record["state"]["inventory"]["110"], 1)
+        else:
+            # The guest's full stack must not delay the host's grant.
+            test.assertEqual(record["state"]["dungeons"]["1"]["pendingRewards"], {"101": 3, "110": 1})
+            test.cli("take", uid, "110", "2147483647")
+            click(page, "刷新")
+            click(page, "补领 #1")
+            expect(page.locator("#content")).not_to_contain_text("待领通关奖励")
+            test.assertEqual(test.cli("player", "show", uid)["state"]["inventory"], {"101": 3, "110": 1})
+
+    click(host, "重新集结")
+    host.once("dialog", lambda dialog: dialog.accept())
+    click(host, "移出 7002")
+    click(guest, "同步房间")
+    expect(guest.locator("#room-status")).to_have_count(0)
+    click(host, "离开房间")
+    host.get_by_label("房间可见性", exact=True).select_option("public")
+    click(host, "创建房间")
+    click(guest, "同步大厅")
+    click(guest, "快速匹配（公开）")
+    expect(guest.locator("#room-status")).to_contain_text("公开")
+    click(host, "同步房间")
+    click(host, "离开房间")
+    click(guest, "同步房间")
+    expect(guest.locator("#content")).to_contain_text("房主 7002")
+    click(guest, "离开房间")
+    for page in [host, guest]:
+        click(page, "退出登录")
+        expect(page.locator("#content")).to_be_empty()
+        test.assertEqual(page.evaluate("[localStorage.length, sessionStorage.length, document.cookie]"), [0, 0, ""])
+        page.close()
+    test.assertFalse(failures, failures)
+
+
+def main():
+    test = system.Native()
+    try:
+        test.setUp()
+        test.seed_demo()
+        password = secrets.token_hex(16)
+        test.cli("account", "create", "guest", "7002", stdin=password)
+        test.cli("player", "apply", "7002", "avatar.grant", stdin='{"avatarId":7}')
+        test.cli("give", "7002", "110", "2147483647")
+        with test.running(), sync_playwright() as pw:
+            executable = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
+            browser = pw.chromium.launch(executable_path=executable, headless=True)
+            try:
+                exercise(test, browser, password)
+            finally:
+                browser.close()
+    finally:
+        test.doCleanups()
+    print("Verified private and public lobbies, invitations, stale versions, chat, turns, shared loot and host transfer.")
+
+
+if __name__ == "__main__":
+    main()

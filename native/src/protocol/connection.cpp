@@ -150,8 +150,9 @@ Connections::Json Connections::begin(Access session, const Json& options, Clock:
     if (it != links.end()) {
         auto& old = it->second;
         previous = old.scene_token;
-        reconnect = old.owner == owner;
-        if (reconnect && !restart && now - old.seen < idle) {
+        // Expiry has the same meaning before and after the periodic purge.
+        reconnect = old.owner == owner && now - old.seen < idle;
+        if (reconnect && !restart) {
             if (old.edition != edition || old.region != region) throw Error("CONNECTION_IN_USE");
             old.seen = now;
             return old.info();

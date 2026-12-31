@@ -14,7 +14,7 @@ docker compose -f compose.native.yaml exec astaps astaps account create local-te
 
 ![AstaPS 玩家中心示例账号](native/docs/screenshots/player-center.png)
 
-默认只在本机开放端口。使用自有客户端时，请阅读[认证和协议清单](native/docs/packets.md)。原生版能编解码 2,199 个命令，已实现 [80 种请求处理器](native/docs/coverage.md)。**尚不支持原版 OS/CN 客户端直连**，未移植完整战斗、场景脚本和 Java 插件。请保留旧库备份，先在独立目录进行[迁移预演](native/docs/migration.md)。
+默认只在本机开放端口。使用自有客户端时，请阅读[认证和协议清单](native/docs/packets.md)。原生版能编解码 2,199 个命令，每种请求的实际支持情况见[移植对照表](native/docs/coverage.md)。支持[本服分区和进场](native/docs/connections.md)、[回合战斗](native/docs/combat.md)、[场景脚本](native/docs/scenes.md)、[分支剧情](native/docs/stories.md)和[多人副本](native/docs/dungeons.md)。**尚不支持原版 OS/CN 客户端直连**。原生玩法使用自定义规则，无法直接运行旧服脚本或 Java 插件。请保留旧库备份，先在独立目录进行[迁移预演](native/docs/migration.md)。
 
 <details>
 <summary>展开 Java 21 参考版本的原始说明和功能清单</summary>

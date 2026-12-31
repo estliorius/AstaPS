@@ -1,0 +1,27 @@
+{
+  "seasons": {
+    "1": {
+      "title": "灯港值勤簿",
+      "startsAt": 1,
+      "endsAt": 4102444800,
+      "scoreLimit": 100,
+      "weeklyCap": 60,
+      "tasks": {
+        "1": {"title": "报到", "signal": "daily.claim", "id": 1, "target": 1, "reset": "daily", "points": 10},
+        "2": {"title": "添置灯芯", "signal": "shop.buy", "id": 11, "target": 2, "reset": "daily", "points": 10},
+        "3": {"title": "晨间演练", "signal": "combat.win", "id": 1, "target": 2, "reset": "weekly", "points": 25},
+        "4": {"title": "首轮巡检", "signal": "dungeon.clear", "id": 1, "target": 1, "reset": "never", "points": 30}
+      },
+      "tiers": {
+        "1": {"points": 10, "plans": {"1": {"101": 2}, "2": {"102": 1}}},
+        "2": {"points": 30, "plans": {"1": {"103": 2}, "2": {"104": 1}}},
+        "3": {"points": 60, "plans": {"1": {"105": 2}, "2": {"108": 2}}},
+        "4": {"points": 100, "plans": {"1": {"109": 2}, "2": {"110": 2}}}
+      },
+      "milestones": {
+        "1": {"points": 10, "rewards": {"101": 1}},
+        "2": {"points": 20, "rewards": {"102": 1}}
+      }
+    }
+  }
+}

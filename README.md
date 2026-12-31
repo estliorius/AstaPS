@@ -14,7 +14,7 @@ Open the [player center](http://127.0.0.1:8088/console/) after creating an accou
 
 ![Player center with sample data](native/docs/screenshots/player-center.png)
 
-The default deployment publishes ports only on localhost. For a custom client, see the [packet reference](native/docs/packets.md). The registry handles serialization for 2,199 commands. The server implements [80 request handlers](native/docs/coverage.md). **Stock OS/CN clients cannot connect directly.** Full combat, scene scripts and Java plugins remain in the Java version. Back up the original database and [preview the supported migration](native/docs/migration.md) before changing servers.
+The default deployment publishes ports only on localhost. For a custom client, see the [packet reference](native/docs/packets.md). The registry handles serialization for 2,199 commands. Consult the [handler coverage report](native/docs/coverage.md) for implemented operations. The native server provides [authenticated region selection](native/docs/connections.md), [turn-based battles](native/docs/combat.md), [scripted scenes](native/docs/scenes.md), [branching quests](native/docs/stories.md) and [cooperative dungeons](native/docs/dungeons.md). **Stock OS/CN clients cannot connect directly.** These modes have independent rules and cannot execute legacy game scripts or Java plugins. Back up the original database and [preview the supported migration](native/docs/migration.md) before changing servers.
 
 <details>
 <summary>Java 21 reference implementation and original feature documentation</summary>

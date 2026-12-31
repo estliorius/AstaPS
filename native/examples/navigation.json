@@ -1,0 +1,10 @@
+{
+  "navigation": {
+    "startMinute": 360,
+    "secondsPerMinute": 2,
+    "maxAdvanceMinutes": 2880,
+    "allowPause": true,
+    "sunrise": 360,
+    "sunset": 1080
+  }
+}

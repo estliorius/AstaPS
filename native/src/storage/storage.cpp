@@ -1,6 +1,7 @@
 #include "io/xiaohua/storage/storage.hpp"
 #include <io/xiaohua/storage/location.hpp>
 #include <io/xiaohua/support/json.hpp>
+#include "sqlite.hpp"
 #include <thread>
 
 #include <openssl/crypto.h>
@@ -29,103 +30,12 @@ namespace io::xiaohua::storage {
 namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
-using Database = std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)>;
+using namespace internal;
 
 constexpr int application_id = 0x41535441; // ASTA
 constexpr int schema_version = 1;
 constexpr std::size_t max_player_bytes = 16 * 1024 * 1024;
 constexpr int max_player_depth = 128;
-
-void check(sqlite3* db, int result) {
-    if (result != SQLITE_OK) {
-        throw std::runtime_error(std::string("SQLite: ") + (db ? sqlite3_errmsg(db) : sqlite3_errstr(result)));
-    }
-}
-
-void execute(sqlite3* db, const char* sql) {
-    check(db, sqlite3_exec(db, sql, nullptr, nullptr, nullptr));
-}
-
-class Statement {
-    sqlite3* db_;
-    sqlite3_stmt* stmt_ = nullptr;
-
-public:
-    Statement(sqlite3* db, const char* sql) : db_(db) {
-        check(db, sqlite3_prepare_v2(db_, sql, -1, &stmt_, nullptr));
-    }
-    ~Statement() { sqlite3_finalize(stmt_); }
-    Statement(const Statement&) = delete;
-    Statement& operator=(const Statement&) = delete;
-
-    void bind(int index, std::int64_t value) { check(db_, sqlite3_bind_int64(stmt_, index, value)); }
-
-    void bind(int index, std::string_view value) {
-        check(db_, sqlite3_bind_text64(stmt_, index, value.data(), value.size(), SQLITE_TRANSIENT, SQLITE_UTF8));
-    }
-
-    template<std::size_t N>
-    void bind(int index, const std::array<unsigned char, N>& bytes) {
-        check(db_, sqlite3_bind_blob(stmt_, index, bytes.data(), static_cast<int>(N), SQLITE_TRANSIENT));
-    }
-
-    bool row() {
-        int rc = sqlite3_step(stmt_);
-        if (rc == SQLITE_ROW) return true;
-        if (rc == SQLITE_DONE) return false;
-        check(db_, rc);
-        return false;
-    }
-
-    void run() {
-        if (row()) throw std::runtime_error("Unexpected SQLite result row");
-    }
-
-    std::int64_t integer(int index) const { return sqlite3_column_int64(stmt_, index); }
-
-    std::string text(int index, std::size_t limit = std::string::npos) const {
-        const auto* data = reinterpret_cast<const char*>(sqlite3_column_text(stmt_, index));
-        if (!data) throw std::runtime_error("Missing SQLite text value");
-        const auto size = static_cast<std::size_t>(sqlite3_column_bytes(stmt_, index));
-        if (size > limit) throw std::runtime_error("Oversized SQLite text value");
-        return {data, size};
-    }
-
-    template<std::size_t N>
-    void read(int index, std::array<unsigned char, N>& bytes) const {
-        const auto* data = static_cast<const unsigned char*>(sqlite3_column_blob(stmt_, index));
-        if (!data || sqlite3_column_bytes(stmt_, index) != static_cast<int>(N)) {
-            throw std::runtime_error("Invalid credential record");
-        }
-        std::copy_n(data, N, bytes.data());
-    }
-
-    Account account() const {
-        return {integer(0), static_cast<std::int32_t>(integer(1)), text(2), integer(3) != 0};
-    }
-};
-
-std::int64_t scalar(sqlite3* db, const char* sql) {
-    Statement query(db, sql);
-    if (!query.row()) throw std::runtime_error("Missing SQLite result row");
-    return query.integer(0);
-}
-
-class Transaction {
-    sqlite3* db_;
-
-public:
-    explicit Transaction(sqlite3* db) : db_(db) { execute(db_, "BEGIN IMMEDIATE"); }
-    Transaction(const Transaction&) = delete;
-    Transaction& operator=(const Transaction&) = delete;
-    ~Transaction() {
-        if (db_) sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
-    }
-    void commit() {
-        execute(db_, "COMMIT");
-        db_ = nullptr;
-    }
-};
 
 void validate_path(const fs::path& file) {
     if (file.empty() || file.native().find(fs::path::value_type{}) != fs::path::string_type::npos ||
@@ -288,6 +198,7 @@ bool check_integrity(sqlite3* db) {
             LEFT JOIN social_messages m USING(lo,hi) LIMIT 0
         )");
     }
+    if (!internal::verify_rooms(db)) return false;
     Statement records(db, "SELECT state FROM players");
     while (records.row()) (void)parse_player(records.text(0, max_player_bytes));
     Statement check_rows(db, "PRAGMA quick_check(1)");
@@ -410,29 +321,23 @@ bool password_pending(sqlite3* db, std::int32_t uid) {
 }
 } // namespace
 
-struct Repository::Impl {
-    Database handle{nullptr, sqlite3_close_v2};
-    std::mutex mutex;
-    bool has_pending_flag = false;
-
-    Impl(const fs::path& path, Open mode) {
-        if (path == ":memory:" && mode == Open::existing) throw std::invalid_argument("Missing database");
-        const bool fresh = path == ":memory:" || prepare_file(path, false, mode == Open::create_if_missing);
-        handle = open_database(path);
-        // Peer nodes can open the exclusively created file just before its first
-        // transaction commits. Wait only on the uninitialized header; never write it.
-        if (!fresh && mode == Open::create_if_missing) {
-            for (int attempt = 0; attempt < 40 && scalar(handle.get(), "PRAGMA application_id") == 0; ++attempt) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+Repository::Impl::Impl(const fs::path& path, Open mode) {
+    if (path == ":memory:" && mode == Open::existing) throw std::invalid_argument("Missing database");
+    const bool fresh = path == ":memory:" || prepare_file(path, false, mode == Open::create_if_missing);
+    handle = open_database(path);
+    // Peer nodes can open the exclusively created file just before its first
+    // transaction commits. Wait only on the uninitialized header; never write it.
+    if (!fresh && mode == Open::create_if_missing) {
+        for (int attempt = 0; attempt < 40 && scalar(handle.get(), "PRAGMA application_id") == 0; ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        migrate(handle.get(), fresh);
-        // Earlier v1 files have normal password verifiers on every account.
-        // Keep opening them read/write without altering the operator's schema.
-        has_pending_flag = scalar(handle.get(),
-            "SELECT count(*) FROM pragma_table_info('accounts') WHERE name='password_pending'") == 1;
     }
-};
+    migrate(handle.get(), fresh);
+    // Earlier v1 files have normal password verifiers on every account.
+    // Keep opening them read/write without altering the operator's schema.
+    has_pending_flag = scalar(handle.get(),
+        "SELECT count(*) FROM pragma_table_info('accounts') WHERE name='password_pending'") == 1;
+}
 
 Repository::Repository(const fs::path& path) : Repository(path, Open::create_if_missing) {}
 Repository::Repository(const fs::path& path, Open mode) : impl_(std::make_unique<Impl>(path, mode)) {}
@@ -692,9 +597,7 @@ std::optional<Player> Repository::load_player(std::int32_t uid) const {
     return Player{uid, version, parse_player(serialized)};
 }
 
-Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, Json state) {
-    if (expected_version < 0 || expected_version == std::numeric_limits<std::int64_t>::max())
-        throw std::invalid_argument("Invalid player version");
+std::string internal::encode_player(const Json& state) {
     if (!state.is_object()) throw std::invalid_argument("Player state must be a JSON object");
     validate_state(state);
     std::string serialized;
@@ -704,12 +607,11 @@ Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, 
         throw std::invalid_argument("Invalid UTF-8 in player state");
     }
     if (serialized.size() > max_player_bytes) throw std::invalid_argument("Player record exceeds 16 MiB");
+    return serialized;
+}
 
-    Player result{uid, expected_version + 1, std::move(state)};
-    std::lock_guard lock(impl_->mutex);
-    auto* db = impl_->handle.get();
-    Transaction tx(db);
-    if (!by_uid(db, uid)) throw std::out_of_range("Unknown account UID");
+void internal::write_player(sqlite3* db, std::int32_t uid, std::int64_t expected_version, std::string_view serialized) {
+    if (expected_version < 0 || expected_version == INT64_MAX) throw std::invalid_argument("Invalid player version");
     if (expected_version == 0) {
         Statement insert(db, "INSERT INTO players(uid,version,state) VALUES(?,1,?) ON CONFLICT(uid) DO NOTHING");
         insert.bind(1, uid);
@@ -723,6 +625,18 @@ Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, 
         update.run();
     }
     if (!sqlite3_changes(db)) throw Conflict("Stale player version");
+}
+
+Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, Json state) {
+    if (expected_version < 0 || expected_version == std::numeric_limits<std::int64_t>::max())
+        throw std::invalid_argument("Invalid player version");
+    const auto serialized = internal::encode_player(state);
+    Player result{uid, expected_version + 1, std::move(state)};
+    std::lock_guard lock(impl_->mutex);
+    auto* db = impl_->handle.get();
+    Transaction tx(db);
+    if (!by_uid(db, uid)) throw std::out_of_range("Unknown account UID");
+    internal::write_player(db, uid, expected_version, serialized);
     tx.commit();
     return result;
 }

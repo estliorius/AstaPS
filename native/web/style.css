@@ -79,7 +79,7 @@ label input {font-weight: 400; font-size: 1rem}
 #workspace {display: grid; grid-template-columns: 236px minmax(0,1fr); min-height: 100vh}
 aside {
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column;
-  background: #103a39; color: #c6e1db; padding: 2.4rem 1.3rem 1.4rem;
+  background: #103a39; color: #c6e1db; padding: 2.4rem 1.3rem 1.4rem; overflow-y: auto;
 }
 aside .brand {margin: 0 .85rem 3.35rem}
 nav {display: flex; flex-direction: column; gap: .42rem}
@@ -134,12 +134,141 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
 .messages .self {justify-self: end; background: var(--soft)}
 #notice {position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%); max-width: min(92vw,560px); width: max-content; background: #173e39; color: white; padding: .83rem 1.4rem; border-radius: 10px; box-shadow: 0 9px 25px #071b182e; overflow-wrap: anywhere; z-index: 3}
 #notice.error {background: #943b29}
+#notice {pointer-events: none}
+
+/* Adventure */
+.story {
+  display: grid; gap: .75rem; justify-items: start; grid-template-columns: minmax(0,1fr);
+  isolation: isolate; position: relative; overflow: hidden; padding-right: 32%;
+  background: linear-gradient(110deg,#103a39,#245d53); color: white; border: none;
+}
+.story > .icon {
+  position: absolute; right: 0; bottom: 0; width: 39%; height: auto; aspect-ratio: 340 / 180;
+  stroke: none; fill: initial; z-index: -1; pointer-events: none;
+  mask-image: linear-gradient(to right,transparent,#000 38%);
+}
+.story > * {max-width: 100%}
+.story h2 {font-size: .95rem; margin: 0; color: #c3e4d8; letter-spacing: .07em}
+.story .tag {color: #e0fae8; border: 1px solid #9de2d647; background: #ffffff0c; overflow-wrap: anywhere}
+.story select {
+  color-scheme: dark; background-color: #ffffff0d; color: white; border-color: #c2e7dc4d;
+  width: auto; max-width: 100%; font-size: 1.22rem; font-weight: 650; padding: .3rem .6rem;
+}
+.story select option {color: var(--ink); background: white}
+.story p,.story small {color: #e7f7ef}
+.story button,.journey-view button {white-space: normal; overflow-wrap: anywhere; max-width: 100%}
+.story button {color: #244539; background: var(--gold); padding-inline: 1.15rem}
+.story button:hover {background: #ffebbf}
+.story:focus,.journey-view:focus {outline: none}
+.journey-switch {
+  display: flex; width: fit-content; max-width: 100%; background: #e1ece6; border-radius: 12px; padding: 4px;
+}
+.journey-switch button {background: none; color: #48645e; font-size: .98rem}
+.journey-switch button:hover {color: var(--teal)}
+.journey-switch [aria-pressed=true] {background: white; color: var(--pine); box-shadow: 0 1px 6px #103a3916}
+.journey-view {scroll-margin: .9rem; font-variant-numeric: tabular-nums}
+.journey-view label,.journey-view select {min-width: 0; max-width: 100%}
+.scene-heading,.scene-clock,.wave {display: flex; flex-wrap: wrap; align-items: center; gap: .7rem}
+.scene-heading {margin-bottom: 1.2rem}
+.scene-heading h2 {margin: 0}
+.scene-heading select {flex: 1; max-width: 24rem; min-width: min(100%,12rem)}
+.map-layout {display: grid; grid-template-columns: minmax(0,1.75fr) minmax(14.5rem,1fr); gap: 1.5rem; align-items: center}
+.map-actions,.wave-list {display: grid; grid-template-columns: minmax(0,1fr); gap: .85rem}
+.map-actions .tag {justify-self: start}
+.chart {
+  display: block; width: 100%; height: auto; border: 1px solid #c5e0d4; border-radius: 14px;
+  background: radial-gradient(circle,#b2d7c5 .85px,transparent .9px) 0 0/16px 16px,#e6f4ed;
+}
+.chart .shoal {fill: #cee8d6}
+.chart .shore,.chart .ripple {fill: none; stroke: #a7cfb8; stroke-width: 1.5}
+.chart .route {stroke: #478575; stroke-dasharray: 5 6; stroke-width: 3}
+.chart .pin {cursor: pointer; outline: none; color: var(--teal)}
+.pin circle {stroke: #71ac97; stroke-width: 2.5; fill: white}
+.pin[aria-pressed=true] {color: white}
+.pin[aria-pressed=true] circle {fill: var(--teal); stroke: var(--pine)}
+.pin-icon {stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round}
+.pin text {font-size: 19px; font-weight: 650; fill: var(--pine); stroke: #e6f4ed; stroke-width: 5; paint-order: stroke}
+.chart .pin:is(:focus-visible,:hover) circle {stroke: #b36c28; stroke-width: 5}
+.chart circle.location {fill: #edac58; stroke: white; stroke-width: 4}
+.legend {justify-content: space-between; margin-top: .55rem}
+.legend small:first-child::before {content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #e7a252; margin-right: .5rem}
+.scene-clock {background: #f1f8f3; border-radius: 12px; padding: .7rem .9rem; margin-top: 1rem}
+.scene-clock p {flex: 1; min-width: 9rem; color: var(--ink)}
+.formations,.battle-setup,.skill-bar {display: grid; gap: 1rem; grid-template-columns: repeat(2,minmax(0,1fr))}
+.formation,.unit-info,.battle-command {display: grid; gap: .55rem; align-content: start; grid-template-columns: minmax(0,1fr)}
+.formation {--tone: var(--teal); --tint: #eef8f3}
+.formation.enemies {--tone: #b95435; --tint: #fff5ef}
+.formation h3 {color: var(--tone)}
+.formation .unit {border: 1px solid var(--line); background: white; text-align: left; color: var(--ink); border-radius: 11px; padding: .75rem}
+.unit[aria-pressed=true],.unit:enabled:hover,.formation .unit.current {border-color: var(--tone); background: var(--tint); box-shadow: inset 0 0 0 1px var(--tone)}
+.unit:disabled {opacity: .65}
+.unit-info {width: 100%; gap: .25rem; font-weight: 400}
+.unit-info .split {gap: .3rem; flex-wrap: wrap}
+.unit-hp {color: var(--tone); font-size: .86rem}
+.unit-info progress {width: 100%; height: .68rem; accent-color: var(--tone); margin: 0}
+.skill-bar {grid-template-columns: repeat(4,minmax(0,1fr)); gap: .55rem}
+.skill-bar button {flex-direction: column; padding: .85rem .3rem; gap: .25rem}
+.skill-bar small {font-weight: 400; color: inherit}
+.battle-result {background: #f3f8f4; padding: 1rem; border-radius: 12px}
+.battle-result h3 {margin-bottom: .45rem}
+.battle-result details {margin-top: .5rem}
+.battle-log {font-size: .92rem; max-height: 14rem; overflow: auto}
+.battle-log summary {cursor: pointer; color: var(--teal); font-weight: 600}
+.battle-log p {padding: .3rem .1rem}
+.battle-log p + p {border-top: 1px solid var(--line)}
+.wave-list {gap: .6rem}
+.wave p {flex: 1}
+.room-status,.room-picker {display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between}
+.room-status:focus {outline: none}
+.room-status h3 {font-size: 1.3rem}
+.room-status p {font-size: .92rem; margin-top: .33rem}
+.room-picker {align-items: end}
+.room-picker label {flex: 1; min-width: min(11rem,100%)}
+.room-picker select {max-width: 24rem}
+.dungeon-preview {background: #eff7f1; align-content: center; border-radius: 12px; padding: 1.3rem; display: grid; gap: .5rem}
+.dungeon-preview .tools {color: var(--teal); margin-bottom: .2rem}
+.dungeon-preview h3 {font-size: 1.1rem}
+.dungeon-preview p {color: #385f56}
+.room-status .tools,.room-status > :first-child {min-width: 0; max-width: 100%}
+.lobby-controls {border-top: 1px solid var(--line); padding-top: 1rem}
+.chat-entry {display: grid; gap: .15rem; justify-items: start}
+.chat-entry.self {justify-items: end; background: transparent}
+.chat-entry.self p {color: var(--pine); background: var(--soft)}
+.chat-entry small {font-size: .8rem}
+#room-fight .split {flex-wrap: wrap}
+#room-fight:focus {outline: none}
+#room-fight > .split .tag {white-space: nowrap}
+.panel:has(> .battle-log) > button {margin-top: .85rem}
+.journey-switch {flex-wrap: wrap}
+.axis-fields {display: grid; gap: .65rem; grid-template-columns: repeat(3,minmax(0,1fr))}
+.route-planner {border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 1.2rem}
+.route-planner summary {font-weight: 600; color: var(--teal); cursor: pointer}
+.route-planner > .stack {margin-top: 1rem}
+.time-face,.season-stats {
+  display: grid; align-content: center; gap: .5rem; padding: 1.4rem; border-radius: 15px;
+  background: radial-gradient(circle at 83% 30%,#ffe3ad 0 1.9rem,transparent 2rem),linear-gradient(145deg,#def4eb,#eff7e9);
+}
+.time-face.night,.season-stats {background: linear-gradient(145deg,#184d46,#20665c); color: white}
+.time-face.night p,.time-face.night small,.season-stats p,.season-stats small {color: #d0e9df}
+.time-face strong {font-size: 2.6rem; letter-spacing: -.04em}
+.season-stats progress {height: .8rem; width: 100%; accent-color: var(--gold)}
+.season-stats h3 {font-size: 1.3rem; margin-bottom: .4rem}
+.garden-layout {display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); gap: 1.5rem; align-items: center}
+.garden {width: 100%; max-width: 440px; margin: auto; border-spacing: 2px; table-layout: fixed; border-radius: 12px; padding: 5px; background: #d4e9db}
+.garden td {padding: 0}
+.garden button {width: 100%; min-height: 0; aspect-ratio: 1; display: block; padding: 0; max-height: 5rem; font-size: .8rem; border: 0; border-radius: 4px; background: #edf7f0}
+.garden tr:nth-child(even) td:nth-child(odd) button:not(.occupied),.garden tr:nth-child(odd) td:nth-child(even) button:not(.occupied) {background: #e4f2e8}
+.garden button.occupied {background: var(--teal); color: white}
+.garden button[aria-pressed=true],.garden button:hover {box-shadow: inset 0 0 0 2px #ae652a}
+.garden button:focus-visible {outline-offset: 0}
+.panel :is(select,input,label) {max-width: 100%; min-width: 0}
+.panel .tools :is(select,input) {min-width: min(105px,100%)}
 @media(max-width:920px) {
   #workspace {grid-template-columns: 1fr}
   aside {height: auto; padding: 1rem; display: grid; grid-template-columns: 1fr auto; gap: .85rem; z-index: 2; position: relative; min-width: 0}
   aside .brand {margin: 0 .25rem; font-size: 1.3rem}
-  nav {grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: .35rem}
-  nav button {padding: .62rem .2rem; flex-direction: column; font-size: .84rem; gap: .36rem}
+  nav {grid-column: 1 / -1; grid-row: 2; flex-direction: row; gap: .2rem}
+  nav button {flex: 1; min-width: 0; padding: .62rem 0; flex-direction: column; font-size: .84rem; gap: .36rem}
   .exit {display: flex; border: none; align-items: center; padding: 0; margin: 0}
   .exit button {font-size: .9rem}
   .desk {padding-top: 1.6rem}
@@ -165,5 +294,25 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
   .stats button {display: flex; align-items: start; flex-direction: column; padding: .85rem}
   .stats small {font-size: .79rem}
   #who {display: none}
+  .map-layout,.battle-setup {grid-template-columns: minmax(0,1fr); gap: 1rem}
+  .garden-layout {grid-template-columns: minmax(0,1fr)}
+  .story {padding-right: 1.15rem}
+  .story > .icon {width: 12.5rem; top: -.5rem; right: -.8rem; opacity: .8; mask-image: linear-gradient(to bottom,black 50%,transparent)}
+  .story select {max-width: 66%; background-color: #1b514a}
+  .story p,.story .tools {isolation: isolate}
+  .story .tools:first-of-type {max-width: 68%}
+  .journey-switch {width: 100%}
+  .journey-switch button {flex: 1; padding-inline: .35rem; font-size: .9rem}
+  .formations {gap: .5rem}
+  .formation .unit {padding: .6rem}
+  .skill-bar {grid-template-columns: repeat(2,minmax(0,1fr))}
+}
+@media(max-width:500px) {
+  nav {display: grid; grid-template-columns: repeat(5,minmax(0,1fr))}
+  nav button {padding: .44rem 0}
+  .journey-switch {display: grid; grid-template-columns: repeat(2,minmax(0,1fr))}
+  .journey-switch .icon {display: none}
+  .axis-fields input {padding-inline: .5rem}
+  .garden {padding: 2px}
 }
 [aria-busy="true"] :is(button,input,select) {pointer-events:none;cursor:progress}

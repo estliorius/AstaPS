@@ -9,6 +9,15 @@
 #include <io/xiaohua/domain/expeditions.hpp>
 #include <io/xiaohua/domain/training.hpp>
 
+#include <io/xiaohua/domain/scenes.hpp>
+#include <io/xiaohua/domain/stories.hpp>
+#include <io/xiaohua/domain/combat.hpp>
+#include <io/xiaohua/domain/dungeons.hpp>
+#include <io/xiaohua/domain/navigation.hpp>
+#include <io/xiaohua/domain/seasons.hpp>
+#include <io/xiaohua/domain/housing.hpp>
+#include <io/xiaohua/domain/gear.hpp>
+#include <io/xiaohua/domain/tower.hpp>
 #include <chrono>
 
 namespace io::xiaohua::domain {
@@ -33,12 +42,38 @@ std::int64_t timestamp() {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+// Convert successful legacy actions into the same trusted inputs used by
+// the scene interpreter. No generic "progress" endpoint can forge a signal.
+void progress(Json& state, std::string_view action, const Json& args, const Json& rules,
+              std::int64_t now, Signals& signals) {
+    if (action == "shop.buy" || action == "craft" || action == "item.use")
+        signals.push_back({std::string(action), positive(args.at("id")), positive(args.value("count", Json(1)))});
+    else if (action == "daily.claim") signals.push_back({"daily.claim", 1});
+    else if (action == "quest.claim") signals.push_back({"quest.claim", positive(args.at("questId"))});
+    else if (action == "achievement.claim")
+        signals.push_back({"achievement.claim", positive(args.at("achievementId"))});
+    else if (action == "waypoint.teleport") signals.push_back({"waypoint.teleport", positive(args.at("pointId"))});
+
+    const auto original = signals.size();
+    for (std::size_t i = 0; i < original; ++i) {
+        if (signals[i].type == "combat.win" || signals[i].type == "dungeon.clear") {
+            // The interpreter may append a flag event and reallocate the array.
+            const auto trigger = signals[i];
+            scenes::react(state, trigger, rules, now, signals);
+        }
+    }
+    if (!signals.empty()) {
+        stories::after(state, signals, rules, now);
+        seasons::after(state, signals, rules, now);
+    }
+}
 } // namespace
 
 Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
     for (const auto& [key, value] : data_.items()) {
         if (key != "economy" && key != "world" && key != "production" && key != "events" &&
-            key != "equipment" && key != "progression" && key != "expeditions" && key != "training")
+            key != "equipment" && key != "progression" && key != "expeditions" && key != "training" &&
+            key != "scenes" && key != "combat" && key != "stories" && key != "navigation" && key != "seasons" && key != "housing" && key != "gear" && key != "tower" && key != "dungeons")
             throw Error("UNKNOWN_RULE_SECTION");
     }
     economy::validate(data_);
@@ -48,13 +83,32 @@ Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
     equipment::validate(data_);
     progression::validate(data_);
     training::validate(data_);
+    combat::validate(data_);
+    scenes::validate(data_);
+    dungeons::validate(data_);
+    stories::validate(data_);
+    tower::validate(data_);
+    gear::validate(data_);
+    housing::validate(data_);
+    seasons::validate(data_);
+    navigation::validate(data_);
 }
 
 void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
     if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
+    Signals signals;
     if (!profile::apply(state, action, args, admin) && !economy::apply(state, action, args, data_, now, admin)
         && !markers::apply(state, action, args)
         && !world::apply(state, action, args, data_, now, admin)
+        && !scenes::apply(state, action, args, data_, now, admin, signals)
+        && !combat::apply(state, action, args, data_, now, admin, signals)
+        && !stories::apply(state, action, args, data_, now, admin)
+        && !navigation::apply(state, action, args, data_, now, admin)
+        && !seasons::apply(state, action, args, data_, now, admin)
+        && !housing::apply(state, action, args, data_, now, admin)
+        && !gear::apply(state, action, args, data_, now, admin)
+        && !tower::apply(state, action, args, data_, now, admin, signals)
+        && !dungeons::apply(state, action, args, data_)
         && !production::apply(state, action, args, data_, now, admin)
         && !expeditions::apply(state, action, args, data_, now)
         && !equipment::apply(state, action, args, data_, now, admin)
@@ -62,12 +116,29 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
         && !progression::apply(state, action, args, data_, now, admin)) {
         throw Error("UNKNOWN_ACTION");
     }
-    if (!admin) events_.after(state, action, args, data_, now);
+    if (!admin) {
+        events_.after(state, action, args, data_, now);
+        progress(state, action, args, data_, now, signals);
+    }
+}
+
+void Rules::clear_dungeon(Json& state, std::int32_t id, const Json& definition, std::int64_t room_id,
+                          std::int64_t attempt, std::int32_t turns, std::int64_t now) const {
+    dungeons::settle(state, id, definition, room_id, attempt, turns, data_, now);
+    Signals signals{{"dungeon.clear", id}};
+    progress(state, {}, Json::object(), data_, now, signals);
 }
 
 Json Rules::catalog() const {
     return {{"economy", economy::catalog(data_)}, {"world", world::catalog(data_)},
             {"expeditions", expeditions::catalog(data_)},
+            {"navigation", navigation::catalog(data_)},
+            {"seasons", seasons::catalog(data_)},
+            {"housing", housing::catalog(data_)},
+            {"gear", gear::catalog(data_)},
+            {"tower", tower::catalog(data_)},
+            {"combat", combat::catalog(data_)}, {"scenes", scenes::catalog(data_)},
+            {"stories", stories::catalog(data_)}, {"dungeons", dungeons::catalog(data_)},
             {"production", production::catalog(data_)}, {"equipment", equipment::catalog(data_)},
             {"progression", progression::catalog(data_)}, {"training", training::catalog(data_)}};
 }
