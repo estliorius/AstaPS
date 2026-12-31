@@ -325,10 +325,86 @@ void advisor_test() {
     state["equipment"]["items"]["3"]["avatarId"] = 8U;
     try { (void)commands::verify_worn(wear, state); check(false); } catch (const Failure&) {}
 }
+void gallery_test() {
+    using namespace client::detail;
+    const auto review = commands::parse({"gallery.review"});
+    const auto share = commands::parse({"gallery.publish", "2", "confirm"});
+    check(!review.write && share.write && share.confirm_slot == 2 && share.args == Json{{"visible", true}});
+    const auto state = Json::parse(R"({"housing":{"mode":"view"},"gallery":{"slots":{"2":{
+        "templateId":981,"avatarId":7,"pieces":[9801,9802],"name":"private",
+        "card":{"scheduleId":931,"itemId":9301,"note":"private"}}},
+        "activeSlot":2,"pictureId":8,"sequence":2}})");
+    const auto result = commands::gallery_result(review, state);
+    check(result.at("canPublish") == true && result.at("draft").at("pictureId") == 8 &&
+          result.dump().find("private") == std::string::npos);
+    const auto layout = commands::parse({"visit.layout", "77", "9007199254740991"});
+    check(!layout.write);
+    auto data = Json::parse(R"({"visitId":9007199254740991,"ownerUid":77,"placements":["private"]})");
+    check(commands::visit_result(layout, data) == Json{{"exhibit", nullptr}});
+    data["exhibit"] = result.at("draft");
+    data["exhibit"]["card"]["note"] = "private";
+    data["exhibit"]["nickname"] = "private";
+    data = Json::parse(data.dump());
+    check(commands::visit_result(layout, data) == Json{{"exhibit", result.at("draft")}});
+    auto reject = [&](const char* key, const Json& value) {
+        auto changed = data;
+        changed[Json::json_pointer(key)] = value;
+        try { (void)commands::visit_result(layout, changed); check(false); }
+        catch (const Failure&) {}
+    };
+    reject("/ownerUid", 78U);
+    reject("/visitId", 77U);
+    reject("/exhibit/slotId", 5U);
+    reject("/exhibit/pieces/1", 9801U);
+    reject("/exhibit/card/itemId", "private");
+    reject("/exhibit/pictureId", 0U);
+    auto pending = Json::parse(R"({"incoming":[{"uid":78,"visitId":42,"status":"pending",
+        "expiresAt":300,"message":"private"}],"visitors":[]})");
+    const auto list = commands::parse({"visit.list"});
+    check(commands::visit_result(list, pending).dump().find("private") == std::string::npos);
+    pending["incoming"][0]["status"] = "visiting";
+    try { (void)commands::visit_result(list, pending); check(false); } catch (const Failure&) {}
+}
+void beacons_test() {
+    using namespace client::detail;
+    const auto start = commands::parse({"beacons.start", "971", "1", "practice"});
+    const auto active = Json::parse(R"({"name":"private","version":1,"courseId":971,"runId":2,"window":3,
+        "passHits":2,"points":[{"offset":2,"direction":"north","name":"private"},{"offset":7,"direction":"west"},
+        {"offset":13,"direction":"east"}],"startedAt":40,"endsAt":56,"index":1,"sequence":1,
+        "practice":true,"hits":0,"score":0,"streak":0,"bestStreak":0,"rewards":{"109":1}})");
+    Json data{{"beacons", {{"active", active}}}};
+    auto& current = data["beacons"]["active"];
+    const auto projection = commands::beacons_result(start, data);
+    check(projection.at("active").at("points").size() == 3);
+    check(!projection.at("active").contains("rewards") && !projection.at("active").contains("name"));
+    check(projection.dump().find(":\"private\"") == std::string::npos);
+    const auto catalog = commands::beacons_list({{"beacons", {{"courses", {{"971", active}}}, {"dailyLimit", 5U}}}});
+    check(catalog.at("courses").at("971").at("window") == 3 && !catalog.at("courses").at("971").contains("name"));
+    auto reject = [&](const char* key, const Json& value) {
+        current = active;
+        current[Json::json_pointer(key)] = value;
+        try { (void)commands::beacons_result(start, data); check(false); } catch (const Failure&) {}
+    };
+    reject("/endsAt", 57U);
+    reject("/points/1/offset", 3U);
+    reject("/points/1/direction", "private");
+    reject("/courseId", 972U);
+    reject("/score", 100U);
+    reject("/practice", false);
+    current = active;
+    current.update({{"index", 3U}, {"sequence", 2U}, {"hits", 1U}, {"streak", 1U}, {"bestStreak", 1U}, {"score", 110U}});
+    const auto tap = commands::parse({"beacons.tap", "2", "2", "1", "west"});
+    check(commands::beacons_result(tap, data).at("active").at("score") == 110);
+    data["beacons"]["last"] = current;
+    data["beacons"].erase("active");
+    data["beacons"]["last"].update({{"index", 4U}, {"passed", false}, {"isNewRecord", false}, {"reason", "settled"}});
+    auto result = commands::beacons_result(commands::parse({"beacons.settle", "2"}), data);
+    check(result.at("last").at("passed") == false && !result.contains("active"));
+}
 } // namespace
 
 int main() {
-    try { test(); map_test(); raid_test(); collection_test(); lights_test(); advisor_test(); }
+    try { test(); map_test(); raid_test(); collection_test(); lights_test(); advisor_test(); gallery_test(); beacons_test(); }
     catch (const client::detail::Failure& e) { std::cerr << e.code << '\n'; return 1; }
     catch (const client::detail::Rejected& e) { std::cerr << e.code << '\n'; return 1; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

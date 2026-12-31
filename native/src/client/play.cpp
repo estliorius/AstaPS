@@ -372,6 +372,17 @@ struct Packets {
                                    "WRONG_SCENE", "FACILITY_OCCUPIED", "WATER_ACTIVE", "RESONANCE_UNCHANGED",
                                    "NOT_IN_ACTIVE_TEAM", "FIELD_PARTY_SIZE", "NO_FIELD_PARTY", "SWITCH_COOLDOWN",
                                    "ALREADY_ON_FIELD", "NOT_IN_FIELD_PARTY", "MEMBER_DEFEATED", "ATTUNEMENT_REQUIRED",
+                                   "BEACON_ACTIVE", "BEACON_DIRECTION", "BEACON_EARLY", "BEACON_FINISHED",
+                                   "BEACON_INACTIVE", "BEACON_INDEX", "BEACON_LIMIT", "BEACON_LOCKED", "BEACON_NO_REWARD",
+                                   "BEACON_PATTERN", "BEACON_RUNNING", "BEACON_SEQUENCE", "BEACON_STALE", "BEACON_UNKNOWN",
+                                   "BEACON_UNCHANGED", "BEACONS_DISABLED",
+                                   "GALLERY_UNKNOWN_CARD", "GALLERY_UNKNOWN_TEMPLATE", "GALLERY_INVALID_PIECES",
+                                   "GALLERY_UNKNOWN_PIECE", "GALLERY_PIECE_LOCKED", "GALLERY_DUPLICATE_SLOT",
+                                   "GALLERY_SLOT_USED", "GALLERY_SLOT_EMPTY", "GALLERY_CLOSED", "GALLERY_NO_AVATAR",
+                                   "GALLERY_CARD_LOCKED", "GALLERY_STALE", "GALLERY_UNCHANGED", "GALLERY_DISABLED",
+                                   "HOUSING_DISABLED", "HOME_EDIT_ACTIVE", "HOME_REQUIRED", "HOME_CLOSED", "NOT_FRIENDS",
+                                   "VISIT_OFFLINE", "VISIT_UNAVAILABLE", "INVALID_HOME_LAYOUT", "VISIT_CHANGED",
+                                   "VISIT_CAPACITY", "VISIT_IN_PROGRESS", "NO_VISIT_REQUEST", "INVALID_VISIT_DECISION",
                                    "ADVISOR_STALE", "ADVISOR_UNCHANGED", "ADVISOR_LIMIT", "NO_RECOMMENDATION",
                                    "UNKNOWN_EQUIPMENT_TYPE", "EQUIPMENT_SLOT_CHANGED",
                                    "SCULPTURE_DISABLED", "SCULPTURE_LOCKED", "SCULPTURE_LAYER", "SCULPTURE_SITE",
@@ -403,6 +414,7 @@ struct Packets {
 
 void Console::run(const Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
                   std::int64_t revision, const Post& post, const ReadView& read_view, const AdvisorRead& advisor,
+                  const VisitRequest& visit,
                   const RoomRequest& request_room,
                   const std::function<void()>& check_connection, const Reconnect& reconnect,
                   Json& report) const {
@@ -440,14 +452,18 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
             event["command"] = cmd.name;
             // One explicit confirmation for the last reviewed plan only.
             // Any write, resync or reconnection requires another review.
-            if (cmd.name == "advisor.wear") {
-                const auto pending = std::exchange(offer, Json{});
+            Json pending;
+            if (cmd.name == "advisor.wear" || cmd.name == "gallery.publish") {
+                pending = std::exchange(offer, Json{});
                 if (disconnected) throw Rejected{"RECONNECT_REQUIRED"};
                 if (stale) throw Rejected{"SYNC_REQUIRED"};
-                if (pending.is_null() || pending.at("version") != revision || pending.at("args") != cmd.args)
-                    throw Rejected{"ADVISOR_REVIEW_REQUIRED"};
+                const bool publish = cmd.name == "gallery.publish";
+                if (pending.is_null() || pending.at("version") != revision || pending.at("command") != cmd.name ||
+                    (publish ? pending.at("draft").at("slotId") != cmd.confirm_slot : pending.at("args") != cmd.args))
+                    throw Rejected{publish ? "GALLERY_REVIEW_REQUIRED" : "ADVISOR_REVIEW_REQUIRED"};
             }
-            if (cmd.write || cmd.name == "advisor" || cmd.name == "sync" || cmd.name == "reconnect") offer = nullptr;
+            if (cmd.write || cmd.name == "advisor" || cmd.name == "gallery.review" || cmd.name == "sync" ||
+                cmd.name == "reconnect") offer = nullptr;
             if (cmd.name != "reconnect") {
                 if (disconnected) throw Rejected{"RECONNECT_REQUIRED"};
                 if (stale && cmd.write) throw Rejected{"SYNC_REQUIRED"};
@@ -477,11 +493,23 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
             } else if (cmd.name.starts_with("room.")) {
                 rooms.execute(cmd, request_room, uid, event, stale);
                 event["selfUid"] = uid;
+            } else if (cmd.name == "beacons.status") {
+                event["beacons"] = commands::beacons_result(cmd, commands::read_player(uid, revision, read_view));
+            } else if (cmd.name == "beacons.list") {
+                event["beacons"] = commands::beacons_list(commands::read_catalog(read_view));
+            } else if (cmd.name.starts_with("visit.")) {
+                event["visit"] = commands::visit_result(cmd, visit(cmd.operation, cmd.args));
+            } else if (cmd.name == "gallery.review") {
+                const auto view = commands::gallery_result(cmd, commands::read_player(uid, revision, read_view));
+                if (!stale && view.at("canPublish") == true)
+                    offer = {{"version", revision}, {"command", "gallery.publish"}, {"draft", view.at("draft")}};
+                event["gallery"] = view;
             } else if (cmd.name == "advisor") {
                 event["advice"] = commands::advice_view(cmd, uid, revision, advisor);
                 const auto& plan = event.at("advice");
                 if (!stale && plan.at("canWear") == true)
-                    offer = {{"version", revision}, {"args", {{"avatarId", plan.at("avatarId")}, {"ids", plan.at("ids")}}}};
+                    offer = {{"version", revision}, {"command", "advisor.wear"},
+                             {"args", {{"avatarId", plan.at("avatarId")}, {"ids", plan.at("ids")}}}};
             } else if (cmd.name == "battle") {
                 auto state = commands::read_player(uid, revision, read_view);
                 if (!state.contains("combat") || !state.at("combat").contains("active"))
@@ -511,7 +539,12 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
                     event.update(commands::collection_result(cmd, data.at("state")));
                 else if (cmd.name.starts_with("fireworks.") || cmd.name.starts_with("sculpture."))
                     event.update(commands::lights_result(cmd, data.at("state")));
-                else if (cmd.name == "advisor.wear")
+                else if (cmd.name.starts_with("beacons."))
+                    event["beacons"] = commands::beacons_result(cmd, data.at("state"));
+                else if (cmd.name.starts_with("gallery.") || cmd.name == "home.enter") {
+                    event["gallery"] = commands::gallery_result(cmd, data.at("state"));
+                    if (cmd.name == "gallery.publish") require(event.at("gallery").at("exhibit") == pending.at("draft"));
+                } else if (cmd.name == "advisor.wear")
                     event["worn"] = commands::verify_worn(cmd, data.at("state"));
                 else project_state(event, data.at("state"), cmd);
                 revision = *reply.revision;

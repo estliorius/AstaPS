@@ -1,4 +1,6 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/beacons.hpp>
+#include <io/xiaohua/domain/gallery.hpp>
 #include <io/xiaohua/domain/advisor.hpp>
 #include <io/xiaohua/domain/sculpture.hpp>
 #include <io/xiaohua/domain/fireworks.hpp>
@@ -91,6 +93,8 @@ constexpr Section sections[] = {
     {"draws", draws::validate, draws::catalog},
     {"fireworks", fireworks::validate, fireworks::catalog},
     {"sculpture", sculpture::validate, sculpture::catalog},
+    {"gallery", gallery::validate, gallery::catalog},
+    {"beacons", beacons::validate, beacons::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -139,6 +143,7 @@ constexpr Route routes[] = {
     {"advisor", apply<advisor::apply>},
     {"avatar", avatar_action},
     {"bargains", emit<bargains::apply>},
+    {"beacons", emit<beacons::apply>},
     {"challenge", apply<challenge::apply>},
     {"civic", apply<civic::apply>},
     {"clock", apply<navigation::apply>},
@@ -157,6 +162,7 @@ constexpr Route routes[] = {
     {"field", emit<field::apply>},
     {"fireworks", emit<fireworks::apply>},
     {"forge", apply<production::apply>},
+    {"gallery", apply<gallery::apply>},
     {"gear", apply<gear::apply>},
     {"hazards", emit<hazards::apply>},
     {"home", apply<housing::apply>},

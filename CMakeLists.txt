@@ -224,6 +224,10 @@ astaps_module(sculpture native/src/domain/sculpture.cpp)
 target_link_libraries(astaps_sculpture PUBLIC io::xiaohua::economy io::xiaohua::signals io::xiaohua::devices io::xiaohua::transit)
 astaps_module(advisor native/src/domain/advisor.cpp)
 target_link_libraries(astaps_advisor PUBLIC io::xiaohua::combat io::xiaohua::equipment io::xiaohua::training)
+astaps_module(gallery native/src/domain/gallery.cpp)
+target_link_libraries(astaps_gallery PUBLIC io::xiaohua::draws)
+astaps_module(beacons native/src/domain/beacons.cpp)
+target_link_libraries(astaps_beacons PUBLIC io::xiaohua::economy io::xiaohua::signals)
 astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
     native/src/domain/dungeons.cpp native/src/domain/raid.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
@@ -256,6 +260,8 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::fireworks
             io::xiaohua::sculpture
             io::xiaohua::advisor
+            io::xiaohua::gallery
+            io::xiaohua::beacons
             io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
@@ -283,7 +289,7 @@ if(WIN32)
 endif()
 astaps_module(social native/src/social/service.cpp native/src/social/visits.cpp)
 target_link_libraries(astaps_social PUBLIC nlohmann_json::nlohmann_json PRIVATE SQLite::SQLite3
-    Threads::Threads io::xiaohua::profile io::xiaohua::support)
+    Threads::Threads io::xiaohua::profile io::xiaohua::support io::xiaohua::gallery)
 
 astaps_module(server native/src/server/application.cpp native/src/server/status.cpp native/src/server/routes.cpp)
 target_link_libraries(astaps_server PUBLIC io::xiaohua::settings io::xiaohua::protocol io::xiaohua::players)
@@ -331,6 +337,8 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/fireworks.cpp
     native/src/protocol/sculpture.cpp
     native/src/protocol/advisor.cpp
+    native/src/protocol/gallery.cpp
+    native/src/protocol/beacons.cpp
     native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
@@ -343,6 +351,8 @@ astaps_module(client native/src/client/session.cpp native/src/client/play.cpp
     native/src/client/play_collect.cpp)
 target_sources(astaps_client PRIVATE native/src/client/play_lights.cpp)
 target_sources(astaps_client PRIVATE native/src/client/play_advisor.cpp)
+target_sources(astaps_client PRIVATE native/src/client/play_gallery.cpp)
+target_sources(astaps_client PRIVATE native/src/client/play_beacons.cpp)
 target_link_libraries(astaps_client PUBLIC io::xiaohua::protocol
     PRIVATE io::xiaohua::kcp io::xiaohua::support io::xiaohua::transport)
 astaps_module(operator native/src/cli/join.cpp native/src/cli/operator.cpp native/src/cli/protocol.cpp)
@@ -427,6 +437,10 @@ astaps_suite(sculpture io::xiaohua::sculpture)
 astaps_suite(sculpture_packets io::xiaohua::dispatcher)
 astaps_suite(advisor io::xiaohua::advisor)
 astaps_suite(advisor_packets io::xiaohua::dispatcher)
+astaps_suite(gallery io::xiaohua::gallery)
+astaps_suite(gallery_packets io::xiaohua::dispatcher)
+astaps_suite(beacons io::xiaohua::beacons)
+astaps_suite(beacons_packets io::xiaohua::dispatcher)
 astaps_suite(areas io::xiaohua::dispatcher)
 astaps_suite(investigation_packets io::xiaohua::dispatcher)
 astaps_suite(coop io::xiaohua::dispatcher)

@@ -234,6 +234,10 @@ Json collection_result(const Command& cmd, const Json& state) {
     return {{"exchange", std::move(result)}};
 }
 
+Json read_catalog(const ReadView& read) {
+    return read_data(read(ViewKind::catalog));
+}
+
 Json read_player(std::uint32_t uid, std::int64_t revision, const ReadView& read) {
     const auto reply = read(ViewKind::player);
     auto player = read_data(reply);
@@ -254,7 +258,7 @@ Json collection_view(const Command& cmd, std::uint32_t uid, std::int64_t revisio
                 throw Rejected{"DRAW_ALBUM_EMPTY"};
             return {{"draws", album(state.at("draws"), id)}};
         }
-        const auto catalog = read_data(read(ViewKind::catalog));
+        const auto catalog = read_catalog(read);
         if (!catalog.contains("exchange") || catalog.at("exchange").empty()) throw Rejected{"EXCHANGE_DISABLED"};
         return {{"exchange", goods_page(state, catalog.at("exchange"), cmd.args.at("after").get<Num>())}};
     } catch (const Failure& error) {

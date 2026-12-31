@@ -132,6 +132,40 @@ story.deliver 3 1 101 2 102 1
 claim 3
 ```
 
+### 无声航标训练
+
+`beacons.list` 显示本服课目和版本，`beacons.status` 显示当前场次、上次结果、待领取课目、私人槽位和版本。两项查询都不会提交方向。操作规则详见[航标反应训练](beacons.md)。
+
+1. 用 `beacons.start 971 1 practice` 开始练习。正式记分时把 `practice` 换成 `ranked`。静态课目的正式场次在开始时消耗当日机会，取消也不退还。
+2. 查看返回的场次号 `runId`、服务端起始秒 `startedAt`、窗口长度 `window` 和各点相对秒数 `offset`。在命中窗口内手动输入 `beacons.tap 场次号 点位号 输入序号 方向`，方向限 `north`、`east`、`south`、`west`。例如第一场练习在起始后第 2 至 4 秒可输入 `beacons.tap 1 1 1 north`。时间、命中和得分由服务端判定。
+3. 断线后先 `reconnect`，按提示同步，再查 `beacons.status`。计时不会暂停。若有错过的窗口，点位号从 `index` 起跳过已过期的点，输入序号仍用 `sequence`。所有点完成或时间到后用 `beacons.settle 1` 结算，也可用 `beacons.cancel 1` 放弃。首次正式通过课目 971 后用 `beacons.claim 971` 领奖。将示例场次号 1 替换为自己的 `runId`。
+
+私人练习示例为 `beacons.save 1 0 3 2 2 north 7 west 13 east`。依次填槽号、当前槽版本、窗口秒数、通过所需命中数和三至十二组偏移秒数与方向。客户端按槽号生成固定名称。空白新槽初始版本为 0。若返回课目号 900001、版本 1，可输入 `beacons.start 900001 1 practice`。用 `beacons.delete 1 1` 删除该版本，删除后槽版本仍会递增。改写和删除会重置该私人课目的成绩。
+
+### 手作展厅与家园访问
+
+用本服演示账号依次输入以下命令。进入家园和布置展厅不会打开访问权限。
+
+```text
+home.enter
+gallery.create 1 981
+gallery.avatar 7
+gallery.picture 8
+gallery.outfit 7 1 9806 9802 9801
+gallery.review
+```
+
+先检查 `gallery.draft` 中即将展示的编号。只有 `gallery.canPublish=true` 且愿意向已获家园访问授权的好友展示时，才输入 `gallery.publish 1 confirm`。其中 1 是预览中的展厅号。确认只用一次，换厅、写入、重新预览、同步或重连后需再次查看。个人版本冲突时先 `sync`，再 `gallery.review`。已展出的内容见 `gallery.exhibit`，用 `gallery.hide` 一步撤下。**退出编辑用的 `gallery.leave` 会保留展品。**
+
+- 用 `gallery.enter 1` 回到已有展厅。`gallery.template 1 982` 更换当前厅的模板。`gallery.avatar 8` 更换角色并清空穿戴，`gallery.picture 0` 移除画像。
+- 穿戴命令按角色号、展厅返回的 `sequence` 和一至四个配件号输入。若下一序号是 2，输入 `gallery.outfit 7 2 clear` 可取下全部配件。已拥有本地收藏卡时可用 `gallery.card 931 9301` 摆放，或 `gallery.card clear` 收起。修改布置或换厅会撤下原展品。
+
+访问沿用[家园访客](visits.md)的好友关系、开放策略、登录状态、屏蔽规则和授权时限。请事先自行在网页中配置。命令行不会修改策略、添加好友或自动申请。两人分别登录本服客户端，保持各自会话在线。
+
+1. 访客主动输入 `visit.request 7001`。若需审批，房主用 `visit.list` 查 `incoming`。假设访客为 7002，访问号为 12，输入 `visit.respond 7002 12 accept` 批准或以 `reject` 拒绝。
+2. 访客用 `visit.list` 确认 `outgoing.status` 为 `visiting` 后输入 `visit.layout 7001 12`。输出仅含本次展品的数字编号，未展出时 `exhibit` 为 `null`。
+3. 访客可输入 `visit.leave 7001 12` 撤回或离开。房主可用 `visit.kick 7002 12` 结束这次访问。示例中的 UID 和访问号请替换为各自查看到的值。重新登录后旧授权失效。
+
 ### 装备顾问
 
 使用 `advisor 7` 查看角色 7 的当前属性 `current`、整套装备的预计属性 `projected`、差值 `delta` 和各槽位变化 `changes`。技能和天赋建议会显示自己的材料成本、条件和可提升数值。查询不会自动换装或消耗材料，详见[装备顾问](advisor.md)。

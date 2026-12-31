@@ -1,0 +1,18 @@
+{
+  "gallery": {
+    "slotCount": 3,
+    "templates": {
+      "981": {"name": "沿岸木廊", "sceneId": 9811},
+      "982": {"name": "灯匠阁楼", "sceneId": 9812},
+      "983": {"name": "船坞天台", "sceneId": 9813}
+    },
+    "pieces": {
+      "9801": {"name": "灰蓝围裙", "slot": 1},
+      "9802": {"name": "铜扣短披", "slot": 2},
+      "9803": {"name": "浮标背带", "slot": 1, "card": {"scheduleId": 931, "itemId": 9301}},
+      "9804": {"name": "小艇袖章", "slot": 3, "card": {"scheduleId": 931, "itemId": 9302}},
+      "9805": {"name": "潮纹帽", "slot": 4, "card": {"scheduleId": 931, "itemId": 9303}},
+      "9806": {"name": "帆布帽", "slot": 4}
+    }
+  }
+}

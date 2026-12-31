@@ -1,6 +1,7 @@
 #include "visits.hpp"
 #include "sqlite.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
+#include <io/xiaohua/domain/gallery.hpp>
 #include <io/xiaohua/support/json.hpp>
 #include <chrono>
 
@@ -87,7 +88,8 @@ void ready(sqlite3* db, Uid host) {
 // shared. Never copy a private player or housing object into the response.
 Json layout(sqlite3* db, Uid guest, Uid host, std::int64_t id, std::int64_t now) {
     Statement q(db, R"(
-        SELECT json_object('placements',json_extract(p.state,'$.housing.placements')),
+        SELECT json_object('placements',json_extract(p.state,'$.housing.placements'),
+                           'exhibit',json_extract(p.state,'$.gallery.exhibit')),
                json_extract(p.state,'$.housing.comfort'),
                coalesce(json_extract(p.state,'$.estates.moduleId'),0),min(l.until_at,l.host_until,l.guest_until)
         FROM social_home_live l JOIN players p ON p.uid=l.host
@@ -105,8 +107,11 @@ Json layout(sqlite3* db, Uid guest, Uid host, std::int64_t id, std::int64_t now)
         placements.push_back({{"furnitureId", positive(item.at("furnitureId"))}, {"rotation", rot},
                               {"x", number(item.at("x"), 0, 127)}, {"z", number(item.at("z"), 0, 127)}});
     }
-    return {{"ownerUid", host}, {"visitId", id}, {"comfort", number(q.integer(1), 0, 1280000)},
-            {"moduleId", number(q.integer(2))}, {"placements", std::move(placements)}, {"expiresAt", q.integer(3)}};
+    Json result{{"ownerUid", host}, {"visitId", id}, {"comfort", number(q.integer(1), 0, 1280000)},
+                {"moduleId", number(q.integer(2))}, {"placements", std::move(placements)}, {"expiresAt", q.integer(3)}};
+    const auto& exhibit = projected.at("exhibit");
+    if (!exhibit.is_null()) result["exhibit"] = domain::gallery::exhibit(exhibit);
+    return result;
 }
 
 Json access(sqlite3* db, Uid host) {

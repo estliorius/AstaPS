@@ -184,7 +184,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     const auto& scene = scenes.at(id);
     fields(scene, {"name", "spawn", "radius", "maxStep", "entities"},
            {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear", "onFieldClear",
-            "onReaction", "onCoop", "onRaid", "onDeal", "onDevice", "onArrive", "onSculpture", "onFireworks", "obstacles", "navVersion"});
+            "onReaction", "onCoop", "onRaid", "onDeal", "onDevice", "onArrive", "onCourse", "onSculpture", "onFireworks", "obstacles", "navVersion"});
     text(scene.at("name"), 64);
     const collision::Obstacles obstacles(scene);
     obstacles.require_free(scene.at("spawn"));

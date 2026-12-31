@@ -371,6 +371,7 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
   .skill-bar {grid-template-columns: repeat(2,minmax(0,1fr))}
 }
 @media(max-width:500px) {
+  .scene-heading select {order: 3; flex-basis: 100%}
   nav {display: grid; grid-template-columns: repeat(5,minmax(0,1fr))}
   nav button {padding: .44rem 0}
   .journey-switch {display: grid; grid-template-columns: repeat(2,minmax(0,1fr))}

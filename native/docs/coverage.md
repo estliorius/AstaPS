@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **324** 个请求处理器，其中 300 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **340** 个请求处理器，其中 315 个与旧版同名，25 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（300）
+## 原生版已注册同名处理器（315）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -16,10 +16,15 @@
 | `_AvatarChangeTraceEffectReq` | 22468 | `HandlerAvatarChangeTraceEffectReq` | `_AvatarChangeTraceEffectRsp` |
 | `_AvatarChangeWeaponSkinReq` | 28641 | `HandlerAvatarChangeWeaponSkinReq` | `_AvatarChangeWeaponSkinRsp` |
 | `_BattlePassSetRewardPlanReq` | 26653 | `HandlerBattlePassSetRewardPlanReq70` | `_BattlePassSetRewardPlanRsp` |
+| `_BeyondCreateHallReq` | 28259 | `HandlerBeyondCreateHallReq` | `_BeyondCreateHallRsp` |
+| `_BeyondDoGachaReq` | 23518 | `HandlerBeyondDoGachaReq` | `_BeyondDoGachaRsp` |
 | `_DungeonQuickOpenReq` | 23052 | `HandlerDungeonQuickOpenReq` | `_DungeonQuickOpenRsp` |
 | `_EnterMapLayerReq` | 23148 | `HandlerEnterMapLayerReq` | `EnterMapLayerRsp` |
+| `_GetBeyondPlayerInfoReq` | 21567 | `HandlerGetBeyondPlayerInfoReq` | `_GetBeyondPlayerInfoRsp` |
+| `_GetBeyondPlayerSocialInfoReq` | 25554 | `HandlerGetBeyondPlayerSocialInfoReq` | `_GetBeyondPlayerSocialInfoRsp` |
 | `_GetShopBatchReq` | 8470 | `HandlerGetShopBatchReq` | `_GetShopBatchRsp` |
 | `_GetWidgetQuickSlotListReq` | 4187 | `HandlerGetWidgetQuickSlotListReq` | `_GetWidgetQuickSlotListRsp` |
+| `_MusicGameBookSettleReq` | 21847 | `HandlerMusicGameSettleReq` | `_MusicGameBookSettleRsp` |
 | `_QuestQuickLaunchReq` | 24880 | `HandlerQuestQuickLaunchReq` | `_QuestQuickLaunchRsp` |
 | `_SetReliquaryStarStateReq` | 4331 | `HandlerSetReliquaryStarStateReq` | `_SetReliquaryStarStateRsp` |
 | `_TakeAllForgeOutputReq` | 25423 | `HandlerTakeAllForgeOutputReq` | `_TakeAllForgeOutputRsp` |
@@ -45,6 +50,10 @@
 | `AvatarWearFlycloakReq` | 7831 | `HandlerAvatarWearFlycloakReq` | `AvatarWearFlycloakRsp` |
 | `BackMyWorldReq` | 26567 | `HandlerBackMyWorldReq` | `BackMyWorldRsp` |
 | `BargainOfferPriceReq` | 29904 | `HandlerBargainOfferPriceReq` | `BargainOfferPriceRsp` |
+| `BeyondChangeHallAvatarReq` | 23651 | `HandlerBeyondSelectAvatarReq` | `BeyondChangeHallAvatarRsp` |
+| `BeyondEnterDefaultHallReq` | 21802 | `HandlerBeyondEnterDefaultHallReq` | `BeyondHallSceneInfoNotify` |
+| `BeyondHallSwitchSceneTemplateReq` | 26166 | `HandlerBeyondHallTemplateReq` | `BeyondHallSwitchSceneTemplateRsp` |
+| `BeyondSaveCostumeReq` | 226 | `HandlerBeyondSaveCostumeReq` | `BeyondSaveCostumeRsp` |
 | `BuyGoodsReq` | 23220 | `HandlerBuyGoodsReq` | `BuyGoodsRsp` |
 | `BuyResinReq` | 24943 | `HandlerBuyResinReq` | `BuyResinRsp` |
 | `CalcWeaponUpgradeReturnItemsReq` | 28588 | `HandlerCalcWeaponUpgradeReturnItemsReq` | `CalcWeaponUpgradeReturnItemsRsp` |
@@ -54,6 +63,7 @@
 | `ChangeMailStarNotify` | 5426 | `HandlerChangeMailStarNotify` | `MailChangeNotify` |
 | `ChangeMpTeamAvatarReq` | 27377 | `HandlerChangeMpTeamAvatarReq` | `ChangeMpTeamAvatarRsp` |
 | `ChangeTeamNameReq` | 1300 | `HandlerChangeTeamNameReq` | `ChangeTeamNameRsp` |
+| `CheckUgcUpdateReq` | 8516 | `HandlerCheckUgcUpdateReq` | `CheckUgcUpdateRsp` |
 | `ChooseCurAvatarTeamReq` | 22396 | `HandlerChooseCurAvatarTeamReq` | `ChooseCurAvatarTeamRsp` |
 | `ClientAbilitiesInitFinishCombineNotify` | 8821 | `HandlerClientAbilitiesInitFinishCombineNotify` | `ClientAbilitiesInitFinishCombineNotify` |
 | `ClientAbilityChangeNotify` | 27029 | `HandlerClientAbilityChangeNotify` | `ClientAbilityChangeNotify` |
@@ -119,6 +129,7 @@
 | `GetAreaExplorePointReq` | 4213 | `HandlerGetAreaExplorePointReq` | `GetAreaExplorePointRsp` |
 | `GetAvatarReliquaryFilterReq` | 28516 | `HandlerReliquaryRequests` | `GetAvatarReliquaryFilterRsp` |
 | `GetBargainDataReq` | 1809 | `HandlerGetBargainDataReq` | `GetBargainDataRsp` |
+| `GetBeyondGachaInfoReq` | 26042 | `HandlerGetBeyondGachaInfoReq` | `_GetBeyondGachaInfoRsp` |
 | `GetChatEmojiCollectionReq` | 28737 | `HandlerGetChatEmojiCollectionReq` | `GetChatEmojiCollectionRsp` |
 | `GetCityReputationMapInfoReq` | 9730 | `HandlerGetCityReputationMapInfoReq` | `GetCityReputationMapInfoRsp` |
 | `GetCompoundDataReq` | 4801 | `HandlerGetCompoundDataReq` | `GetCompoundDataRsp` |
@@ -157,6 +168,8 @@
 | `GetScenePointReq` | 4810 | `HandlerGetScenePointReq` | `GetScenePointRsp` |
 | `GetShopmallDataReq` | 29180 | `HandlerGetShopmallDataReq` | `GetShopmallDataRsp` |
 | `GetShopReq` | 25851 | `HandlerGetShopReq` | `GetShopRsp` |
+| `GetUgcBriefInfoReq` | 25620 | `HandlerGetUgcBriefInfoReq` | `GetUgcBriefInfoRsp` |
+| `GetUgcReq` | 22262 | `HandlerGetUgcReq` | `GetUgcRsp` |
 | `GetWidgetSlotReq` | 4343 | `HandlerGetWidgetSlotReq` | `GetWidgetSlotRsp` |
 | `GetWorldMpInfoReq` | 5999 | `HandlerGetWorldMpInfoReq` | `GetWorldMpInfoRsp` |
 | `HitTreeNotify` | 8782 | `HandlerHitTreeNotify` | `HitTreeNotify` |
@@ -196,6 +209,7 @@
 | `MassiveEntityElementOpBatchNotify` | 5415 | `HandlerMassiveEntityElementOpBatchNotify` | `MassiveEntityElementOpBatchNotify` |
 | `MonsterAlertChangeNotify` | 23730 | `HandlerMonsterAlertChangeNotify` | `MonsterAlertChangeNotify` |
 | `MoveTeamReq` | 21709 | `HandlerMoveTeamReq` | `MoveTeamRsp` |
+| `MusicGameStartReq` | 6275 | `HandlerMusicGameStartReq` | `_MusicGameBookStartRsp` |
 | `NpcTalkReq` | 26297 | `HandlerNpcTalkReq` | `NpcTalkRsp` |
 | `ObstacleModifyNotify` | 2372 | `HandlerObstacleModifyNotify` | `ObstacleModifyNotify` |
 | `PathfindingEnterSceneReq` | 2382 | `HandlerPathfindingEnterSceneReq` | `PathfindingEnterSceneRsp` |
@@ -250,6 +264,7 @@
 | `SeeMonsterReq` | 239 | `HandlerSeeMonsterReq` | `SeeMonsterRsp` |
 | `SelectWorktopOptionReq` | 29298 | `HandlerSelectWorktopOptionReq` | `SelectWorktopOptionRsp` |
 | `SetBattlePassViewedReq` | 20654 | `HandlerSetBattlePassViewedReq` | `SetBattlePassViewedRsp` |
+| `SetBeyondProfilePictureReq` | 1687 | `HandlerSetBeyondProfilePictureReq` | `SetBeyondProfilePictureRsp` |
 | `SetChatEmojiCollectionReq` | 22022 | `HandlerSetChatEmojiCollectionReq` | `SetChatEmojiCollectionRsp` |
 | `SetCodexPushtipsReadReq` | 574 | `HandlerSetCodexPushtipsReadReq` | `SetCodexPushtipsReadRsp` |
 | `SetEquipAvatarPreviewReq` | 1613 | `HandlerReliquaryRequests` | `SetEquipAvatarPreviewRsp` |
@@ -312,13 +327,14 @@
 | `WidgetDoBagReq` | 26758 | `HandlerWidgetDoBagReq` | `WidgetDoBagRsp` |
 | `WorldPlayerReviveReq` | 343 | `HandlerWorldPlayerReviveReq` | `ScenePlayerLocationNotify` |
 
-## 原生版扩展请求（24）
+## 原生版扩展请求（25）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
 | `_AnecdoteFinishReq` | 29134 | — | `_AnecdoteFinishRsp` |
 | `_ExecuteGroupInterActionReq` | 27837 | — | `_ExecuteGroupInterActionRsp` |
 | `_GetMultiAreaExplorePercentReq` | 25524 | — | `_GetMultiAreaExplorePercentRsp` |
+| `_MusicGameBookStartReq` | 20262 | — | `_MusicGameBookStartRsp` |
 | `_SetWidgetQuickSlotListReq` | 3185 | — | `_SetWidgetQuickSlotListRsp` |
 | `BatchBuyGoodsReq` | 901 | — | `BatchBuyGoodsRsp` |
 | `DailyAttendanceTakeRewardReq` | 4947 | — | `DailyAttendanceTakeRewardRsp` |
@@ -341,35 +357,20 @@
 | `TakeCityReputationParentQuestReq` | 9816 | — | `TakeCityReputationParentQuestRsp` |
 | `ToTheMoonQueryPathReq` | 6114 | — | `ToTheMoonQueryPathRsp` |
 
-## 原生版仅有编解码（28）
+## 原生版仅有编解码（13）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
-| `_BeyondCreateHallReq` | 28259 | `HandlerBeyondCreateHallReq` | — |
-| `_BeyondDoGachaReq` | 23518 | `HandlerBeyondDoGachaReq` | — |
-| `_GetBeyondPlayerInfoReq` | 21567 | `HandlerGetBeyondPlayerInfoReq` | — |
-| `_GetBeyondPlayerSocialInfoReq` | 25554 | `HandlerGetBeyondPlayerSocialInfoReq` | — |
-| `_MusicGameBookSettleReq` | 21847 | `HandlerMusicGameSettleReq` | — |
-| `BeyondChangeHallAvatarReq` | 23651 | `HandlerBeyondSelectAvatarReq` | — |
-| `BeyondEnterDefaultHallReq` | 21802 | `HandlerBeyondEnterDefaultHallReq` | — |
-| `BeyondHallSwitchSceneTemplateReq` | 26166 | `HandlerBeyondHallTemplateReq` | — |
-| `BeyondSaveCostumeReq` | 226 | `HandlerBeyondSaveCostumeReq` | — |
 | `BuyBattlePassLevelReq` | 29096 | `HandlerBuyBattlePassLevelReq` | — |
-| `CheckUgcUpdateReq` | 8516 | `HandlerCheckUgcUpdateReq` | — |
 | `ClientLoadingCostumeVerificationNotify` | 27994 | `HandlerClientLoadingCostumeVerificationNotify` | — |
 | `EvtEntityRenderersChangedNotify` | 21832 | `HandlerEvtEntityRenderersChangedNotify` | — |
 | `GetAuthkeyReq` | 23536 | `HandlerGetAuthkeyReq` | — |
 | `GetBattlePassProductReq` | 5719 | `HandlerGetBattlePassProductReq` | — |
-| `GetBeyondGachaInfoReq` | 26042 | `HandlerGetBeyondGachaInfoReq` | — |
 | `GetParentQuestVideoKeyReq` | 24281 | `HandlerGetParentQuestVideoKeyReq` | — |
-| `GetUgcBriefInfoReq` | 25620 | `HandlerGetUgcBriefInfoReq` | — |
-| `GetUgcReq` | 22262 | `HandlerGetUgcReq` | — |
 | `HomeChangeBgmReq` | 21916 | `HandlerHomeChangeBgmReq` | — |
 | `McoinExchangeHcoinReq` | 25128 | `HandlerMcoinExchangeHcoinReq` | — |
 | `MonsterAIConfigHashNotify` | 5848 | `HandlerMonsterAIConfigHashNotify` | — |
-| `MusicGameStartReq` | 6275 | `HandlerMusicGameStartReq` | — |
 | `SceneAudioNotify` | 4834 | `HandlerSceneAudioNotify` | — |
-| `SetBeyondProfilePictureReq` | 1687 | `HandlerSetBeyondProfilePictureReq` | — |
 | `SetEntityClientDataNotify` | 5398 | `HandlerSetEntityClientDataNotify` | — |
 | `SetPlayerPropReq` | 4527 | `HandlerSetPlayerPropReq` | — |
 | `TakeMaterialDeleteReturnReq` | 28970 | `HandlerTakeMaterialDeleteReturnReq` | — |

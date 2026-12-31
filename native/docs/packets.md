@@ -602,6 +602,36 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `GetGameplayRecommendationReq` | 否 | 读取本服账号实际持有的武器推荐或技能培养建议 |
 | `WearTpsEquipReq` | 是 | 按角色和完整装备实例清单确认当前整套穿戴 |
 
+## 独立手作展厅
+
+[规则与示例](gallery.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `_BeyondCreateHallReq` | 是 | 建立本服个人展厅，默认隐藏 |
+| `BeyondEnterDefaultHallReq` | 是 | 进入编号最小的展厅，返回选定场景与展位模板 |
+| `BeyondHallSwitchSceneTemplateReq` | 是 | 更换当前展厅的模板并撤下旧展卡 |
+| `BeyondChangeHallAvatarReq` | 是 | 选择自己拥有的角色并卸下本厅旧装扮 |
+| `BeyondSaveCostumeReq` | 是 | 按保存序号校验外观编号、槽位和收藏条件 |
+| `SetBeyondProfilePictureReq` | 是 | 设置或取消本服展厅专用头像 |
+| `_GetBeyondPlayerInfoReq` | 否 | 查看本人的展厅进场状态 |
+| `_GetBeyondPlayerSocialInfoReq` | 否 | 查看本人昵称、展厅头像与玩家等级 |
+| `GetBeyondGachaInfoReq` | 否 | 查看与每日藏品共用的本服相册与领取序号 |
+| `_BeyondDoGachaReq` | 是 | 使用每日藏品的免费额度，分享个人图册、心愿、保底和历史 |
+
+## 无声航标训练
+
+[规则与示例](beacons.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `CheckUgcUpdateReq` | 否 | 列出本服公开课目和本账号的私人训练引用 |
+| `GetUgcBriefInfoReq` | 否 | 按版本化编号查看航标训练摘要 |
+| `GetUgcReq` | 否 | 读取公开或本人的课目摘要，方向点列由本服规则和个人存档提供 |
+| `MusicGameStartReq` | 是 | 启动本服无声灯位反应训练，采用现有的训练开始响应 |
+| `_MusicGameBookStartReq` | 是 | 启动所选航标训练，冻结服务端判定窗口 |
+| `_MusicGameBookSettleReq` | 是 | 按已保存的输入与服务端时间结算，拒绝客户端报分 |
+
 ## 已认证连接与进场
 
 以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。

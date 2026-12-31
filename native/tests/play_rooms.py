@@ -106,6 +106,65 @@ class PlayRooms(unittest.TestCase):
             yield host, guest, opened
         self.no_sessions()
 
+    def test_gallery_explicit_visits(self):
+        app = self.app
+        app.cli("player", "apply", "7001", "home.enter", stdin="{}")
+        with app.running():
+            # Establish an existing friendship and opt into approval separately.
+            owner = app.login()
+            peer = app.call("/api/v1/login", self.other)[2]["data"]["token"]
+
+            def setup(token, action, **args):
+                status, _, _ = app.call("/api/v1/social", {"action": action, "args": args}, token=token)
+                self.assertEqual(status, 200)
+
+            setup(owner, "friend.request", targetUid=7002)
+            setup(peer, "friend.accept", targetUid=7001)
+            setup(owner, "visit.options", access="approval")
+            with self.client() as host, self.client(True) as guest:
+                host("gallery.create 1 981")
+                host("gallery.avatar 7")
+                host("gallery.picture 8")
+                changed = host("gallery.outfit 7 1 9806 9802 9801")["gallery"]
+                self.assertEqual(changed["draft"]["pieces"], [9801, 9802, 9806])
+                host("gallery.publish 1 confirm", "GALLERY_REVIEW_REQUIRED")
+                self.assertNotIn("outgoing", guest("visit.list")["visit"])
+                first = guest("visit.request 7001")["visit"]
+                self.assertEqual(first["status"], "pending")
+                self.assertEqual(host("visit.list")["visit"]["incoming"], [{**first, "uid": 7002}])
+                visit = first["visitId"]
+                guest(f"visit.layout 7001 {visit}", "VISIT_UNAVAILABLE")
+                host(f"visit.respond 7002 {visit} reject")
+                request = guest("visit.request 7001")["visit"]
+                self.assertGreater(request["visitId"], visit)
+                host(f"visit.respond 7002 {visit} accept", "VISIT_CHANGED")
+                visit = request["visitId"]
+                host(f"visit.respond 7002 {visit} accept")
+                self.assertEqual(guest("visit.list")["visit"]["outgoing"]["status"], "visiting")
+                layout = f"visit.layout 7001 {visit}"
+                self.assertEqual(guest(layout)["visit"], {"exhibit": None})
+                preview = host("gallery.review")["gallery"]
+                self.assertTrue(preview["canPublish"])
+                session = host("gallery.publish 1 confirm")
+                self.assertEqual(session["gallery"]["exhibit"], preview["draft"])
+                self.assertEqual(guest(layout)["visit"], {"exhibit": preview["draft"]})
+                host("gallery.leave")
+                self.assertEqual(guest(layout)["visit"], {"exhibit": preview["draft"]})
+                host("gallery.hide")
+                self.assertEqual(guest(layout)["visit"], {"exhibit": None})
+                guest(f"visit.leave 7001 {visit}")
+                guest(layout, "VISIT_UNAVAILABLE")
+                renewed = guest("visit.request 7001")["visit"]["visitId"]
+                host(f"visit.respond 7002 {renewed} accept")
+                host(f"visit.kick 7002 {renewed}")
+                guest(f"visit.layout 7001 {renewed}", "VISIT_UNAVAILABLE")
+                final = guest("visit.request 7001")["visit"]["visitId"]
+                host(f"visit.respond 7002 {final} accept")
+            with self.client() as host, self.client(True) as guest:
+                guest(f"visit.layout 7001 {final}", "VISIT_UNAVAILABLE")
+                self.assertEqual(host("visit.list")["visit"]["visitors"], [])
+        self.no_sessions()
+
     def test_raid_choice_conflict(self):
         with self.raid(180) as (host, guest, opened):
             prompt = opened["raid"]["prompt"]

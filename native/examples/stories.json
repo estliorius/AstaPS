@@ -243,6 +243,25 @@
           "rewards": {"103": 2, "110": 1}
         }
       }
+    },
+    "13": {
+      "title": "换班前的最后一课",
+      "requires": [12],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "通过正式航标训练「近岸识向」，学会辨认近岸的三处灯位。",
+          "signal": "beacons.pass", "id": 971, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "通过正式航标训练「岬角巡望」，接替守塔员值夜。",
+          "signal": "beacons.pass", "id": 972, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "天还没亮，守塔员已经睡着了。你合上记录簿，独自守完了这一班。",
+          "rewards": {"104": 1}
+        }
+      }
     }
   }
 }

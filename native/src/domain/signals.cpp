@@ -16,6 +16,7 @@ SignalSources::SignalSources(const Json& rules) {
     add("achievement.claim", section(world, "achievements"));
     add("bargain.complete", section(rules, "bargains"));
     add("device.activate", section(rules, "devices"));
+    add("beacons.pass", section(section(rules, "beacons"), "courses"));
     add("sculpture.build", section(section(rules, "sculpture"), "models"));
     add("fireworks.launch", section(section(rules, "fireworks"), "schemes"));
     add("transit.arrive", section(section(rules, "transit"), "stations"));
@@ -65,7 +66,7 @@ SignalSources::SignalSources(const Json& rules) {
 }
 
 bool SignalSources::once(std::string_view signal, std::int32_t id) const {
-    return signal == "sculpture.build" || signal == "fireworks.launch" ||
+    return signal == "beacons.pass" || signal == "sculpture.build" || signal == "fireworks.launch" ||
            signal == "transit.arrive" || signal == "device.activate" || signal == "bargain.complete" || signal == "scene.flag" ||
            signal == "story.claim" || signal == "quest.claim" || signal == "achievement.claim" ||
            (signal == "scene.interact" && single_entities_.contains(id));

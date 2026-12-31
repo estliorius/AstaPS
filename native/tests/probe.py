@@ -395,6 +395,70 @@ class Probe(unittest.TestCase):
             self.assertEqual(app.cli("player", "show", "7001"), before)
         self.assert_no_sessions()
 
+    def test_beacons_manual_and_private(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            events = self.script(
+                "beacons.list\nbeacons.status\nbeacons.start 972 1 ranked\nbeacons.start 971 1 practice\n"
+                "beacons.tap 1 1 2 north\nbeacons.status\nreconnect\nbeacons.status\nbeacons.cancel 1\n"
+                "beacons.claim 971\nbeacons.save 1 0 3 2 2 north 7 west 13 east\n"
+                "beacons.start 900001 1 practice\nbeacons.delete 1 1\nbeacons.cancel 2\n"
+                "beacons.delete 1 1\nbeacons.save 1 0 3 2 2 north 7 west 13 east\nbeacons.status\n")
+            courses = events[1]["beacons"]["courses"]
+            self.assertEqual(courses["971"]["points"][0], {"offset": 2, "direction": "north"})
+            self.assertEqual(courses["972"]["requiresCourse"], 971)
+            self.assertEqual(events[2]["version"], events[0]["version"])
+            self.assertEqual(events[3]["error"], "BEACON_LOCKED")
+            active = events[4]["beacons"]["active"]
+            self.assertTrue(active["practice"])
+            self.assertEqual(active["runId"], 1)
+            self.assertEqual(events[5]["error"], "BEACON_SEQUENCE")
+            for n in (6, 8):
+                self.assertEqual(events[n]["beacons"]["active"], active)
+                self.assertEqual(events[n]["version"], events[4]["version"])
+            self.assertEqual(events[9]["beacons"]["last"]["reason"], "cancelled")
+            self.assertEqual(events[10]["error"], "BEACON_NO_REWARD")
+            private = events[11]["beacons"]["private"]["1"]
+            self.assertEqual(private["courseId"], 900001)
+            self.assertEqual(events[12]["beacons"]["active"]["points"], private["points"])
+            self.assertEqual(events[13]["error"], "BEACON_ACTIVE")
+            self.assertEqual(events[14]["beacons"]["last"]["runId"], 2)
+            self.assertEqual(events[15]["beacons"]["versions"], {"1": 2})
+            self.assertEqual(events[16]["error"], "BEACON_STALE")
+            self.assertEqual(events[17]["beacons"]["private"], {})
+            self.assertNotIn("Practice 1", json.dumps(events))
+        self.assert_no_sessions()
+
+    def test_gallery_review_required(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            events = self.script(
+                "home.enter\ngallery.create 1 981\ngallery.avatar 7\ngallery.review\ngallery.publish 2 confirm\n"
+                "gallery.publish 1 confirm\ngallery.review\nsync\ngallery.publish 1 confirm\ngallery.review\n"
+                "gallery.template 1 982\ngallery.publish 1 confirm\ngallery.outfit 7 2 9801\n"
+                "gallery.outfit 7 1 9801\ngallery.review\nadvisor 7\ngallery.publish 1 confirm\n"
+                "gallery.review\ngallery.publish 1 confirm\ngallery.picture 8\ngallery.outfit 7 2 clear\n"
+                "gallery.leave\ngallery.enter 1\ngallery.card 931 9301\ngallery.card clear\n")
+            for n in (5, 6, 9, 12, 17):
+                self.assertEqual(events[n]["error"], "GALLERY_REVIEW_REQUIRED")
+            self.assertTrue(events[1]["gallery"]["homeReady"])
+            self.assertEqual(events[13]["error"], "GALLERY_STALE")
+            self.assertEqual(events[14]["gallery"]["sequence"], 2)
+            self.assertEqual(events[18]["gallery"]["draft"], events[19]["gallery"]["exhibit"])
+            self.assertEqual(events[18]["version"] + 1, events[19]["version"])
+            self.assertNotIn("exhibit", events[20]["gallery"])
+            self.assertEqual(events[21]["gallery"]["draft"]["pieces"], [])
+            self.assertNotIn("draft", events[22]["gallery"])
+            self.assertEqual(events[23]["gallery"]["draft"]["templateId"], 982)
+            self.assertEqual(events[24]["error"], "GALLERY_CARD_LOCKED")
+            self.assertEqual(events[25]["error"], "GALLERY_UNCHANGED")
+            after = self.script("gallery.review\nreconnect\ngallery.publish 1 confirm\n")
+            self.assertEqual(after[1]["gallery"], events[23]["gallery"])
+            self.assertEqual(after[3]["error"], "GALLERY_REVIEW_REQUIRED")
+        self.assert_no_sessions()
+
     def test_advisor_review_required(self):
         app = self.app
         app.seed_demo()
@@ -759,7 +823,16 @@ class Probe(unittest.TestCase):
             events = self.script(f"give 7001 101 999\nstart 1 extra\nclaim -1\nfield.skill burst 111 123\n"
                                  f"{app.password}\nquit\n")
             self.assertEqual([event["error"] for event in events[1:-1]], ["INVALID_COMMAND"] * 5)
-            denied = ["advisor", "advisor 7 7002", "advisor -1", "advisor.wear 7", "advisor.wear 7 2 2",
+            denied = ["beacons.list 1", "beacons.start 971 1", "beacons.start 971 1 yes",
+                      "beacons.tap 1 1 1 up", "beacons.tap 1 13 1 east", "beacons.tap 1 1 1 west 123",
+                      "beacons.settle 1 999", "beacons.claim 900001", "beacons.delete 5 1",
+                      "beacons.save 1 0 3 2 1 east 3 west 7 east", "beacons.save 1 0 3 2 1 east 5 west 9 east",
+                      "gallery.create 0 981", "gallery.enter 5", "gallery.hide 1", "gallery.publish 1",
+                      "gallery.publish 1 yes", "gallery.publish 1 confirm 2", "gallery.outfit 7 1",
+                      "gallery.outfit 7 1 9801 9801", "gallery.outfit 7 1 1 2 3 4 5", "gallery.card 0 1",
+                      "visit.list 7001", "visit.options friends", "visit.layout 7 01", "visit.leave 7001",
+                      "visit.kick all", "visit.respond 77 1 yes", "visit.layout 77 9007199254740992",
+                      "advisor", "advisor 7 7002", "advisor -1", "advisor.wear 7", "advisor.wear 7 2 2",
                       "advisor.wear 7 3 0", "advisor.wear 7 " + " ".join(map(str, range(1, 34))), "battle 7001", "sculpture.select 96 961 yes 1", "sculpture.build 961 91 2 0 -1 1 91 1",
                       "sculpture.like 1 2", "sculpture.remove 1", "sculpture.build 961 91 2 0 -1 4 90 1",
                       "fireworks.reform 9511 7 1 1 1", "fireworks.launch 951 1 2 1 9511",

@@ -39,7 +39,7 @@ void run() {
     Temporary dir;
     const auto file = dir.path / "test.db";
     storage::Repository db(file);
-    domain::Players players(db, examples({"housing.json"}));
+    domain::Players players(db, examples({"housing.json", "gallery.json", "draws.json"}));
     social::Service owner(file), guest(file);
     protocol::Registry registry;
     protocol::Dispatcher dispatcher(registry, players, &owner);
@@ -99,6 +99,22 @@ void run() {
             view.at("moduleId") == 0 && view.at("ownerUid") == 1 && view.at("visitId") == id &&
             view.at("expiresAt") > 0);
     require(players.get(1).version == version && !db.load_player(2));
+    players.administer(1, "avatar.grant", {{"avatarId", 7}});
+    players.execute(1, "gallery.create", {{"slotId", 1}, {"templateId", 981}});
+    players.execute(1, "gallery.avatar", {{"avatarId", 7}});
+    players.execute(1, "gallery.outfit", {{"avatarId", 7}, {"sequence", 1}, {"pieces", {9802, 9801}}});
+    require(guest.execute(2, "visit.layout", read) == view);
+    players.execute(1, "gallery.publish", {{"visible", true}});
+    auto shared = view;
+    shared["exhibit"] = {{"slotId", 1}, {"templateId", 981}, {"avatarId", 7}, {"pieces", {9801, 9802}}};
+    require(guest.execute(2, "visit.layout", read) == shared);
+    expect("VISIT_UNAVAILABLE", [&] { guest.execute(3, "visit.layout", read); });
+    players.execute(1, "gallery.publish", {{"visible", false}});
+    require(guest.execute(2, "visit.layout", read) == view);
+    players.execute(1, "gallery.publish", {{"visible", true}});
+    players.execute(1, "gallery.template", {{"slotId", 1}, {"templateId", 982}});
+    require(guest.execute(2, "visit.layout", read) == view);
+    players.execute(1, "gallery.publish", {{"visible", true}});
     players.execute(1, "home.edit", {{"enabled", true}});
     expect("VISIT_UNAVAILABLE", [&] { guest.execute(2, "visit.layout", read); });
     players.execute(1, "home.editReady", empty);

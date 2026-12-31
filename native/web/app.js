@@ -208,6 +208,21 @@
     SCULPTURE_NOT_SELECTED: "请先选定冰灯造型。", SCULPTURE_OCCUPIED: "此灯座已有作品。",
     SCULPTURE_COOLDOWN: "冰灯工坊尚在冷却。", SCULPTURE_LIKED: "已经点亮此作品。",
     UNKNOWN_MODEL: "未找到该造型。", UNKNOWN_SCULPTURE: "未找到该作品。", INVALID_SCULPTURE: "图案或方向不符合造型要求。",
+    GALLERY_DISABLED: "本服暂无手作展厅。", GALLERY_UNKNOWN_TEMPLATE: "展厅模板已变化，请刷新。",
+    GALLERY_INVALID_PIECES: "每套外观至多四件。", GALLERY_UNKNOWN_PIECE: "外观已变化，请刷新。",
+    GALLERY_DUPLICATE_SLOT: "每个展示槽位只能选择一件外观。",
+    GALLERY_CLOSED: "展厅未开启，请先进入。", GALLERY_SLOT_USED: "这个展厅位置已使用。",
+    GALLERY_SLOT_EMPTY: "请先在此位置创建展厅。", GALLERY_NO_AVATAR: "请先选用展示角色。",
+    GALLERY_PIECE_LOCKED: "这件外观尚未解锁。", GALLERY_CARD_LOCKED: "需要先拥有这件藏品。",
+    GALLERY_STALE: "展卡内容已变化，请刷新。", GALLERY_UNCHANGED: "展卡设置没有变化。",
+    BEACONS_DISABLED: "本服未开放航标训练。", BEACON_UNKNOWN: "此航标课目不可用。",
+    BEACON_LOCKED: "请先通过前置课目。", BEACON_LIMIT: "今天的正式训练次数已用完。",
+    BEACON_ACTIVE: "请先结束正在进行的训练。", BEACON_INACTIVE: "当前没有进行中的训练。",
+    BEACON_STALE: "课目已更新，请刷新。", BEACON_SEQUENCE: "提交序号已变化，请刷新核对。",
+    BEACON_INDEX: "信号已变化，请等待下一次提示。", BEACON_EARLY: "信号尚未开始。",
+    BEACON_FINISHED: "本轮信号已结束，请结算。", BEACON_RUNNING: "本轮训练仍在进行。",
+    BEACON_DIRECTION: "请选择有效方向。", BEACON_PATTERN: "请检查信号时间与间隔。",
+    BEACON_NO_REWARD: "没有可领取的训练奖励。", BEACON_UNCHANGED: "私人课目没有变化。",
     BARGAIN_LIMIT: "已达到议价记录上限。", UNKNOWN_BARGAIN: "该交易已下架，请刷新。", BARGAIN_LOCKED: "请先满足商贩的交易条件。",
     BARGAIN_COMPLETED: "该交易已完成。", BARGAIN_COOLDOWN: "请等商贩休息完再出价。",
     BARGAIN_RAISE_REQUIRED: "本次出价必须高于上一次。", BARGAIN_TERMS_CHANGED: "商贩已变更交易条件，请刷新后重新确认。",
@@ -1330,6 +1345,8 @@
         }
       });
     }
+    if (stage.signal === "beacons.pass" && catalog.beacons?.courses?.[id])
+      return button("前往航标训练", () => navigateAdventure({mode: "beacons", beaconCourse: id}));
     if (stage.signal === "transit.arrive") {
       const routes = catalog.transit;
       const match = entries(routes?.tracks).find(([, track]) => track.stations.includes(+id));
@@ -1589,6 +1606,185 @@
     return pane;
   }
 
+  const bearings = {north: "北", west: "西", south: "南", east: "东"};
+
+  function signalTraining(run) {
+    const {runId, points, sequence} = run;
+    const box = make("section", "panel stack", info(run.name + (run.practice ? " · 练习" : " · 计分"),
+      "命中 " + run.hits + " / " + run.passHits + " · 得分 " + run.score + " · 最长连中 " + run.bestStreak));
+    const prompt = make("h2"), time = tag("");
+    prompt.setAttribute("aria-live", "polite");
+    const pad = div("field-moves");
+    pad.id = "beacon-pad";
+    pad.tabIndex = -1;
+    pad.setAttribute("role", "group");
+    pad.setAttribute("aria-label", "按方向键或点击方向提交");
+    const finish = button("结算训练", () => explore("beacons.settle", {runId}, "训练已结算"), "primary");
+    const cancel = button("放弃训练", () => {
+      if (confirm("放弃后本次不记分，已用次数不退还。确定放弃吗？"))
+        return explore("beacons.cancel", {runId}, "已结束训练");
+    }, "danger");
+    let index = 0, open = false, second;
+    function tick() {
+      const t = now();
+      if (t === second) return;
+      second = t;
+      const elapsed = t - run.startedAt;
+      index = run.index;
+      while (index <= points.length && elapsed >= points[index - 1].offset + run.window) index++;
+      const next = points[index - 1];
+      open = !!next && elapsed >= next.offset;
+      const title = !next ? "训练已结束，请结算" : "第 " + index + " / " + points.length + " 次 · " +
+        (open ? "请按「" + bearings[next.direction] + "」" : "等待信号");
+      if (prompt.textContent !== title) prompt.textContent = title;
+      time.textContent = !next ? "结束" : open ? "还剩 " + (next.offset + run.window - elapsed) + " 秒" :
+        (next.offset - elapsed) + " 秒后开始";
+      finish.hidden = !!next;
+      for (const button of pad.children) button.disabled = !open;
+    }
+    const tap = async direction => {
+      const shown = index;
+      tick();
+      if (open && shown === index) {
+        await change("beacons.tap", {runId, index, sequence, direction}, "已记录本次方向");
+        adventureFocus("beacon-pad");
+      }
+    };
+    for (const [direction, name] of entries(bearings)) {
+      const key = button("向" + name, () => tap(direction));
+      key.id = "beacon-" + direction;
+      pad.append(key);
+    }
+    box.addEventListener("keydown", event => {
+      if (event.altKey || event.metaKey || event.ctrlKey || event.repeat) return;
+      const direction = {ArrowUp: "north", ArrowDown: "south", ArrowLeft: "west", ArrowRight: "east"}[event.key];
+      if (!direction) return;
+      event.preventDefault();
+      perform(() => tap(direction));
+    });
+    box.append(div("split", prompt, time), pad, small("点击方向或使用方向键。每次只能提交一次。切换页面或退出登录不会暂停计时。"));
+    const previous = run.log?.[run.log.length - 1];
+    if (previous) box.append(small("上一次　" + (previous.status === "hit" ? "命中 +" + previous.gain : "方向错误")));
+    box.append(div("tools", finish, cancel));
+    tick();
+    queueTimer = setInterval(tick, 125);
+    return box;
+  }
+
+  function beaconEditor(old) {
+    const box = make("details", "route-planner", make("summary", "", "编排私人课目"));
+    box.id = "beacon-editor";
+    box.open = !!$(box.id)?.open;
+    const pick = adventurePicker("beaconSlot", "私人课目位置", [1, 2, 3, 4].map(i =>
+      [String(i), "位置 " + i + " · " + (old.private?.[i]?.name || "未使用")]));
+    const slot = +pick.value, version = old.versions?.[slot] || 0, prior = old.private?.[slot];
+    const name = profileField("私人课目名称", prior?.name || "", 48, true);
+    const span = integerField("反应时限", prior?.window ?? 3, 2, 5);
+    const pass = integerField("通过命中数", prior?.passHits ?? 2, 1, 12);
+    const fields = div("");
+    const rows = [];
+    const add = button("增加信号", () => {
+      const at = rows[rows.length - 1].offset.valueAsNumber;
+      makePoint({offset: (at || 0) + (span.valueAsNumber || 3) + 1, direction: "north"});
+    }, "quiet");
+    const remove = button("删除末尾信号", () => {
+      if (rows.length <= 3) return;
+      rows.pop().node.remove();
+      update();
+    }, "quiet");
+    const feedback = small("");
+    const save = button("保存私人课目", () => {
+      if (!name.reportValidity() || !span.reportValidity() || !pass.reportValidity()) return;
+      for (const entry of rows) if (!entry.offset.reportValidity()) return;
+      if (prior && !confirm("覆盖课目将清除该课目的最佳成绩。确定保存吗？")) return;
+      const points = rows.map(({offset, direction}) => ({offset: offset.valueAsNumber, direction: direction.value}));
+      return explore("beacons.save", {slot, version, name: name.value, window: span.valueAsNumber,
+        passHits: pass.valueAsNumber, points}, "私人课目已保存", box.id);
+    });
+    function update() {
+      add.disabled = rows.length >= 12;
+      remove.disabled = rows.length <= 3;
+      pass.max = String(rows.length);
+      const times = rows.map(({offset}) => offset.valueAsNumber);
+      const gaps = times.slice(1).map((t, i) => t - times[i]);
+      const width = span.valueAsNumber;
+      const why = times.some(t => !Number.isInteger(t) || t < 1) ? "开始时间应为正整数。" :
+        gaps.some(d => d <= width) ? "每个信号结束后应至少留出 1 秒间隔。" :
+          new Set(gaps).size < 2 ? "至少需要两种不同的时间间隔。" :
+            times[times.length - 1] + width > 120 ? "最后一个信号须在 120 秒内结束。" : "";
+      feedback.textContent = why || rows.length + " 个信号 · 预计 " + (times[times.length - 1] + width) + " 秒";
+      save.disabled = !!why;
+    }
+    function makePoint(point) {
+      const n = rows.length + 1;
+      const offset = integerField("第 " + n + " 次开始秒数", point.offset, 1, 118);
+      const direction = select("第 " + n + " 次方向", entries(bearings));
+      direction.value = point.direction;
+      const node = row(make("strong", "", "信号 " + n), label("开始秒数", offset), label("方向", direction));
+      fields.append(node);
+      rows.push({offset, direction, node});
+      offset.addEventListener("input", update);
+      update();
+    }
+    span.addEventListener("input", update);
+    box.append(div("stack", label("保存位置", pick), label("课目名称", name),
+      div("tools", label("时限（秒）", span), label("通过命中数", pass)),
+      small("填入 3 至 12 个信号相对于开局的时间。编辑前请先选好位置。私人课目只记录个人成绩，没有物品奖励。"),
+      fields, feedback, div("tools", add, remove, save)));
+    const defaults = [{offset: 2, direction: "south"}, {offset: 7, direction: "east"}, {offset: 14, direction: "north"}];
+    for (const point of prior?.points || defaults) makePoint(point);
+    if (prior) box.append(button("删除私人课目", () => {
+      if (confirm("删除「" + prior.name + "」及该课目的成绩吗？"))
+        return explore("beacons.delete", {slot, version}, "私人课目已删除", box.id);
+    }, "danger"));
+    return box;
+  }
+
+  function beacons(state) {
+    const cfg = catalog.beacons, old = state.beacons || {};
+    if (old.active) return signalTraining(old.active);
+    const box = make("section", "panel stack", info("航标识向", "看到提示后按对应方向。命中得 100 分，窗口内每提前 1 秒加 10 分。练习不计成绩、次数或奖励。"));
+    const last = old.last;
+    if (last) {
+      const status = last.reason === "cancelled" ? "已放弃" : last.passed ? "已通过" : "未通过";
+      const report = info(last.name + " · " + status + (last.practice ? " · 练习" : ""),
+        "命中 " + last.hits + " · 最长连中 " + last.bestStreak + " · 得分 " + last.score + (last.isNewRecord ? " · 新纪录" : ""));
+      const log = make("details", "", make("summary", "", "上次训练记录"));
+      for (const note of last.log) log.append(text("第 " + note.index + " 次 · " + bearings[note.expected] + " · " +
+        (note.status === "hit" ? "命中 +" + note.gain : note.status === "wrong" ? "误按" + bearings[note.direction] : "错过")));
+      box.append(report, log);
+    }
+    for (const [id, reward] of entries(old.pending)) box.append(row(info("课目 #" + id + " · 首次通过", items(reward.items)),
+      button("领取训练奖励 #" + id, () => explore("beacons.claim", {courseId: +id}, "训练奖励已领取"))));
+    if (!cfg?.courses) return box;
+    const courses = [...entries(cfg.courses), ...Object.values(old.private || {}).map(course => [String(course.courseId), course])];
+    const pick = adventurePicker("beaconCourse", "航标课目", courses.map(([id, course]) =>
+      [id, (course.courseId ? "私人 · " : "") + course.name]));
+    const courseId = +pick.value, course = courses.find(([id]) => id === pick.value)[1];
+    const record = old.records?.[courseId], own = !!course.courseId;
+    const note = info(course.name, course.points.length + " 次 · 每次 " + course.window + " 秒 · 命中 " + course.passHits + " 次通过");
+    if (record && record.version === course.version) note.append(small("最高 " + record.bestScore + " 分 · 最多命中 " + record.bestHits +
+      " 次 · 最长连中 " + record.bestStreak));
+    if (!own) note.append(small(old.passed?.[courseId] != null ? "已通过" : "首次通过可领取 " + items(course.rewards)));
+    const locked = course.requiresCourse && !old.passed?.[course.requiresCourse];
+    const launch = practice => explore("beacons.start", {courseId, version: course.version, practice}, "训练已开始", "beacon-pad");
+    const practice = button("开始练习", () => launch(true), "quiet");
+    const start = button(own ? "开始私人计分" : "开始正式训练", () => launch(false), "primary");
+    const status = small("");
+    const update = () => {
+      const used = old.daily?.period === Math.floor((now() + 14400) / 86400) ? old.daily.count : 0;
+      const left = Math.max(0, cfg.dailyLimit - used);
+      status.textContent = locked ? "请先通过「" + cfg.courses[course.requiresCourse].name + "」。" :
+        own ? "仅记录个人成绩，不消耗正式次数。" : "今日正式训练剩余 " + left + " 次。开始后立即计次。";
+      practice.disabled = !!locked;
+      start.disabled = !!locked || (!own && !left);
+    };
+    update();
+    queueTimer = setInterval(update, 1000);
+    box.append(label("课目", pick), row(note, practice, start), status, beaconEditor(old));
+    return box;
+  }
+
   function adventure(state) {
     if (state.hazards?.active) return [waterEmergency(state, state.hazards.active)];
     const book = storyBook(state);
@@ -1602,10 +1798,12 @@
     if (catalog.tower?.floors || state.tower) modes.push(["tower", "试炼塔", "star"]);
     if (catalog.challenge?.difficulties || state.challenge) modes.push(["challenge", "连战", "seasons"]);
     if (entries(catalog.trials).length || state.trials) modes.push(["trials", "角色试炼", "team"]);
+    if (entries(catalog.beacons?.courses).length || state.beacons?.active || entries(state.beacons?.pending).length)
+      modes.push(["beacons", state.beacons?.active ? "训练中" : "航标训练", "adventure"]);
     if (catalog.navigation?.secondsPerMinute) modes.push(["clock", "游戏时钟", "team"]);
     if (!modes.length) return book ? content : [hint("本服暂未开放冒险。")];
     if (!modes.some(([id]) => journey.mode === id)) {
-      journey.mode = state.field?.active ? "field" : state.combat?.active ? "battle" :
+      journey.mode = state.beacons?.active ? "beacons" : state.field?.active ? "field" : state.combat?.active ? "battle" :
         state.challenge?.active ? "challenge" : state.trials?.active ? "trials" : modes[0][0];
     }
     const selector = div("journey-switch");
@@ -1617,7 +1815,7 @@
       option.setAttribute("aria-pressed", String(journey.mode === mode));
       selector.append(option);
     }
-    const view = {map: sceneMap, battle, field, tower, challenge, trials, clock}[journey.mode](state);
+    const view = {map: sceneMap, battle, field, tower, challenge, trials, beacons, clock}[journey.mode](state);
     view.id = "journey-view";
     view.tabIndex = -1;
     view.classList.add("journey-view");
@@ -2149,6 +2347,10 @@
     }
     const repeat = integerField("信号发射轮数", 1, 1, def.maxRepeat);
     const interval = select("信号发射间隔", def.intervals.map(n => [n, n + " 秒"]));
+    if (playing && show.schemeId === +id) {
+      repeat.value = String(show.repeat);
+      interval.value = String(show.interval);
+    }
     const bundle = () => entries(def.cost).map(([id, qty]) => [id, qty * repeat.valueAsNumber]);
     const price = () => items(Object.fromEntries(bundle()));
     const status = info("", "");
@@ -4235,7 +4437,148 @@
     return box;
   }
 
+  function exhibitCard(exhibit) {
+    const config = catalog.gallery;
+    const {slotId, templateId, avatarId, pictureId, pieces, card} = exhibit;
+    const template = config?.templates?.[templateId];
+    const scene = catalog.scenes?.[template?.sceneId];
+    const title = "手作展卡 #" + slotId + " · " + (template?.name || "模板 #" + templateId);
+    const caption = "角色 #" + avatarId + (pictureId ? " · 头像 #" + pictureId : "") +
+      (scene ? " · " + scene.name : "");
+    const item = div("proposal", info(title, caption));
+    const names = pieces.map(id => config?.pieces?.[id]?.name || "外观 #" + id);
+    item.append(text("展示外观　" + (names.join("、") || "未穿戴")));
+    if (card) {
+      const name = catalog.draws?.schedules?.[card.scheduleId]?.cards?.[card.itemId]?.name;
+      item.append(text("展示藏品　" + (name || "#" + card.itemId)));
+    }
+    return item;
+  }
+
+  function galleryPanel(state) {
+    const config = catalog.gallery, data = state.gallery || {};
+    if (!config?.slotCount && !data.exhibit) return null;
+    const box = make("details", "panel guide", make("summary", "", "手作展厅"));
+    box.id = "gallery";
+    box.tabIndex = -1;
+    box.open = !!$(box.id)?.open;
+    const act = (type, args, note) => explore("gallery." + type, args, note, box.id);
+    box.append(text("展卡仅供展示，不改变装备或战斗属性。默认不展出。仅获准参观的好友能在读取庭院布局时看到已发布的展卡。"));
+    if (data.exhibit) {
+      box.append(exhibitCard(data.exhibit), row(info("已展出", "更改内容或切换展厅会自动撤展。离开展厅仍会保留展出。"),
+        button("撤下展卡", () => act("publish", {visible: false}, "展卡已撤下"), "quiet")));
+    } else box.append(small("当前未向访客展示展卡。"));
+    if (!config?.slotCount) return box;
+    const slots = Array.from({length: config.slotCount}, (_, i) => {
+      const slot = data.slots?.[i + 1];
+      const title = slot ? config.templates[slot.templateId]?.name || "旧模板" : "空位";
+      return [String(i + 1), "展厅 " + (i + 1) + " · " + title + (data.activeSlot === i + 1 ? "（当前）" : "")];
+    });
+    if (!journey.gallerySlot && data.activeSlot) journey.gallerySlot = String(data.activeSlot);
+    const selected = adventurePicker("gallerySlot", "选择展厅", slots);
+    const slotId = +selected.value, room = data.slots?.[slotId];
+    const templates = select("展厅模板", entries(config.templates).map(([id, spec]) => [id, spec.name]));
+    const templateArgs = () => ({slotId, templateId: +templates.value});
+    if (!room) {
+      box.append(row(label("展厅", selected), label("模板", templates), button("创建展厅", () =>
+        act("create", templateArgs(), "展厅已创建并进入"))));
+      return box;
+    }
+    if (slotId !== data.activeSlot) {
+      box.append(row(label("展厅", selected), button("进入展厅", () => act("enter", {slotId}, "已进入展厅"))));
+      return box;
+    }
+    box.append(row(label("展厅", selected), button("离开展厅", () => act("leave", {}, "已离开展厅"), "quiet")));
+    const setting = (title, pick, current, action, args) => {
+      if ([...pick.options].some(o => +o.value === current)) pick.value = String(current);
+      const apply = button(title, () => {
+        if (action === "avatar" && room.pieces.length && !confirm("更换展示角色会清空该展厅的展示外观。确定更换吗？")) return;
+        return act(action, args(+pick.value), "展卡已更新");
+      });
+      const update = () => { apply.disabled = !pick.value || +pick.value === current; };
+      pick.addEventListener("change", update);
+      update();
+      box.append(row(label(pick.getAttribute("aria-label"), pick), apply));
+    };
+    setting("更换模板", templates, room.templateId, "template", templateId => ({slotId, templateId}));
+    const actors = entries(state.world?.avatars).map(([id]) => [id, "角色 #" + id]);
+    if (!actors.length) {
+      box.append(small("拥有角色后可继续编辑展卡。"));
+      return box;
+    }
+    setting("选用展示角色", select("展示角色", actors), room.avatarId, "avatar", avatarId => ({avatarId}));
+    setting("保存展示头像", select("展示头像", [[0, "不展示头像"], ...actors]), data.pictureId || 0,
+      "picture", pictureId => ({pictureId}));
+    if (!room.avatarId) return box;
+    const owned = card => state.draws?.albums?.[card.scheduleId]?.owned?.[card.itemId] > 0;
+    const wardrobe = new Map();
+    for (const [id, item] of entries(config.pieces)) {
+      if (!wardrobe.has(item.slot)) wardrobe.set(item.slot, []);
+      const locked = item.card && !owned(item.card);
+      const req = item.card && catalog.draws?.schedules?.[item.card.scheduleId]?.cards?.[item.card.itemId];
+      const title = item.name + (locked ? " · 需要" + (req?.name || "藏品 #" + item.card.itemId) : "");
+      wardrobe.get(item.slot).push([id, title, locked]);
+    }
+    const outfit = div("tools");
+    const parts = [];
+    for (const [slot, choices] of wardrobe) {
+      const pick = select("外观槽位 " + slot, [["0", "不穿戴"], ...choices]);
+      const equipped = choices.find(([id]) => room.pieces.includes(+id));
+      if (equipped) pick.value = equipped[0];
+      for (const [id, , locked] of choices) pick.querySelector('[value="' + id + '"]').disabled = !!locked;
+      parts.push(pick);
+      outfit.append(label("槽位 " + slot, pick));
+    }
+    const pieces = () => parts.map(pick => +pick.value).filter(Boolean);
+    const wear = button("保存展示外观", () => act("outfit", {
+      avatarId: room.avatarId, sequence: data.sequence ?? 1, pieces: pieces()
+    }, "展卡外观已保存"));
+    const refreshOutfit = () => {
+      const selected = pieces();
+      wear.disabled = selected.length === room.pieces.length && selected.every(id => room.pieces.includes(id));
+    };
+    for (const part of parts) part.addEventListener("change", refreshOutfit);
+    refreshOutfit();
+    outfit.append(wear);
+    box.append(row(info("外观搭配", "每个槽位最多选一件。全部选“不穿戴”即可脱下。"), outfit));
+    const cards = [["", "不展示藏品"]];
+    for (const [scheduleId, schedule] of entries(catalog.draws?.schedules)) {
+      for (const [itemId, card] of entries(schedule.cards))
+        if (owned({scheduleId, itemId})) cards.push([scheduleId + "/" + itemId, schedule.name + " · " + card.name]);
+    }
+    if (cards.length > 1 || room.card) {
+      const pick = select("展卡藏品", cards);
+      const current = room.card ? room.card.scheduleId + "/" + room.card.itemId : "";
+      pick.value = current;
+      const save = button("保存展示藏品", () => {
+        const [scheduleId, itemId] = pick.value.split("/").map(Number);
+        return act("card", scheduleId ? {scheduleId, itemId} : {}, "展卡藏品已更新");
+      });
+      save.disabled = pick.value === current;
+      pick.addEventListener("change", () => { save.disabled = pick.value === current; });
+      box.append(row(label("展卡藏品", pick), save));
+    } else box.append(small("可在仓库的每日藏品中免费领取藏品，供展卡选用。"));
+    if (!data.exhibit) {
+      const publish = button("向获准访客展出", () => {
+        if (confirm("确认展出下方已保存的展卡吗？获准参观的好友可见模板、角色、外观、头像和所选藏品。"))
+          return act("publish", {visible: true}, "已向获准参观的好友展出");
+      }, "primary");
+      publish.disabled = state.housing?.mode !== "view";
+      box.append(row(info("已保存的展卡", publish.disabled ? "请先进入家园并结束编辑。" :
+        "展出不会开启庭院访问权限。修改后请先保存，再核对展卡。"), publish),
+        exhibitCard({slotId, ...room, pictureId: data.pictureId}));
+    }
+    return box;
+  }
+
   function housing(state) {
+    const rooms = courtyard(state);
+    const gallery = galleryPanel(state);
+    if (gallery) rooms.push(gallery);
+    return rooms;
+  }
+
+  function courtyard(state) {
     const config = catalog.housing, home = state.housing;
     if (!config?.gridSize) return [hint("本服暂未开放家园。")];
     const sync = () => change("home.enter", {}, "家园状态已更新");
@@ -5516,7 +5859,7 @@
     };
     const policies = [["closed", "关闭访问"], ["approval", "每次审批"], ["friends", "自动允许好友"]];
     const title = data ? "当前权限 · " + policies.find(([key]) => key === data.access)?.[1] : "参观权限默认关闭";
-    pane.append(row(info(title, "只对已登录的好友开放。访客只能查看庭院方案、舒适度和家具布局。"),
+    pane.append(row(info(title, "只对已登录的好友开放。访客可查看庭院方案、舒适度、家具布局和你主动发布的手作展卡。"),
       button(data ? "同步来访" : "查看庭院来访", sync, "quiet")));
     if (!data) return pane;
     const access = select("我的庭院访问权限", policies);
@@ -5579,6 +5922,7 @@
         layout.append(make("li", "", furniture + " · 方格 " + item.x + " / " + item.z + " · 朝向 " + item.rotation + "°"));
       }
       if (layout.childElementCount) section.append(visitChart(view.placements), layout);
+      if (view.exhibit) section.append(exhibitCard(view.exhibit));
       pane.append(section);
       adventureFocus(section.id);
       queueTimer = setTimeout(discard, Math.min(30000, view.expiresAt * 1000 - Date.now()));

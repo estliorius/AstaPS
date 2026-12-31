@@ -31,6 +31,7 @@ struct Restored {
 using Reconnect = std::function<Restored(std::int64_t known_revision)>;
 
 enum class ViewKind { snapshot, map, player, catalog };
+using VisitRequest = std::function<nlohmann::json(std::string_view, const nlohmann::json&)>;
 using AdvisorRead = std::function<kcp::Response(std::int32_t)>;
 using ReadView = std::function<kcp::Response(ViewKind)>;
 void project_intent(nlohmann::json& out, const nlohmann::json& enemy, const nlohmann::json& fight);
@@ -46,6 +47,7 @@ struct Console {
     const EventSink& emit;
     void run(const protocol::Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
              std::int64_t revision, const Post& post, const ReadView& read_view, const AdvisorRead& advisor,
+             const VisitRequest& visit,
              const RoomRequest& request_room,
              const std::function<void()>& check_connection, const Reconnect& reconnect,
              nlohmann::json& report) const;

@@ -126,7 +126,7 @@ void check_stage(const Json& stage, std::vector<std::int32_t>& targets, const Js
         if (sources.once(signal, id) && target != 1) throw Error("INVALID_STORY_TARGET");
         if (stage.contains("retroactive") && !stage.at("retroactive").is_boolean())
             throw Error("INVALID_STORY_HISTORY");
-        const bool historical = signal == "fireworks.launch" || signal == "sculpture.build" ||
+        const bool historical = signal == "beacons.pass" || signal == "fireworks.launch" || signal == "sculpture.build" ||
                                 signal == "transit.arrive" || signal == "scene.enter" || signal == "scene.interact" ||
                                 signal == "scene.flag" || signal == "device.activate" || signal == "bargain.complete";
         if (stage.value("retroactive", false) && (target != 1 || !historical))
@@ -218,6 +218,9 @@ void check_history(const Json& state, Json& record, std::int64_t now, const Sign
         if (signal == "bargain.complete") {
             const auto& deal = section(section(section(state, "bargains"), "records"), key);
             if (!deal.contains("completedAt") || number(deal.at("completedAt"), 0, last_second) > now) return;
+        } else if (signal == "beacons.pass") {
+            const auto& ledger = section(section(state, "beacons"), "passed");
+            if (!ledger.contains(key) || number(ledger.at(key), 0, last_second) > now) return;
         } else if (signal == "sculpture.build") {
             const auto& ledger = section(section(state, "sculpture"), "built");
             if (!ledger.contains(key) || number(ledger.at(key), 0, last_second) > now) return;

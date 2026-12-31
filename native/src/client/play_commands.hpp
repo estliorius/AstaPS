@@ -16,6 +16,15 @@ inline constexpr auto help =
     "claim STORY | story.spawn STORY STAGE ENTITY | story.despawn STORY STAGE ENTITY | "
     "story.review STORY STAGE | story.continue STORY STAGE | story.deliver STORY STAGE ITEM COUNT [ITEM COUNT ...] | "
     "enter SCENE | scene.move X Y Z | interact ENTITY | daily.claim | shop.buy ID COUNT | craft ID COUNT | "
+    "beacons.list | beacons.status | beacons.start COURSE VERSION practice/ranked | "
+    "beacons.tap RUN INDEX SEQUENCE north/east/south/west | beacons.cancel RUN | beacons.settle RUN | "
+    "beacons.claim COURSE | beacons.save SLOT VERSION WINDOW PASS OFFSET DIRECTION [OFFSET DIRECTION ...] | "
+    "beacons.delete SLOT VERSION | "
+    "home.enter | gallery.create SLOT TEMPLATE | gallery.enter SLOT | gallery.leave | gallery.template SLOT TEMPLATE | "
+    "gallery.avatar AVATAR | gallery.picture AVATAR_OR_0 | gallery.card SCHEDULE ITEM/clear | "
+    "gallery.outfit AVATAR SEQUENCE PIECE [PIECE ...]/clear | gallery.review | gallery.publish SLOT confirm | gallery.hide | "
+    "visit.list | visit.request HOST | visit.respond GUEST VISIT accept/reject | visit.layout HOST VISIT | "
+    "visit.leave HOST VISIT | visit.kick GUEST VISIT | "
     "advisor AVATAR | advisor.wear AVATAR INSTANCE [INSTANCE ...] | "
     "draws.list (free local collection) | draws.open TYPE SCHEDULE | draws.wish TYPE SCHEDULE ITEM_OR_0 | "
     "draws.pull TYPE SCHEDULE COUNT SEQUENCE | draws.history SCHEDULE | "
@@ -48,6 +57,7 @@ struct Command {
     Json args;
     bool packet = false;
     bool write = true;
+    std::int32_t confirm_slot = 0; // Local confirmation only. Never serialized.
 };
 
 [[noreturn]] inline void invalid() { throw Rejected{"INVALID_COMMAND"}; }
@@ -118,6 +128,13 @@ inline Command field(const std::vector<std::string>& words) {
 }
 
 Command room(const std::vector<std::string>& words);
+Command beacons(const std::vector<std::string>& words);
+Json beacons_result(const Command& cmd, const Json& state);
+Json beacons_list(const Json& catalog);
+Json read_catalog(const ReadView& read);
+Command gallery(const std::vector<std::string>& words);
+Json gallery_result(const Command& cmd, const Json& state);
+Json visit_result(const Command& cmd, const Json& data);
 Command equipment(const std::vector<std::string>& words);
 Json advice_view(const Command& cmd, std::uint32_t uid, std::int64_t revision, const AdvisorRead& read);
 Json verify_worn(const Command& cmd, const Json& state);
@@ -151,6 +168,8 @@ inline Command parse(const std::vector<std::string>& words) {
         return {name, "resonance.attune", {{"sceneId", id(1)}, {"areaId", id(2)}}};
     if (n == 4 && name == "bargains.offer")
         return {name, "bargains.offer", {{"bargainId", id(1)}, {"price", id(2)}, {"version", id(3)}}};
+    if (name.starts_with("beacons.")) return beacons(words);
+    if (name == "home.enter" || name.starts_with("gallery.") || name.starts_with("visit.")) return gallery(words);
     if (name == "advisor" || name == "advisor.wear") return equipment(words);
     if (name.starts_with("fireworks.") || name.starts_with("sculpture.")) return lights(words);
     if (name == "battle" && n == 1) return {name, "player", Json::object(), false, false};

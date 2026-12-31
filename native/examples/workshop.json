@@ -587,6 +587,25 @@
           "rewards": {"103": 2, "110": 1}
         }
       }
+    },
+    "13": {
+      "title": "换班前的最后一课",
+      "requires": [12],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "通过正式航标训练「近岸识向」，学会辨认近岸的三处灯位。",
+          "signal": "beacons.pass", "id": 971, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "通过正式航标训练「岬角巡望」，接替守塔员值夜。",
+          "signal": "beacons.pass", "id": 972, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "天还没亮，守塔员已经睡着了。你合上记录簿，独自守完了这一班。",
+          "rewards": {"104": 1}
+        }
+      }
     }
   },
   "navigation": {
@@ -1188,6 +1207,54 @@
     "sites": {
       "9611": {"name": "东侧灯座", "sceneId": 1, "layerId": 91, "position": [2, 0, -1], "range": 3},
       "9612": {"name": "西侧灯座", "sceneId": 1, "layerId": 91, "position": [-2, 0, 1], "range": 4}
+    }
+  },
+  "gallery": {
+    "slotCount": 3,
+    "templates": {
+      "981": {"name": "沿岸木廊", "sceneId": 9811},
+      "982": {"name": "灯匠阁楼", "sceneId": 9812},
+      "983": {"name": "船坞天台", "sceneId": 9813}
+    },
+    "pieces": {
+      "9801": {"name": "灰蓝围裙", "slot": 1},
+      "9802": {"name": "铜扣短披", "slot": 2},
+      "9803": {"name": "浮标背带", "slot": 1, "card": {"scheduleId": 931, "itemId": 9301}},
+      "9804": {"name": "小艇袖章", "slot": 3, "card": {"scheduleId": 931, "itemId": 9302}},
+      "9805": {"name": "潮纹帽", "slot": 4, "card": {"scheduleId": 931, "itemId": 9303}},
+      "9806": {"name": "帆布帽", "slot": 4}
+    }
+  },
+  "beacons": {
+    "scheduleId": 97,
+    "dailyLimit": 6,
+    "courses": {
+      "971": {
+        "name": "近岸识向",
+        "version": 1,
+        "window": 3,
+        "passHits": 2,
+        "points": [
+          {"offset": 2, "direction": "north"},
+          {"offset": 7, "direction": "west"},
+          {"offset": 13, "direction": "east"}
+        ],
+        "rewards": {"109": 1}
+      },
+      "972": {
+        "name": "岬角巡望",
+        "version": 1,
+        "requiresCourse": 971,
+        "window": 2,
+        "passHits": 3,
+        "points": [
+          {"offset": 3, "direction": "west"},
+          {"offset": 8, "direction": "south"},
+          {"offset": 12, "direction": "north"},
+          {"offset": 19, "direction": "east"}
+        ],
+        "rewards": {"110": 1}
+      }
     }
   }
 }

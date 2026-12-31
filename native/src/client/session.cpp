@@ -133,7 +133,7 @@ public:
         }
         const bool operation = returned && (req.method == "POST" || route == "connect/scene" ||
                                             route == "connect/map" || route.starts_with("advisor?avatarId="));
-        if (result->status != 200 && (room_tag || operation)) {
+        if (result->status != 200 && (room_tag || operation || route == "social")) {
             if (room_tag && result->status == 409) throw detail::Rejected{"ROOM_CONFLICT"};
             std::string code;
             if (result->status == 422 && bytes.size() <= 4096) {
@@ -438,6 +438,11 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                 auto bytes = game->request("GET", path.c_str(), token, {}, json_type, snapshot_limit, &current);
                 return kcp::Response{200, current, std::move(bytes)};
             };
+            auto visit = [&](std::string_view action, const Json& args) {
+                require(action == "visit.list" || action == "visit.request" || action == "visit.respond" ||
+                        action == "visit.layout" || action == "visit.leave" || action == "visit.kick");
+                return game->api("POST", "social", token, {{"action", std::string(action)}, {"args", args}});
+            };
             auto request_room = [&](std::int64_t after, const Json& command) {
                 // Rooms use their own CAS fields in the body. Never substitute
                 // a player's revision or send an arbitrary URL from the console.
@@ -512,7 +517,7 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                 return {current, std::move(room), rebuild};
             };
             console->run(handshake.schema, handshake.uid, token, local_kcp ? game_port : 0, revision,
-                         post, read_view, advisor, request_room, check_connection, reconnect, result);
+                         post, read_view, advisor, visit, request_room, check_connection, reconnect, result);
         }
     } catch (const Failure& failure) {
         error = failure.code;

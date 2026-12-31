@@ -7,6 +7,8 @@
 #include "binary.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
 #include "areas.hpp"
+#include "beacons.hpp"
+#include "gallery.hpp"
 #include "advisor.hpp"
 #include "sculpture.hpp"
 #include "fireworks.hpp"
@@ -629,6 +631,22 @@ constexpr Route routes[] = {
     {"IceCreatureLikeReq", "IceCreatureLikeRsp", sculpture_packet, true},
     {"GetGameplayRecommendationReq", "GetGameplayRecommendationRsp", advisor_packet, false},
     {"WearTpsEquipReq", "WearTpsEquipRsp", advisor_packet, true},
+    {"_BeyondCreateHallReq", "_BeyondCreateHallRsp", gallery_packet, true},
+    {"BeyondEnterDefaultHallReq", "BeyondHallSceneInfoNotify", gallery_packet, true},
+    {"BeyondHallSwitchSceneTemplateReq", "BeyondHallSwitchSceneTemplateRsp", gallery_packet, true},
+    {"BeyondChangeHallAvatarReq", "BeyondChangeHallAvatarRsp", gallery_packet, true},
+    {"BeyondSaveCostumeReq", "BeyondSaveCostumeRsp", gallery_packet, true},
+    {"SetBeyondProfilePictureReq", "SetBeyondProfilePictureRsp", gallery_packet, true},
+    {"_GetBeyondPlayerInfoReq", "_GetBeyondPlayerInfoRsp", gallery_packet, false},
+    {"_GetBeyondPlayerSocialInfoReq", "_GetBeyondPlayerSocialInfoRsp", gallery_packet, false},
+    {"GetBeyondGachaInfoReq", "_GetBeyondGachaInfoRsp", gallery_packet, false},
+    {"_BeyondDoGachaReq", "_BeyondDoGachaRsp", gallery_packet, true},
+    {"CheckUgcUpdateReq", "CheckUgcUpdateRsp", beacons_packet, false},
+    {"GetUgcBriefInfoReq", "GetUgcBriefInfoRsp", beacons_packet, false},
+    {"GetUgcReq", "GetUgcRsp", beacons_packet, false},
+    {"MusicGameStartReq", "_MusicGameBookStartRsp", beacons_packet, true},
+    {"_MusicGameBookStartReq", "_MusicGameBookStartRsp", beacons_packet, true},
+    {"_MusicGameBookSettleReq", "_MusicGameBookSettleRsp", beacons_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},
@@ -692,7 +710,7 @@ Json bundle(Context& ctx) {
         // operations, connection transitions, the heartbeat and nested bundles
         // are deliberately outside this table or explicitly excluded.
         if (route == std::end(routes) || route->handler == ping || route->handler == bundle ||
-            name == "BargainOfferPriceReq" || name == "DoGachaReq")
+            name == "BargainOfferPriceReq" || name == "DoGachaReq" || name == "_BeyondDoGachaReq")
             throw Error("INVALID_BATCH_MEMBER");
         const auto payload = item.contains("body")
             ? binary::bytes(item.at("body"), 65536, "BATCH_TOO_LARGE") : std::string{};

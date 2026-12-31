@@ -34,7 +34,7 @@ workshop = all_files["workshop"]
 # The small standalone economy and equipment examples use other item IDs
 # or quotas. The campaign fragments below share a single content catalogue.
 for name in ("combat", "scenes", "dungeons", "stories", "field", "resonance", "objectives", "trials", "tower", "challenge", "navigation",
-             "onboarding", "supplies", "scenarios", "civic", "facilities", "hazards", "devices", "bargains", "journal", "estates", "transit", "reclamation", "residents", "housing", "gear", "seasons", "exchange", "draws", "fireworks", "sculpture", "investigation"):
+             "onboarding", "supplies", "scenarios", "civic", "facilities", "hazards", "devices", "bargains", "journal", "estates", "transit", "reclamation", "residents", "housing", "gear", "seasons", "exchange", "draws", "gallery", "beacons", "fireworks", "sculpture", "investigation"):
     if all_files[name][name] != workshop[name]:
         raise SystemExit(f"workshop.json diverges from {name}.json")
 
@@ -46,10 +46,11 @@ needs = {
     "bargains": ("scenes",),
     "estates": ("housing",),
     "transit": ("scenes", "facilities", "housing"),
+    "gallery": ("draws",),
     "fireworks": ("scenes", "devices"),
     "sculpture": ("scenes", "devices", "transit", "facilities", "housing"),
     "reclamation": ("gear", "equipment"),
-    "journal": ("onboarding", "scenes", "trials", "combat", "stories", "dungeons", "devices", "bargains", "field", "resonance", "transit", "facilities", "housing", "sculpture", "fireworks"),
+    "journal": ("onboarding", "scenes", "trials", "combat", "stories", "dungeons", "devices", "bargains", "field", "resonance", "transit", "facilities", "housing", "sculpture", "fireworks", "beacons"),
     "residents": ("housing", "training"),
     "scenarios": ("scenes",),
     "field": ("scenes",),
@@ -59,9 +60,9 @@ needs = {
     "dungeons": ("combat",),
     "tower": ("combat",),
     "challenge": ("combat",),
-    "stories": ("scenes", "combat", "dungeons", "devices", "bargains", "field", "resonance", "transit", "facilities", "housing", "sculpture", "fireworks"),
+    "stories": ("scenes", "combat", "dungeons", "devices", "bargains", "field", "resonance", "transit", "facilities", "housing", "sculpture", "fireworks", "beacons"),
     "seasons": ("economy", "combat", "dungeons", "exchange"),
-    "investigation": ("economy", "scenes", "stories", "combat", "dungeons", "tower", "devices", "bargains", "field", "resonance", "transit", "facilities", "housing", "sculpture", "fireworks"),
+    "investigation": ("economy", "scenes", "stories", "combat", "dungeons", "tower", "devices", "bargains", "field", "resonance", "transit", "facilities", "housing", "sculpture", "fireworks", "beacons"),
 }
 
 with tempfile.TemporaryDirectory() as home:

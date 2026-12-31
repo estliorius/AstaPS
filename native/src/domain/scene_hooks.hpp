@@ -21,6 +21,7 @@ inline constexpr Hook hooks[]{
     {"raid.perfect", "onRaid", "dungeons"},
     {"bargain.complete", "onDeal", "bargains"},
     {"device.activate", "onDevice", "devices"},
+    {"beacons.pass", "onCourse", "beacons", "courses"},
     {"sculpture.build", "onSculpture", "sculpture", "models"},
     {"fireworks.launch", "onFireworks", "fireworks", "schemes"},
     {"transit.arrive", "onArrive", "transit", "stations"}
