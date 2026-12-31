@@ -109,6 +109,61 @@ void imported_uids(const fs::path& file) {
     require(db.healthy());
 }
 
+void imported_credentials(const fs::path& root) {
+    const auto file = root / "pending.db";
+    const auto backup = root / "pending-copy.db";
+    Repository db(file);
+    expect<std::invalid_argument>([&] { db.import_account("bad.name", 7); });
+    expect<std::invalid_argument>([&] { db.import_account("bad-uid", 0); });
+    db.import_account("pending", 7);
+    db.import_account("other", 8);
+    expect<Conflict>([&] { db.import_account("pending", 9); });
+    expect<Conflict>([&] { db.import_account("conflict", 8); });
+    require(db.list_accounts().size() == 2 && !db.find_by_uid(9));
+    require(db.find_by_uid(7)->disabled && db.password_reset_required(7));
+    expect<PasswordResetRequired>([&] { db.set_disabled(7, false); });
+    expect<std::runtime_error>([&] { sql(file, "UPDATE accounts SET disabled=0 WHERE uid=7"); });
+    require(!db.login("pending", password));
+    sql(file, R"(
+        CREATE TEMP TABLE check_import(n INTEGER CHECK(n=2));
+        INSERT INTO check_import SELECT count(DISTINCT salt) FROM accounts;
+        INSERT INTO check_import SELECT count(DISTINCT password_hash) FROM accounts;
+    )");
+    db.backup(backup);
+    Repository::restore(backup, root / "pending-restored.db");
+    Repository restored(root / "pending-restored.db");
+    require(restored.password_reset_required(7));
+    expect<PasswordResetRequired>([&] { restored.set_disabled(7, false); });
+    sql(file, "CREATE TRIGGER fail BEFORE UPDATE ON accounts BEGIN SELECT RAISE(ABORT,'test'); END");
+    expect<std::runtime_error>([&] { db.reset_password(7, password); });
+    sql(file, "DROP TRIGGER fail");
+    require(db.password_reset_required(7));
+    Repository peer(file);
+    peer.reset_password(7, password);
+    require(!db.password_reset_required(7) && db.find_by_uid(7)->disabled);
+    db.set_disabled(7, false);
+    require(peer.login("pending", password).has_value());
+    require(db.password_reset_required(8) && restored.password_reset_required(7) && db.healthy());
+
+    // Older v1 databases have no pending column. Opening and changing a
+    // password must leave their layout intact.
+    const auto old = root / "previous-schema.db";
+    { Repository original(old); }
+    sql(old, "ALTER TABLE accounts DROP COLUMN password_pending");
+    Repository prior(old);
+    prior.create_account("existing", password, 7);
+    prior.set_disabled(7, true);
+    require(!prior.password_reset_required(7));
+    prior.reset_password(7, "new password");
+    prior.set_disabled(7, false);
+    require(prior.login("existing", "new password").has_value());
+    expect<std::runtime_error>([&] { prior.import_account("unavailable", 8); });
+    sql(old, R"(
+        CREATE TEMP TABLE unchanged(n INTEGER CHECK(n=0));
+        INSERT INTO unchanged SELECT count(*) FROM pragma_table_info('accounts') WHERE name='password_pending';
+    )");
+}
+
 void capacity(const fs::path& file) {
     Repository first(file);
     Repository second(file);
@@ -363,6 +418,7 @@ int main() {
         Temporary temp;
         accounts(temp.root / "accounts.db");
         imported_uids(temp.root / "imported.db");
+        imported_credentials(temp.root);
         sessions(temp.root / "sessions.db");
         capacity(temp.root / "capacity.db");
         players(temp.root / "players.db");

@@ -108,6 +108,11 @@ void round_trip() {
         require(db.healthy() && db.active_sessions() == 0);
         require(db.find_account("not-for-logs")->uid == 99 && db.find_by_uid(99)->disabled);
         require(db.find_by_uid(101)->disabled && !db.load_player(101));
+        require(db.password_reset_required(99) && db.password_reset_required(101));
+        bool flagged = false;
+        try { db.set_disabled(99, false); }
+        catch (const io::xiaohua::storage::PasswordResetRequired&) { flagged = true; }
+        require(flagged && db.find_by_uid(99)->disabled);
         const auto player = db.load_player(99).value();
         require(player.version == 1 && player.state.at("schema") == 1 && player.state.at("mail").empty());
         require(player.state.at("world").at("avatars").at("20").at("fetterRewardFloor") == 7);
@@ -126,6 +131,7 @@ void round_trip() {
         require(world.at("scenes").at("3").at("points").at("9").at("claimedAt") == 0);
         require(!db.login("not-for-logs", "sensitive-marker"));
         db.reset_password(99, "test replacement");
+        require(!db.password_reset_required(99) && db.password_reset_required(101));
         require(!db.login("not-for-logs", "test replacement"));
         db.set_disabled(99, false);
     }

@@ -97,7 +97,9 @@ Json accounts(storage::Repository& db, const std::vector<std::string>& words) {
         account->disabled = action == "disable";
         db.set_disabled(uid, account->disabled);
     } else if (action != "show") throw UsageError{};
-    return describe(*account);
+    auto result = describe(*account);
+    result["passwordResetRequired"] = db.password_reset_required(uid);
+    return result;
 }
 } // namespace
 

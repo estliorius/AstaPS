@@ -284,6 +284,50 @@ class Native(unittest.TestCase):
         self.assertEqual(self.cli("table", archive, path), {"名称":"示例"})
         self.assertEqual(self.cli("table", archive, "规则.json"), {"名称":"示例"})
 
+    def test_import_requires_an_explicit_password_reset_and_activation(self):
+        source = self.root / "旧服导出"
+        source.mkdir()
+        def collection(name, *rows):
+            (source / (name + ".jsonl")).write_text(
+                "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+        collection("accounts", {"_id": "a", "username": self.account["username"], "password": self.password})
+        collection("players", {"_id": 7001, "accountId": "a", "nickname": "迁移测试"})
+        collection("avatars")
+        collection("items")
+        collection("mail", {"_id": "m1", "ownerUid": 7001, "isRead": False, "isAttachmentGot": False,
+                            "mailContent": {"title": "领取", "content": "导入测试", "sender": "管理员"},
+                            "sendTime": 1700000000, "expireTime": {"$numberLong": "4102444800"},
+                            "stateValue": 1, "importance": 1,
+                            "itemList": [{"itemId": 201, "itemCount": 7, "itemLevel": 1}]})
+        self.assertEqual(self.cli("migrate", source.name, code=1)["error"]["code"], "MAIL_NOT_REQUESTED")
+        dry = self.cli("migrate", source.name, "--include-mail")
+        self.assertTrue(dry["dryRun"] and dry["accountsRequireResetAndEnable"])
+        self.assertFalse((self.root / "astaps.sqlite3").exists())
+        result = self.cli("migrate", source.name, "astaps.sqlite3", "--include-mail")
+        self.assertTrue(result["published"])
+        self.assertEqual(result["counts"], dry["counts"])
+        self.assertTrue(self.cli("account", "show", "7001")["passwordResetRequired"])
+        self.assertEqual(self.cli("account", "enable", "7001", code=1)["error"], "PASSWORD_RESET_REQUIRED")
+        with self.running():
+            self.assertEqual(self.call("/api/v1/login", self.account)[0], 401)
+            reset = self.cli("account", "resetpassword", "7001", stdin=self.password + "\n")
+            self.assertTrue(reset["disabled"])
+            self.assertFalse(reset["passwordResetRequired"])
+            self.assertEqual(self.call("/api/v1/login", self.account)[0], 401)
+            self.cli("account", "enable", "7001")
+            token = self.login()
+            original = self.call("/api/v1/player", token=token)[2]["data"]
+            self.assertEqual(original["state"]["profile"]["nickname"], "迁移测试")
+            self.assertEqual(original["state"]["inventory"], {})
+            claim = {"version": original["version"], "action": "mail.claim", "args": {"id": 1}}
+            code, _, response = self.call("/api/v1/actions", claim, token=token)
+            self.assertEqual(code, 200)
+            self.assertEqual(response["data"]["state"]["inventory"], {"201": 7})
+            claim["version"] = response["data"]["version"]
+            self.assertEqual(self.call("/api/v1/actions", claim, token=token)[2]["error"], "MAIL_ALREADY_CLAIMED")
+        self.assertEqual(self.cli("player", "show", "7001")["state"]["inventory"], {"201": 7})
+
     def test_auth_profiles_transactions_and_recovery(self):
         self.create_user()
         self.cli("give", "7001", "42", "9")

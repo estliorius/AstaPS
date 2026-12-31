@@ -44,6 +44,11 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+class PasswordResetRequired : public std::runtime_error {
+public:
+    PasswordResetRequired() : std::runtime_error("Password reset required before activation") {}
+};
+
 // A thread-safe repository. Multiple processes may use the same local SQLite file.
 // Bad inputs throw invalid_argument, mutations of unknown UIDs throw out_of_range,
 // and database errors throw runtime_error. Callers must enforce access to admin methods.
@@ -60,6 +65,10 @@ public:
     // A positive requested UID is preferred. If occupied, reserve the next free UID.
     // Usernames are case sensitive. Duplicate usernames throw Conflict.
     Account create_account(std::string_view username, std::string_view password, std::int32_t requested_uid = 0);
+    // Offline import only. Reserve exactly this UID, disabled and with no usable
+    // login credential. Calling reset_password does not by itself enable login.
+    void import_account(std::string_view username, std::int32_t uid);
+    bool password_reset_required(std::int32_t uid) const;
     std::optional<Account> find_account(std::string_view username) const;
     std::optional<Account> find_by_uid(std::int32_t uid) const;
     std::vector<Account> list_accounts(std::size_t limit = 100, std::int32_t after_uid = 0) const;

@@ -9,9 +9,6 @@
 #include <io/xiaohua/storage/storage.hpp>
 #include <io/xiaohua/support/json.hpp>
 
-#include <openssl/crypto.h>
-#include <openssl/rand.h>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -625,31 +622,10 @@ Accounts read_export(const fs::path& directory, Report& report, const Json& rule
     return accounts;
 }
 
-struct Password {
-    std::array<unsigned char, 32> random{};
-    std::array<char, 64> hex{};
-    ~Password() {
-        OPENSSL_cleanse(random.data(), random.size());
-        OPENSSL_cleanse(hex.data(), hex.size());
-    }
-    std::string_view generate() {
-        constexpr std::string_view digits = "0123456789abcdef";
-        check(RAND_bytes(random.data(), static_cast<int>(random.size())) == 1, "RANDOM_FAILED");
-        for (std::size_t i = 0; i < random.size(); ++i) {
-            hex[i * 2] = digits[random[i] >> 4];
-            hex[i * 2 + 1] = digits[random[i] & 15];
-        }
-        return {hex.data(), hex.size()};
-    }
-};
-
 void publish(const Accounts& accounts, const fs::path& destination) {
     storage::Repository staging(":memory:");
     for (const auto& [key, account] : accounts) {
-        Password secret;
-        auto created = staging.create_account(account.username, secret.generate(), account.uid);
-        check(created.uid == account.uid, "UID_CHANGED");
-        staging.set_disabled(account.uid, true);
+        staging.import_account(account.username, account.uid);
         if (account.player.line)
             staging.save_player(account.uid, 0, Json::parse(account.player.projected));
     }

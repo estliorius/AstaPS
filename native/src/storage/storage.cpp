@@ -238,7 +238,9 @@ void migrate(sqlite3* db, bool fresh) {
                 username TEXT NOT NULL UNIQUE COLLATE BINARY,
                 disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)),
                 salt BLOB NOT NULL CHECK(length(salt)=16),
-                password_hash BLOB NOT NULL CHECK(length(password_hash)=32)
+                password_hash BLOB NOT NULL CHECK(length(password_hash)=32),
+                password_pending INTEGER NOT NULL DEFAULT 0
+                    CHECK(password_pending IN (0,1) AND (password_pending=0 OR disabled=1))
             ) STRICT;
             INSERT INTO sqlite_sequence(name,seq) VALUES ('accounts',10000);
             CREATE TABLE uid_counter(
@@ -399,11 +401,19 @@ void invalidate(sqlite3* db, std::int32_t uid) {
     remove.bind(1, uid);
     remove.run();
 }
+
+bool password_pending(sqlite3* db, std::int32_t uid) {
+    Statement query(db, "SELECT password_pending FROM accounts WHERE uid=?");
+    query.bind(1, uid);
+    if (!query.row()) throw std::out_of_range("Unknown account UID");
+    return query.integer(0) != 0;
+}
 } // namespace
 
 struct Repository::Impl {
     Database handle{nullptr, sqlite3_close_v2};
     std::mutex mutex;
+    bool has_pending_flag = false;
 
     Impl(const fs::path& path, Open mode) {
         if (path == ":memory:" && mode == Open::existing) throw std::invalid_argument("Missing database");
@@ -417,6 +427,10 @@ struct Repository::Impl {
             }
         }
         migrate(handle.get(), fresh);
+        // Earlier v1 files have normal password verifiers on every account.
+        // Keep opening them read/write without altering the operator's schema.
+        has_pending_flag = scalar(handle.get(),
+            "SELECT count(*) FROM pragma_table_info('accounts') WHERE name='password_pending'") == 1;
     }
 };
 
@@ -451,6 +465,31 @@ Account Repository::create_account(std::string_view username, std::string_view p
     return result;
 }
 
+void Repository::import_account(std::string_view username, std::int32_t uid) {
+    if (uid <= 0 || !valid_username(username)) throw std::invalid_argument("Invalid imported account");
+    if (!impl_->has_pending_flag) throw std::runtime_error("Import requires a fresh database");
+    std::lock_guard lock(impl_->mutex);
+    auto* db = impl_->handle.get();
+    // No secret is created during import. Each fixed-width legacy slot gets
+    // independent random filler. The SQL constraint prevents activation until
+    // a real salted verifier replaces both slots in the reset transaction.
+    Statement insert(db, R"(
+        INSERT INTO accounts(uid,username,disabled,salt,password_hash,password_pending)
+        VALUES(?,?,1,?,?,1) ON CONFLICT DO NOTHING
+    )");
+    insert.bind(1, uid);
+    insert.bind(2, username);
+    insert.bind(3, random_bytes<Salt>());
+    insert.bind(4, random_bytes<Digest>());
+    insert.run();
+    if (!sqlite3_changes(db)) throw Conflict("Username or UID already exists");
+}
+
+bool Repository::password_reset_required(std::int32_t uid) const {
+    std::lock_guard lock(impl_->mutex);
+    return impl_->has_pending_flag && password_pending(impl_->handle.get(), uid);
+}
+
 std::optional<Account> Repository::find_account(std::string_view username) const {
     if (!valid_username(username)) return std::nullopt;
     std::lock_guard lock(impl_->mutex);
@@ -481,6 +520,7 @@ void Repository::set_disabled(std::int32_t uid, bool disabled) {
     std::lock_guard lock(impl_->mutex);
     auto* db = impl_->handle.get();
     Transaction tx(db);
+    if (!disabled && impl_->has_pending_flag && password_pending(db, uid)) throw PasswordResetRequired{};
     Statement change(db, "UPDATE accounts SET disabled=? WHERE uid=?");
     change.bind(1, disabled);
     change.bind(2, uid);
@@ -497,7 +537,9 @@ void Repository::reset_password(std::int32_t uid, std::string_view password) {
     std::lock_guard lock(impl_->mutex);
     auto* db = impl_->handle.get();
     Transaction tx(db);
-    Statement change(db, "UPDATE accounts SET salt=?,password_hash=? WHERE uid=?");
+    Statement change(db, impl_->has_pending_flag
+        ? "UPDATE accounts SET salt=?,password_hash=?,password_pending=0 WHERE uid=?"
+        : "UPDATE accounts SET salt=?,password_hash=? WHERE uid=?");
     change.bind(1, salt);
     change.bind(2, key);
     change.bind(3, uid);

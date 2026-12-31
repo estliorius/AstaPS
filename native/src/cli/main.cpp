@@ -197,6 +197,8 @@ int entry(const std::vector<std::string>& args) {
         return fail(as_json, "USAGE", 2);
     } catch (const domain::Error& rejected) {
         return fail(as_json, rejected.what());
+    } catch (const storage::PasswordResetRequired&) {
+        return fail(as_json, "PASSWORD_RESET_REQUIRED");
     } catch (const storage::Conflict&) {
         return fail(as_json, "CONFLICT");
     } catch (const json::exception&) {

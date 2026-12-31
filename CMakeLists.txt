@@ -209,7 +209,7 @@ target_link_libraries(astaps_settings PRIVATE io::xiaohua::tables)
 astaps_module(migration native/src/migration/migration.cpp native/src/migration/preferences.cpp
     native/src/migration/mail.cpp)
 target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::xiaohua::support
-    io::xiaohua::equipment io::xiaohua::markers io::xiaohua::profile io::xiaohua::economy OpenSSL::Crypto)
+    io::xiaohua::equipment io::xiaohua::markers io::xiaohua::profile io::xiaohua::economy)
 astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/social.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
     native/src/protocol/markers.cpp native/src/protocol/expeditions.cpp)
