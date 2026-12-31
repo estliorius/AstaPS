@@ -1,10 +1,36 @@
 #include "handlers.hpp"
+#include <io/xiaohua/domain/equipment.hpp>
+#include <map>
 #include <set>
 
 namespace io::xiaohua::protocol::handlers {
 namespace {
 std::int32_t guid(const Json& input, string_view name) {
     return identifier(input.value(name, ""));
+}
+
+Json selected_gear(const Json& input) {
+    auto ids = Json::array();
+    for (const auto& value : batch(input, "equip_guid_list"))
+        ids.push_back(identifier(value.get_ref<const std::string&>()));
+    return {{"avatarId", guid(input, "avatar_guid")}, {"ids", std::move(ids)}};
+}
+
+Json avatar_view(const Json& member, int avatar, const Json& gear) {
+    Json view{{"avatar_id", avatar}, {"guid", std::to_string(avatar)}};
+    std::map<std::int32_t, std::string> sorted;
+    for (const auto& [key, item] : gear.at("items").items()) {
+        if (item.at("avatarId") == avatar) sorted.emplace(positive(item.at("slot")), key);
+    }
+    for (const auto& entry : sorted) view["equip_guid_list"].push_back(entry.second);
+    if (member.contains("skillLevelMap")) view["skill_level_map"] = member.at("skillLevelMap");
+    if (member.contains("talentIdList")) view["talent_id_list"] = member.at("talentIdList");
+    const auto& appearance = section(member, "appearance");
+    if (appearance.contains("flyCloak")) view["wearing_flycloak_id"] = appearance.at("flyCloak");
+    if (appearance.contains("costume")) view["costume_id"] = appearance.at("costume");
+    if (appearance.contains("weaponSkin")) view["_weapon_skin_id"] = appearance.at("weaponSkin");
+    if (appearance.contains("traceEffect")) view["_trace_effect_id"] = appearance.at("traceEffect");
+    return view;
 }
 
 Json materials(const Json& input) {
@@ -76,6 +102,26 @@ Json equip(Context& ctx) {
     const auto avatar = guid(ctx.in, "avatar_guid");
     ctx.change("equipment.equip", {{"id", item}, {"avatarId", avatar}});
     return {{"equip_guid", std::to_string(item)}, {"avatar_guid", std::to_string(avatar)}};
+}
+
+Json equip_batch(Context& ctx) {
+    const auto type = ctx.in.value("equip_type", "EquipBatchType_NONE");
+    if (type != "EquipBatchType_NONE" && type != "EquipBatchType_AUTO" && type != "EquipBatchType_CUSTOM")
+        throw Error("UNSUPPORTED_EQUIP_TYPE");
+    if (ctx.in.contains("IEBFLBFMENP")) throw Error("UNSUPPORTED_EQUIP_TYPE");
+    ctx.change("equipment.loadout", selected_gear(ctx.in));
+    return Json::object();
+}
+
+Json equip_preview(Context& ctx) {
+    const auto index = domain::number(ctx.in.value("index", Json(0)), 0, 2);
+    const auto args = selected_gear(ctx.in);
+    const auto& state = ctx.read();
+    const auto proposed = domain::equipment::loadout(state, args, ctx.players.catalog());
+    const auto avatar = positive(args.at("avatarId"));
+    const auto& member = state.at("world").at("avatars").at(std::to_string(avatar));
+    return {{"index", index}, {"avatar_info", avatar_view(member, avatar, proposed)},
+            {"_preview_avatar_info", avatar_view(member, avatar, state.at("equipment"))}};
 }
 
 Json unequip(Context& ctx) {

@@ -30,7 +30,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 心跳与玩家存档（67 种）
+## 心跳与玩家存档（69 种）
 
 表中的 `Req` 对应同名前缀的 `Rsp`。使用通知的请求单独标明回复类型。
 
@@ -98,6 +98,8 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `AvatarFetterLevelRewardReq` | 是 | `avatar_guid` 和 `fetter_level`，成功后返回一帧 `AvatarFetterRewardGetNotify` |
 | `AvatarPromoteReq` | 是 | 按 `guid` 突破，校验当前等级上限、玩家等级和材料 |
 | `TakePlayerLevelRewardReq` | 是 | 按 `level` 领取已解锁的等级奖励，返回冻结的 `reward_id` |
+| `SetEquipAvatarPreviewReq` | 否 | 传 `avatar_guid`、非空 `equip_guid_list` 和 0 至 2 的 `index`。返回 `avatar_info` 试穿后和 `_preview_avatar_info` 试穿前的编号、技能及外观，不含战斗属性 |
+| `SetEquipBatchReq` | 是 | 一次给 `avatar_guid` 穿戴 `equip_guid_list` 中的 1 至 32 件实例，槽位不可重复，服务端不自动挑选装备 |
 | `WearEquipReq` | 是 | 将 `equip_guid` 实例穿戴给 `avatar_guid` 对应的角色 |
 | `TakeoffEquipReq` | 是 | 卸下 `avatar_guid` 的 `slot` 槽位装备 |
 | `SetEquipLockStateReq` | 是 | `target_equip_guid` 和 `is_locked`，解锁时布尔字段可以省略 |

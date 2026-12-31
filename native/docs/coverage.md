@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **78** 个请求处理器，其中 74 个与旧版同名，4 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **80** 个请求处理器，其中 76 个与旧版同名，4 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（74）
+## 原生版已注册同名处理器（76）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -66,6 +66,8 @@
 | `ReadPrivateChatReq` | 5257 | `HandlerReadPrivateChatReq` | `ReadPrivateChatRsp` |
 | `SceneTransToPointReq` | 3859 | `HandlerSceneTransToPointReq` | `SceneTransToPointRsp` |
 | `SetChatEmojiCollectionReq` | 22022 | `HandlerSetChatEmojiCollectionReq` | `SetChatEmojiCollectionRsp` |
+| `SetEquipAvatarPreviewReq` | 1613 | `HandlerReliquaryRequests` | `SetEquipAvatarPreviewRsp` |
+| `SetEquipBatchReq` | 737 | `HandlerReliquaryRequests` | `SetEquipBatchRsp` |
 | `SetEquipLockStateBatchReq` | 29390 | `HandlerReliquaryRequests` | `SetEquipLockStateBatchRsp` |
 | `SetEquipLockStateReq` | 29103 | `HandlerSetEquipLockStateReq` | `SetEquipLockStateRsp` |
 | `SetNameCardReq` | 23687 | `HandlerSetNameCardReq` | `SetNameCardRsp` |
@@ -95,7 +97,7 @@
 | `GetAllMailReq` | 3276 | — | `GetAllMailRsp` |
 | `GetOnlinePlayerInfoReq` | 9298 | — | `GetOnlinePlayerInfoRsp` |
 
-## 原生版仅有编解码（254）
+## 原生版仅有编解码（252）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -311,8 +313,6 @@
 | `SetBeyondProfilePictureReq` | 1687 | `HandlerSetBeyondProfilePictureReq` | — |
 | `SetCodexPushtipsReadReq` | 574 | `HandlerSetCodexPushtipsReadReq` | — |
 | `SetEntityClientDataNotify` | 5398 | `HandlerSetEntityClientDataNotify` | — |
-| `SetEquipAvatarPreviewReq` | 1613 | `HandlerReliquaryRequests` | — |
-| `SetEquipBatchReq` | 737 | `HandlerReliquaryRequests` | — |
 | `SetFriendEnterHomeOptionReq` | 23655 | `HandlerSetFriendEnterHomeOptionReq` | — |
 | `SetOpenStateReq` | 1019 | `HandlerSetOpenStateReq` | — |
 | `SetPlayerBornDataReq` | 22141 | `HandlerSetPlayerBornDataReq` | — |

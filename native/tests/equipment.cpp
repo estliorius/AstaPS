@@ -210,6 +210,29 @@ void materials_and_limits() {
     p.denied("equipment.grant", standard, "EQUIPMENT_ID_EXHAUSTED", true);
 }
 
+void bulk_loadout() {
+    Player p;
+    p.grant(501);
+    p.grant(502);
+    p.grant(503);
+    p.grant(503);
+    p.act("equipment.equip", target);
+    p.act("equipment.equip", {{"id", 2}, {"avatarId", 8}});
+    p.act("equipment.equip", {{"id", 4}, {"avatarId", 7}});
+    const auto before = p.state;
+    const Json request{{"avatarId", 7}, {"ids", {2, 3}}};
+    auto plan = equipment::loadout(p.state, request, p.rules);
+    CHECK(before == p.state);
+    p.denied("equipment.loadout", {{"avatarId", 7}, {"ids", {2, 1}}}, "DUPLICATE_EQUIPMENT_SLOT");
+    p.denied("equipment.loadout", {{"avatarId", 7}, {"ids", {2, 99}}}, "EQUIPMENT_NOT_FOUND");
+    p.denied("equipment.loadout", {{"avatarId", 99}, {"ids", {2, 3}}}, "AVATAR_NOT_OWNED");
+    p.denied("equipment.loadout", {{"avatarId", 7}, {"ids", Json::array()}}, "INVALID_BATCH");
+    p.act("equipment.loadout", request);
+    CHECK(p.equipment_state() == plan);
+    CHECK(p.item(1).at("avatarId") == 8 && p.item(2).at("avatarId") == 7);
+    CHECK(p.item(3).at("avatarId") == 7 && p.item(4).at("avatarId") == 0);
+}
+
 void invalid_records() {
     Player p;
     p.grant();
@@ -240,4 +263,5 @@ int main() {
     swap_and_retire();
     materials_and_limits();
     invalid_records();
+    bulk_loadout();
 }

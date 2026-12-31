@@ -483,6 +483,33 @@ void equipment(Fixture& f) {
     f.error("TakeoffEquipReq", takeoff, "EQUIPMENT_NOT_FOUND");
 }
 
+void loadout(Fixture& f) {
+    f.admin("equipment.grant", {{"itemId", 503}});
+    f.admin("equipment.equip", {{"avatarId", 7}, {"id", 2}});
+    f.admin("equipment.equip", {{"avatarId", 8}, {"id", 1}});
+    const Json args{{"avatar_guid", "7"}, {"equip_guid_list", {"3", "1"}}};
+    Json bad = args;
+    bad["equip_guid_list"] = {"1", "2"};
+    f.error("SetEquipBatchReq", bad, "DUPLICATE_EQUIPMENT_SLOT");
+    f.error("SetEquipAvatarPreviewReq", bad, "DUPLICATE_EQUIPMENT_SLOT");
+    const auto before = f.players.get(f.uid);
+    auto query = args;
+    query["index"] = 2;
+    const auto result = f.send("SetEquipAvatarPreviewReq", query, false);
+    require(result.at("index") == 2);
+    require(result.at("_preview_avatar_info").at("equip_guid_list") == Json::array({"2"}));
+    const auto& view = result.at("avatar_info");
+    require(view.at("equip_guid_list") == Json::array({"1", "3"}) && view.at("guid") == "7");
+    require(view.at("skill_level_map").at("701") == 2 && view.at("talent_id_list") == Json::array({7101}));
+    require(view.at("wearing_flycloak_id") == 43 && view.at("_weapon_skin_id") == 43);
+    require(f.players.get(f.uid).state == before.state);
+    auto wear = args;
+    wear["equip_type"] = "EquipBatchType_CUSTOM";
+    require(f.send("SetEquipBatchReq", wear).empty());
+    const auto items = f.players.get(f.uid).state.at("equipment").at("items");
+    require(items.at("1").at("avatarId") == 7 && items.at("2").at("avatarId") == 8 && items.at("3").at("avatarId") == 7);
+}
+
 void concurrent_purchase(Fixture& f) {
     const auto before = f.players.get(f.uid);
     const auto request = f.frame("BuyGoodsReq", {{"shop_type", 1}, {"goods", {{"goods_id", 2}}}, {"buy_count", 1}});
@@ -538,6 +565,7 @@ int main() {
     training(fixture);
     use_item(fixture);
     processing(fixture);
+    loadout(fixture);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

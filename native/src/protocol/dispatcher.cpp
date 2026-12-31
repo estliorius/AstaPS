@@ -400,6 +400,8 @@ constexpr Route routes[] = {
     {"AvatarFetterLevelRewardReq", "AvatarFetterRewardGetNotify", friendship_reward, true},
     {"TakePlayerLevelRewardReq", "TakePlayerLevelRewardRsp", level_reward, true},
     {"WearEquipReq", "WearEquipRsp", equip, true},
+    {"SetEquipBatchReq", "SetEquipBatchRsp", equip_batch, true},
+    {"SetEquipAvatarPreviewReq", "SetEquipAvatarPreviewRsp", equip_preview, false},
     {"TakeoffEquipReq", "TakeoffEquipRsp", unequip, true},
     {"SetEquipLockStateReq", "SetEquipLockStateRsp", lock_equipment, true},
     {"SetEquipLockStateBatchReq", "SetEquipLockStateBatchRsp", lock_equipment, true},

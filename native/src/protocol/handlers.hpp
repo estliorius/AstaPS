@@ -103,6 +103,8 @@ Json avatar_talent(Context& ctx);
 Json friendship_reward(Context& ctx);
 Json level_reward(Context& ctx);
 Json equip(Context& ctx);
+Json equip_batch(Context& ctx);
+Json equip_preview(Context& ctx);
 Json unequip(Context& ctx);
 Json lock_equipment(Context& ctx);
 Json enhance(Context& ctx);

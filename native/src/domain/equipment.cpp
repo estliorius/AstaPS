@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace io::xiaohua::domain::equipment {
@@ -137,8 +138,38 @@ Json catalog(const Json& rules) {
     return {{"capacity", capacity(config)}, {"types", std::move(types)}};
 }
 
+Json loadout(const Json& state, const Json& args, const Json& rules) {
+    fields(args, {"avatarId", "ids"});
+    const auto target = positive(args.at("avatarId"));
+    const auto& ids = args.at("ids");
+    if (!ids.is_array() || ids.empty() || ids.size() > 32) throw Error("INVALID_BATCH");
+    const auto& config = section(rules, "equipment");
+    const auto& avatars = section(section(state, "world"), "avatars");
+    check_owner(avatars, target);
+    if (!state.contains("equipment")) throw Error("EQUIPMENT_NOT_FOUND");
+    auto proposed = state.at("equipment");
+    const auto slots = check_records(proposed, avatars);
+    auto& items = proposed.at("items");
+    std::set<std::int32_t> seen;
+    // Each swap touches a distinct slot, so the index built before the first
+    // swap stays valid for every subsequent move, including other owners.
+    for (const auto& value : ids) {
+        const auto item = items.find(std::to_string(positive(value)));
+        if (item == items.end()) throw Error("EQUIPMENT_NOT_FOUND");
+        current_type(config, *item);
+        if (!seen.insert(positive(item->at("slot"))).second) throw Error("DUPLICATE_EQUIPMENT_SLOT");
+        equip(*item, slots, avatars, config, target);
+    }
+    return proposed;
+}
+
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules,
            std::int64_t now, bool admin) {
+    if (action == "equipment.loadout") {
+        auto proposed = loadout(state, args, rules);
+        state.at("equipment").swap(proposed);
+        return true;
+    }
     if (action == "equipment.grant") {
         if (!admin) throw Error("ADMIN_REQUIRED");
         fields(args, {"itemId"});
