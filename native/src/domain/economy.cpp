@@ -116,6 +116,27 @@ void trade(Json& state, const Json& args, const Json& config, std::int64_t now, 
     if (!counter.is_null()) state[table][id] = std::move(counter);
 }
 
+void use_item(Json& state, const Json& args, const Json& config) {
+    fields(args, {"id"}, {"count", "option"});
+    const auto key = std::to_string(positive(args.at("id")));
+    const auto count = number(args.value("count", Json(1)), 1, 10000);
+    const auto& table = section(config, "usable");
+    if (!table.contains(key)) throw Error("ITEM_NOT_USABLE");
+    const auto& offer = table.at(key);
+    const auto& output = [&]() -> const Json& {
+        if (offer.contains("items")) {
+            if (args.contains("option")) throw Error("INVALID_ITEM_OPTION");
+            return offer.at("items");
+        }
+        if (!args.contains("option")) throw Error("ITEM_OPTION_REQUIRED");
+        const auto option = std::to_string(positive(args.at("option")));
+        const auto& choices = offer.at("choices");
+        if (!choices.contains(option)) throw Error("INVALID_ITEM_OPTION");
+        return choices.at(option);
+    }();
+    exchange(state, {{key, 1}}, output, count, Limits(config));
+}
+
 void daily(Json& state, const Json& args, const Json& config, std::int64_t now) {
     fields(args, {});
     if (!config.contains("daily")) throw Error("DAILY_DISABLED");
@@ -215,9 +236,26 @@ void update_mail(Json& state, std::string_view action, const Json& args, const J
 void validate(const Json& rules) {
     if (!rules.is_object()) throw Error("INVALID_RULES");
     const auto& config = section(rules, "economy");
-    fields(config, {}, {"slots", "stackLimit", "mailLimit", "shop", "recipes", "daily"});
+    fields(config, {}, {"slots", "stackLimit", "mailLimit", "shop", "recipes", "daily", "usable"});
     const Limits limits(config);
     if (config.contains("daily")) check_items(config.at("daily"), limits);
+    const auto& usable = section(config, "usable");
+    if (usable.size() > max_offers) throw Error("TOO_MANY_OFFERS");
+    for (const auto& [id, offer] : usable.items()) {
+        identifier(id);
+        fields(offer, {}, {"items", "choices"});
+        if (offer.size() != 1) throw Error("INVALID_USABLE");
+        if (offer.contains("items")) {
+            check_items(offer.at("items"), limits);
+            continue;
+        }
+        const auto& choices = section(offer, "choices");
+        if (choices.empty() || choices.size() > 32) throw Error("INVALID_ITEM_CHOICES");
+        for (const auto& [index, items] : choices.items()) {
+            identifier(index);
+            check_items(items, limits);
+        }
+    }
     for (auto key : {"shop", "recipes"}) {
         const auto& table = section(config, key);
         if (table.size() > max_offers) throw Error("TOO_MANY_OFFERS");
@@ -242,6 +280,7 @@ Json catalog(const Json& rules) {
     const Limits limits(config);
     Json result = {{"slots", limits.slots}, {"stackLimit", limits.stack}, {"mailLimit", limits.mail},
                    {"shop", section(config, "shop")}, {"recipes", section(config, "recipes")}};
+    if (config.contains("usable")) result["usable"] = config.at("usable");
     if (config.contains("daily")) result["daily"] = config.at("daily");
     return result;
 }
@@ -284,6 +323,8 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
         update_mail(state, action, args, rules, now);
     } else if (action == "shop.buy" || action == "craft") {
         trade(state, args, config, now, action == "shop.buy" ? "shop" : "recipes");
+    } else if (action == "item.use") {
+        use_item(state, args, config);
     } else if (action == "daily.claim") {
         daily(state, args, config, now);
     } else {

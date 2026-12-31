@@ -33,6 +33,7 @@ Json rules() {
     auto result = Json::parse(R"({
         "economy":{
             "daily":{"10":30},
+            "usable":{"601":{"choices":{"1":{"602":3},"2":{"603":2}}}},
             "shop":{
                 "1":{"cost":{"10":2},"items":{"11":3},"limit":5,"refresh":"daily"},
                 "2":{"cost":{"10":1},"items":{"12":1}},
@@ -401,6 +402,26 @@ void progression(Fixture& f) {
     f.error("AvatarPromoteReq", {{"guid", "4294967303"}}, "INVALID_ID");
 }
 
+void use_item(Fixture& f) {
+    f.admin("inventory.give", {{"items", {{"601", 2}}}});
+    Json use{{"guid", "601"}, {"count", 2}};
+    f.error("UseItemReq", use, "ITEM_OPTION_REQUIRED");
+    use["_option_idx_list"] = {1, 2};
+    f.error("UseItemReq", use, "INVALID_ITEM_OPTION");
+    use["_option_idx_list"] = {2};
+    use["option_idx"] = 1;
+    f.error("UseItemReq", use, "INVALID_ITEM_OPTION");
+    use.erase("option_idx");
+    use["target_guid"] = "7";
+    f.error("UseItemReq", use, "UNSUPPORTED_TARGET");
+    use.erase("target_guid");
+    const auto result = f.send("UseItemReq", use);
+    require(result.at("item_id") == 601 && result.at("option_idx") == 2);
+    const auto after = f.players.get(f.uid).state.at("inventory");
+    require(after.at("603") == 4 && !after.contains("601"));
+    f.error("UseItemReq", use, "INSUFFICIENT_ITEMS");
+}
+
 void training(Fixture& f) {
     const Json skill{{"avatar_guid", "7"}, {"avatar_skill_id", 701}, {"old_level", 1}};
     f.error("AvatarSkillUpgradeReq", skill, "INSUFFICIENT_ITEMS");
@@ -492,6 +513,7 @@ int main() {
     equipment(fixture);
     appearance(fixture);
     training(fixture);
+    use_item(fixture);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

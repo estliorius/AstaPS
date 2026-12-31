@@ -32,6 +32,7 @@
 | `action` | 来源 `id` | 每次成功增加的进度 |
 | --- | --- | --- |
 | `shop.buy` | `economy.shop` 的商品编号 | 购买份数 `count` |
+| `item.use` | `economy.usable` 的可用物品编号 | 使用份数 `count` |
 | `craft` | `economy.recipes` 的配方编号 | 合成份数 `count` |
 | `daily.claim` | 禁止填写，须已配置 `economy.daily` | 1 |
 | `mail.claim` | 玩家邮箱内的邮件编号，各玩家独立分配 | 1 |

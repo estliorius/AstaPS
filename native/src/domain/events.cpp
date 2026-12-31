@@ -22,6 +22,7 @@ struct Source {
 constexpr Source sources[] = {
     {"shop.buy", "id", "economy", "shop", true},
     {"craft", "id", "economy", "recipes", true},
+    {"item.use", "id", "economy", "usable", true},
     {"mail.claim", "id", "", "", false},
     {"daily.claim", "", "economy", "daily", false},
     {"quest.claim", "questId", "world", "quests", false},

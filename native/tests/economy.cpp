@@ -51,6 +51,35 @@ struct Player {
 
 const Json first = {{"id", 1}};
 
+void usable_items() {
+    Player p;
+    auto& config = p.rules["economy"];
+    config["usable"] = Json::parse(R"({
+        "1":{"items":{"10":2}},
+        "2":{"choices":{"1":{"10":3},"2":{"11":1}}}
+    })");
+    economy::validate(p.rules);
+    CHECK(economy::catalog(p.rules).at("usable") == config.at("usable"));
+    config["usable"]["1"]["choices"] = Json::object();
+    reject([&] { economy::validate(p.rules); }, "INVALID_USABLE");
+    config["usable"]["1"].erase("choices");
+    p.give({{"1", 2}, {"2", 2}});
+    p.denied("item.use", {{"id", 3}}, "ITEM_NOT_USABLE");
+    p.denied("item.use", {{"id", 1}, {"option", 1}}, "INVALID_ITEM_OPTION");
+    p.denied("item.use", {{"id", 2}}, "ITEM_OPTION_REQUIRED");
+    p.denied("item.use", {{"id", 2}, {"option", 3}}, "INVALID_ITEM_OPTION");
+    p.denied("item.use", {{"id", 1}, {"count", 0}}, "OUT_OF_RANGE");
+    p.denied("item.use", {{"id", 1}, {"items", {{"15", 100}}}}, "INVALID_FIELDS");
+    config["slots"] = 2;
+    p.denied("item.use", {{"id", 1}}, "INVENTORY_FULL");
+    p.act("item.use", {{"id", 1}, {"count", 2}});
+    CHECK(p.state.at("inventory") == Json({{"10", 4}, {"2", 2}}));
+    config["stackLimit"] = 6;
+    p.denied("item.use", {{"id", 2}, {"option", 1}}, "STACK_LIMIT");
+    p.act("item.use", {{"id", 2}, {"count", 2}, {"option", 2}});
+    CHECK(p.state.at("inventory") == Json({{"10", 4}, {"11", 2}}));
+}
+
 void defaults_and_authority() {
     Player p;
     economy::validate(p.rules);
@@ -299,6 +328,7 @@ void refresh() {
 
 int main() {
     defaults_and_authority();
+    usable_items();
     validate_rules();
     mail();
     trading();

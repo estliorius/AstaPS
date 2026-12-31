@@ -30,7 +30,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 心跳与玩家存档（63 种）
+## 心跳与玩家存档（64 种）
 
 表中的 `Req` 对应同名前缀的 `Rsp`。使用通知的请求单独标明回复类型。
 
@@ -61,6 +61,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `ReadMailNotify` | 是 | 按 `mail_id_list` 标为已读，返回 `MailChangeNotify` |
 | `GetMailItemReq` | 是 | 按 `mail_id_list` 领取附件，返回实际发放清单 |
 | `DelMailReq` | 是 | 按 `mail_id_list` 删除邮件，有效且有未领附件的邮件不能删除 |
+| `UseItemReq` | 是 | `guid` 是堆叠物品编号，`count` 是使用数量。可选包指定 `option_idx` 或只有一个编号的 `_option_idx_list`，同时传入时必须一致。仅支持无目标的物品包 |
 | `DestroyMaterialReq` | 是 | 按 `material_list` 的 `guid` 和 `count` 丢弃本人物品，不返还材料 |
 | `DailyAttendanceTakeRewardReq` | 是 | 领取规则中配置的固定每日奖励，未启用时拒绝。没有每日任务计分 |
 | `CombineReq` | 是 | `combine_id`、`combine_count`，可选 `avatar_guid` 须已拥有。回复列出总消耗和单次产出 |

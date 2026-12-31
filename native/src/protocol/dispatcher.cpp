@@ -83,6 +83,28 @@ Json update_mail(Context& ctx) {
     return out;
 }
 
+Json use_item(Context& ctx) {
+    if (ctx.in.contains("target_guid") || ctx.in.value("is_enter_mp_dungeon_team", false))
+        throw Error("UNSUPPORTED_TARGET");
+    const auto guid = ctx.in.value("guid", "");
+    const auto item = identifier(guid);
+    Json args{{"id", item}, {"count", id(ctx.in, "count")}};
+    Json output{{"guid", guid}, {"item_id", item}};
+    auto option = domain::number(ctx.in.value("option_idx", Json(0)));
+    if (ctx.in.contains("_option_idx_list")) {
+        const auto& list = ctx.in.at("_option_idx_list");
+        if (list.size() != 1 || (option != 0 && list.at(0) != option)) throw Error("INVALID_ITEM_OPTION");
+        option = positive(list.at(0));
+        output["_option_idx_list"] = list;
+    }
+    if (option) {
+        args["option"] = option;
+        output["option_idx"] = option;
+    }
+    ctx.change("item.use", args);
+    return output;
+}
+
 Json discard(Context& ctx) {
     Json items = Json::object();
     for (const auto& material : batch(ctx.in, "material_list")) {
@@ -343,6 +365,7 @@ constexpr Route routes[] = {
     {"DestroyMaterialReq", "DestroyMaterialRsp", discard, true},
     {"DailyAttendanceTakeRewardReq", "DailyAttendanceTakeRewardRsp", daily, true},
     {"CombineReq", "CombineRsp", combine, true},
+    {"UseItemReq", "UseItemRsp", use_item, true},
     {"GetShopReq", "GetShopRsp", shop, false},
     {"_GetShopBatchReq", "_GetShopBatchRsp", shop, false},
     {"BuyGoodsReq", "BuyGoodsRsp", purchase, true},
