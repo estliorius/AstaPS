@@ -1,5 +1,6 @@
 #include <io/xiaohua/protocol/registry.hpp>
 #include "schema.hpp"
+#include <limits>
 #include <google/protobuf/descriptor.pb.h>
 #include <google/protobuf/descriptor_database.h>
 #include <google/protobuf/dynamic_message.h>
@@ -23,8 +24,11 @@ struct Registry::Impl {
     Impl() {
         std::string bytes(schema::original_size(), '\0');
         const auto compressed = schema::compressed();
-        uLongf length = bytes.size();
-        if (uncompress(reinterpret_cast<Bytef*>(bytes.data()), &length, compressed.data(), compressed.size()) != Z_OK ||
+        if (bytes.size() > std::numeric_limits<uLongf>::max() || compressed.size() > std::numeric_limits<uLong>::max())
+            throw std::runtime_error("oversized embedded protocol schema");
+        uLongf length = static_cast<uLongf>(bytes.size());
+        if (uncompress(reinterpret_cast<Bytef*>(bytes.data()), &length, compressed.data(),
+                       static_cast<uLong>(compressed.size())) != Z_OK ||
             length != bytes.size()) {
             throw std::runtime_error("invalid embedded protocol schema");
         }

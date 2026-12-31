@@ -200,8 +200,9 @@ void validate_header(const json& settings) {
         if (!server->is_object()) invalid();
         if (auto run = server->find("runMode"); run != server->end()) {
             if (!run->is_string()) invalid();
-            const auto mode = parse_mode(run->get_ref<const std::string&>());
-            if (!mode || *run != mode_name(*mode)) invalid();
+            const auto& value = run->get_ref<const std::string&>();
+            const auto mode = parse_mode(value);
+            if (!mode || value != mode_name(*mode)) invalid();
         }
     }
 }
