@@ -19,11 +19,15 @@
     EXPEDITION_LIMIT: "派遣名额已满。", EXPEDITION_OCCUPIED: "当前路线已有派遣。",
     AVATAR_ON_EXPEDITION: "该角色已在派遣中。", EXPEDITION_NOT_READY: "派遣尚未完成。",
     EXPEDITION_FINISHED: "派遣已完成，请刷新后领奖。", LEVEL_REQUIRED: "玩家等级不足。",
+    COMPOUND_NOT_READY: "还没有完成的加工品。", COMPOUND_QUEUE_FULL: "队列已满，请先领取成品。",
+    COMPOUND_RECIPE_CHANGED: "配方已经变更，请先领完旧订单。", INVALID_ITEM_OPTION: "请选择有效的物品包。",
+    SKILL_LEVEL_CHANGED: "技能等级已变化，请刷新后再试。", TALENT_OUT_OF_ORDER: "请依次解锁天赋。",
+    TRAINING_REQUIREMENTS: "角色等级或突破阶段不足。", REWARD_ALREADY_CLAIMED: "已领取过该奖励。",
     ACCOUNT_UNAVAILABLE: "账号不存在或当前不可用。", SELF_TARGET: "请选择其他玩家。",
     ALREADY_FRIENDS: "你们已经是好友。", NOT_FRIENDS: "当前无法向此玩家发送消息。"
   };
   let token = "", etag = "", page = "overview", busy = false, toast;
-  let player, catalog, contacts, chat;
+  let player, catalog, contacts, chat, queueTimer, trainedAvatar = "";
   const make = (tag, cls = "", ...children) => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -124,6 +128,8 @@
     page = "overview";
     $("workspace").hidden = true;
     $("content").replaceChildren();
+    clearInterval(queueTimer);
+    trainedAvatar = "";
     $("who").textContent = $("revision").textContent = "";
     $("notice").hidden = true;
     $("signin").hidden = false;
@@ -181,6 +187,7 @@
     window.scrollTo(0, 0);
   }
   function render() {
+    clearInterval(queueTimer);
     $("who").textContent = "UID " + player.uid;
     $("revision").textContent = "存档 v" + player.version;
     $("heading").textContent = names[page];
@@ -231,7 +238,76 @@
         return row(details, button(verb, () => change(action, {id: Number(id), count: 1}, verb + "成功")));
       }, "本服暂未配置" + title + "。");
     }
-    return [bag, div("grid", offers("shop", "商店", "购买", "shop.buy"), offers("recipes", "合成", "合成", "craft"))];
+    const result = [bag, div("grid", offers("shop", "商店", "购买", "shop.buy"), offers("recipes", "合成", "合成", "craft"))];
+    const packs = entries(state.inventory).filter(([id]) => econ.usable?.[id]);
+    if (packs.length) result.push(list(panel("可使用物品"), packs, ([id, count]) => {
+      const pack = econ.usable[id];
+      const choices = entries(pack.choices).map(([key, value]) => [key, "选项 " + key + " · " + items(value)]);
+      const pick = choices.length ? select("物品 #" + id + " 的奖励", choices) : null;
+      const use = button("使用 #" + id, () => {
+        const args = {id: +id, count: 1};
+        if (pick) args.option = +pick.value;
+        return change("item.use", args, "物品已兑换");
+      });
+      const desc = info("物品 #" + id + " · 剩余 " + count + " 件",
+        pick ? "选择一份奖励，每次使用 1 件。" : "每件可兑换 " + items(pack.items));
+      return pick ? row(desc, pick, use) : row(desc, use);
+    }));
+    const work = processing(state);
+    if (work) result.push(work);
+    return result;
+  }
+
+  function processing(state) {
+    const recipes = catalog.production?.compounds || {};
+    const jobs = state.compounds || {};
+    const ids = [...new Set([...Object.keys(jobs), ...Object.keys(recipes)])];
+    if (!ids.length) return null;
+    const updates = [];
+    const work = panel("离线加工");
+    if (entries(jobs).length) {
+      work.append(row(info("已下单的配方将按原条件结算", "同一种配方按顺序加工，完成一份即可领取。"),
+        button("领取全部成品", () => change("compound.claim", {all: true}, "成品已放入背包"))));
+    }
+    list(work, ids, id => {
+      const job = jobs[id], recipe = recipes[id];
+      const controls = [];
+      const desc = info("配方 #" + id, recipe ?
+        "每份消耗 " + items(recipe.cost) + "，产出 " + items(recipe.items) + " · " + recipe.seconds + " 秒" :
+        "配方已停用，仍可领取旧订单。");
+      if (recipe && state.profile.level < (recipe.minLevel || 1)) {
+        controls.push(tag("玩家等级 " + recipe.minLevel + " 开放"));
+      } else if (recipe && (job?.count || 0) < recipe.maxCount) {
+        const remaining = recipe.maxCount - (job?.count || 0);
+        const count = input("加工 #" + id + " 的数量", "1");
+        count.type = "number";
+        count.min = "1";
+        count.max = String(remaining);
+        count.required = true;
+        controls.push(count, button((job ? "追加 #" : "加工 #") + id, () => {
+          if (!count.reportValidity()) return;
+          return change("compound.start", {id: +id, count: count.valueAsNumber}, "已加入加工队列");
+        }));
+      }
+      if (job) {
+        const progress = small("");
+        const claim = button("领取成品 #" + id, () => change("compound.claim", {id: +id}, "成品已放入背包"));
+        const update = () => {
+          const elapsed = Math.max(0, now() - job.startedAt);
+          const ready = Math.min(job.count, Math.floor(elapsed / job.seconds));
+          const next = ready < job.count ? " · 下一份还需 " + (job.seconds - elapsed % job.seconds) + " 秒" : "";
+          progress.textContent = "已完成 " + ready + " / " + job.count + " · 每份 " + items(job.items) + next;
+          claim.disabled = !ready;
+        };
+        updates.push(update);
+        update();
+        desc.append(progress);
+        controls.push(claim);
+      }
+      return row(desc, ...controls);
+    });
+    if (updates.length) queueTimer = setInterval(() => updates.forEach(update => update()), 1000);
+    return work;
   }
 
   function goals(state) {
@@ -309,7 +385,57 @@
     } else if (!entries(jobs).length) {
       log.append(hint(max ? "暂无可派遣的角色或路线。" : "本服暂未开启派遣。"));
     }
-    return [div("grid", rosters, log)];
+    const result = [div("grid", rosters, log)];
+    const eligible = entries(world.avatars).filter(([id]) => catalog.training?.[id]);
+    if (eligible.length) result.push(training(eligible));
+    return result;
+  }
+
+  function training(eligible) {
+    const pick = select("培养角色", eligible.map(([id, a]) => [id, "角色 #" + id + " · 等级 " + (a.level || 1)]));
+    const details = div("");
+    if (eligible.some(([id]) => id === trainedAvatar)) pick.value = trainedAvatar;
+    function fill() {
+      trainedAvatar = pick.value;
+      const avatarId = +pick.value;
+      const avatar = player.state.world.avatars[avatarId];
+      const config = catalog.training[avatarId];
+      const level = avatar.level || 1;
+      const stage = avatar.promoteLevel || 0;
+      const rows = [];
+      const control = (step, title, action, args) => {
+        if (level < (step.minLevel || 1)) return tag("角色等级 " + step.minLevel + " 开放");
+        if (stage < (step.minPromoteLevel || 0)) return tag("突破 " + step.minPromoteLevel + " 阶开放");
+        return button(title, () => change(action, {avatarId, ...args}, "角色培养已更新"));
+      };
+      for (const [id, steps] of entries(config.skills)) {
+        const oldLevel = avatar.skillLevelMap?.[id] || 1;
+        const step = steps[oldLevel - 1];
+        const desc = info("技能 #" + id + " · 等级 " + oldLevel, step ? "升级消耗 " + items(step.cost) : "已达当前等级上限");
+        rows.push(step ? row(desc, control(step, "升级技能 #" + id, "avatar.skill", {skillId: +id, oldLevel})) : row(desc));
+      }
+      if (config.talents?.length) {
+        const talents = avatar.talentIdList || [];
+        const step = config.talents[talents.length];
+        const desc = info("天赋 · 已解锁 " + talents.length + " / " + config.talents.length,
+          step ? "下一项 #" + step.id + " · 消耗 " + items(step.cost) : "已解锁全部天赋");
+        rows.push(step ? row(desc, control(step, "解锁天赋 #" + step.id, "avatar.talent", {talentId: step.id})) : row(desc));
+      }
+      if (config.friendship) {
+        const current = avatar.fetterLevel || 1;
+        rows.push(row(info("好感等级 " + current, "当前好感经验 " + (avatar.fetterExp || 0))));
+        for (const [lv, reward] of entries(config.friendship.rewards)) {
+          const got = +lv <= (avatar.fetterRewardFloor || 0) || avatar.rewardedFetterLevels?.includes(+lv);
+          const action = got ? tag("已领取") : current < +lv ? tag("未达到") :
+            button("领取好感奖励", () => change("avatar.friendship.claim", {avatarId, level: +lv}, "奖励已领取"));
+          rows.push(row(info("好感 " + lv + " 级奖励", items(reward.items)), action));
+        }
+      }
+      details.replaceChildren(...rows);
+    }
+    pick.addEventListener("change", fill);
+    fill();
+    return panel("角色培养", label("培养角色", pick), details);
   }
 
   function mail(state) {

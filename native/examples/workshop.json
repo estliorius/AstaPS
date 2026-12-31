@@ -2,6 +2,10 @@
   "economy": {
     "slots": 48,
     "daily": { "101": 6 },
+    "usable": {
+      "104": { "items": { "102": 2 } },
+      "105": { "choices": { "1": { "103": 2 }, "2": { "108": 1 } } }
+    },
     "shop": {
       "11": { "cost": { "101": 3 }, "items": { "102": 2 }, "limit": 2, "refresh": "daily" },
       "12": { "cost": { "101": 1 }, "items": { "103": 1 } }
@@ -9,6 +13,19 @@
     "recipes": {
       "21": { "cost": { "102": 2 }, "items": { "103": 1 } },
       "22": { "cost": { "103": 2 }, "items": { "104": 1 } }
+    }
+  },
+  "production": {
+    "compounds": {
+      "31": { "groupId": 1, "seconds": 3, "maxCount": 5, "cost": { "101": 1 }, "items": { "109": 2 } },
+      "32": { "groupId": 1, "seconds": 15, "maxCount": 4, "cost": { "109": 2 }, "items": { "110": 1 } }
+    }
+  },
+  "training": {
+    "7": {
+      "skills": { "701": [{ "cost": { "101": 1 } }, { "cost": { "102": 2 } }] },
+      "talents": [{ "id": 7101, "cost": { "108": 1 } }, { "id": 7102, "cost": { "109": 4 } }],
+      "friendship": { "exp": [10, 20], "rewards": { "2": { "rewardId": 7202, "items": { "101": 3 } } } }
     }
   },
   "world": {

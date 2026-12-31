@@ -90,6 +90,28 @@ def exercise(test, browser):
     record = test.cli("player", "show", "7001")["state"]
     test.assertEqual(record["inventory"]["105"], 1)
     test.assertIn("claimedAt", record["world"]["quests"]["2"])
+    click("仓库")
+    page.get_by_label("物品 #105 的奖励", exact=True).select_option("2")
+    click("使用 #105")
+    expect(page.locator("#notice")).to_have_text("物品已兑换")
+    click("加工 #31")
+    expect(page.locator("#notice")).to_have_text("已加入加工队列")
+    click("队伍")
+    click("升级技能 #701")
+    click("解锁天赋 #7101")
+    expect(page.locator("#content")).to_contain_text("技能 #701 · 等级 2")
+    expect(page.locator("#content")).to_contain_text("天赋 · 已解锁 1 / 2")
+    click("仓库")
+    expect(page.get_by_role("button", name="领取成品 #31")).to_be_enabled(timeout=10000)
+    click("领取成品 #31")
+    expect(page.locator("#notice")).to_have_text("成品已放入背包")
+    record = test.cli("player", "show", "7001")["state"]
+    test.assertEqual(record["inventory"]["109"], 2)
+    test.assertNotIn("108", record["inventory"])
+    test.assertNotIn("105", record["inventory"])
+    test.assertFalse(record["compounds"])
+    test.assertEqual(record["world"]["avatars"]["7"]["talentIdList"], [7101])
+    test.assertEqual(record["world"]["avatars"]["7"]["skillLevelMap"], {"701":2})
     click("队伍")
     click("切换 #8")
     click("开始派遣")
@@ -146,7 +168,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified login, stale edits, inventory, quests, expeditions, mail, chat, logout and five viewport widths.")
+    print("Verified login, stale edits, inventory, packs, offline processing, training, quests, expeditions, mail, chat, logout and five viewport widths.")
 
 
 if __name__ == "__main__":
