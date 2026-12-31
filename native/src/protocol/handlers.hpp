@@ -76,6 +76,7 @@ inline Json item_list(const Json& items, std::int64_t multiplier = 1, const char
     return result;
 }
 
+Json avatar_view(const Json& member, int avatar, const Json& gear);
 Json expedition_overview(Context& ctx);
 Json expedition_start(Context& ctx);
 Json expedition_recall(Context& ctx);

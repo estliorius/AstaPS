@@ -1,6 +1,6 @@
 # 二进制请求与存档版本
 
-游戏节点提供 `POST /api/v1/packet`。登录后在 HTTP 请求头中传入 `Authorization: Bearer <token>` 和 `Content-Type: application/octet-stream`。每次提交一帧，成功后返回一帧。数据来自当前账号的存档、社交记录和节点规则。该接口不处理客户端登录、加密传输、分片、压缩或异步推送。
+游戏节点提供 `POST /api/v1/packet`。登录后在 HTTP 请求头中传入 `Authorization: Bearer <token>` 和 `Content-Type: application/octet-stream`。每次提交一帧，成功后返回一帧。数据来自当前账号的存档、社交记录和节点规则。账号认证由本服 HTTP 接口处理。[连接与进场](connections.md)定义认证后的状态转换与初始化快照。该接口接收完整、未压缩的帧，可使用 HTTPS。
 
 修改存档前，先用 `GET /api/v1/player` 读取自己的存档。响应头中的 `ETag` 标识存档版本，例如 `"0"`。每次写入存档时都要把该值连同引号放入 `If-Match`。写入成功后，后续操作使用最新的 `ETag`。同一版本只能提交一次。读取存档的请求会返回实际读取的版本。心跳和社交操作无需 `If-Match`，也不返回存档版本。
 
@@ -108,9 +108,22 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 角色 GUID 使用本人角色 ID，装备 GUID 使用本人装备实例 ID，二者在 Protobuf JSON 中都用十进制字符串表示。锻造队列编号使用单调递增的订单 ID。超过无符号 32 位 Unix 秒范围的时间戳无法用队列消息表达，此时请使用 JSON 存档。所有写存档的协议先在内存中计算变更并编码应答。若应答无法编码，数据库保留原来的存档。
 
+## 已认证连接与进场
+
+以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。
+
+| 请求 | 行为 |
+| --- | --- |
+| `PlayerLoginReq` | 校验既有会话、客户端版本与可选的本人 UID。拒绝附带登录凭据 |
+| `EnterSceneReadyReq` | 核对进场编号，从 loading 进入 preparing |
+| `SceneInitFinishReq` | 确认初始化完成 |
+| `EnterSceneDoneReq` | 确认进入场景 |
+| `PostEnterSceneReq` | 标记本次连接就绪 |
+| `PlayerSetPauseReq` | 更新已就绪连接的暂停标记，不能暂停服务端时钟 |
+
 ## 好友、屏蔽与私聊（11 种）
 
-游戏节点接入 `social::Service` 时共支持 60 种请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
+游戏节点接入 `social::Service` 后增加以下 11 个社交请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
 
 | 请求 | 行为 |
 | --- | --- |

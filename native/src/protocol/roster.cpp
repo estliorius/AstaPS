@@ -16,10 +16,12 @@ Json selected_gear(const Json& input) {
     return {{"avatarId", guid(input, "avatar_guid")}, {"ids", std::move(ids)}};
 }
 
+} // namespace
+
 Json avatar_view(const Json& member, int avatar, const Json& gear) {
     Json view{{"avatar_id", avatar}, {"guid", std::to_string(avatar)}};
     std::map<std::int32_t, std::string> sorted;
-    for (const auto& [key, item] : gear.at("items").items()) {
+    for (const auto& [key, item] : section(gear, "items").items()) {
         if (item.at("avatarId") == avatar) sorted.emplace(positive(item.at("slot")), key);
     }
     for (const auto& entry : sorted) view["equip_guid_list"].push_back(entry.second);
@@ -33,6 +35,7 @@ Json avatar_view(const Json& member, int avatar, const Json& gear) {
     return view;
 }
 
+namespace {
 Json materials(const Json& input) {
     auto items = Json::object();
     for (const auto& entry : batch(input, "item_param_list")) {

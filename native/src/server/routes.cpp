@@ -138,7 +138,10 @@ bool Node::account_route(const Request& request, Response& response) {
     } else if (request.method == "GET" && request.path == "/api/v1/session") {
         success(response, account_info(authenticate(request)));
     } else if (request.method == "DELETE" && request.path == "/api/v1/session") {
-        if (!db_->revoke(bearer(request))) throw Unauthorized{};
+        const auto token = bearer(request);
+        const auto user = db_->validate(token);
+        if (!user || !db_->revoke(token)) throw Unauthorized{};
+        if (connections_) connections_->close({user->uid, user->id, token});
         success(response, {{"revoked", true}});
     } else if (request.method == "POST" && (request.path == "/api/v1/login" || request.path == "/api/v1/register")) {
         const bool registration = request.path == "/api/v1/register";
@@ -175,7 +178,28 @@ bool Node::account_route(const Request& request, Response& response) {
 }
 
 bool Node::player_route(const Request& request, Response& response) {
-    if (request.method == "GET" && request.path == "/api/v1/player") {
+    if ((request.path == "/api/v1/connect" && (request.method == "GET" || request.method == "POST" ||
+                                               request.method == "DELETE")) ||
+        (request.path == "/api/v1/connect/snapshot" && request.method == "GET")) {
+        const auto token = bearer(request);
+        const auto user = db_->validate(token);
+        if (!user) throw Unauthorized{};
+        const protocol::Access session{user->uid, user->id, token};
+        if (request.path == "/api/v1/connect/snapshot") {
+            const auto player = players_->get(user->uid);
+            auto output = connections_->snapshot(*registry_, session, player, players_->catalog());
+            set_version(response, player.version);
+            response.status = 200;
+            response.set_content(std::move(output), "application/octet-stream");
+        } else if (request.method == "GET") {
+            success(response, connections_->status(session));
+        } else if (request.method == "POST") {
+            success(response, connections_->begin(session, input(request, 4096)));
+        } else {
+            connections_->close(session);
+            success(response, {{"closed", true}});
+        }
+    } else if (request.method == "GET" && request.path == "/api/v1/player") {
         send_record(response, players_->get(authenticate(request).uid));
     } else if (request.method == "GET" && request.path == "/api/v1/social") {
         success(response, social_->view(authenticate(request).uid));
@@ -206,7 +230,9 @@ bool Node::player_route(const Request& request, Response& response) {
             error(response, 415, "BINARY_REQUIRED");
             return true;
         }
-        auto packet = packets_->dispatch(account.uid, protocol::Frame::parse(request.body), revision(request));
+        const auto token = bearer(request);
+        const protocol::Access access{account.uid, account.id, token};
+        auto packet = packets_->dispatch(account.uid, protocol::Frame::parse(request.body), revision(request), &access);
         ++counters_.packets;
         if (packet.revision) set_version(response, *packet.revision);
         response.status = 200;
@@ -224,18 +250,22 @@ void Node::handle(Role role, const Request& request, Response& response) {
     const bool console = options_.player_console && options_.has_game() && role == Role::dispatch;
     if (console && serve_console(request, response)) return;
     if (request.method == "GET" && (request.path == "/" || request.path == "/api/help")) {
-        Json endpoints = {"/health/live", "/health/ready", "/api/status", "/status/server", "/metrics"};
+        Json endpoints = {"/health/live", "/health/ready", "/api/status", "/status/server", "/metrics", "/api/v1/discovery"};
         if (console) endpoints.push_back("/console/");
         if (role == Role::dispatch) {
             for (auto route : {"/api/v1/login", "/api/v1/session", "/api/v1/regions"}) endpoints.push_back(route);
             if (options_.registration) endpoints.push_back("/api/v1/register");
         }
         if (options_.has_game()) {
-            for (auto route : {"/api/v1/player", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
+            for (auto route : {"/api/v1/connect", "/api/v1/connect/snapshot", "/api/v1/player", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
                                "/api/v1/actions/batch", "/api/v1/actions/preview", "/api/v1/packet",
                                "/api/v1/protocol"}) endpoints.push_back(route);
         }
         success(response, {{"server", "io.xiaohua.astaps"}, {"endpoints", std::move(endpoints)}});
+        return;
+    }
+    if (request.method == "GET" && request.path == "/api/v1/discovery") {
+        success(response, options_.discovery);
         return;
     }
     if (role == Role::dispatch && account_route(request, response)) return;
@@ -260,7 +290,8 @@ kcp::Response Node::local_request(const kcp::Request& request) {
         if (readiness() != "READY") return {503, {}, "UNAVAILABLE"};
         const auto user = db_->validate(request.token);
         if (!user) throw Unauthorized{};
-        auto reply = packets_->dispatch(user->uid, protocol::Frame::parse(request.frame), request.revision);
+        const protocol::Access access{user->uid, user->id, request.token};
+        auto reply = packets_->dispatch(user->uid, protocol::Frame::parse(request.frame), request.revision, &access);
         ++counters_.packets;
         return {200, reply.revision, reply.frame.serialize()};
     } catch (...) {

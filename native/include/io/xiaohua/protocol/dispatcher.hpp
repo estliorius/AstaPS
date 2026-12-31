@@ -8,6 +8,9 @@ class Service;
 }
 
 namespace io::xiaohua::protocol {
+class Connections;
+struct Access;
+
 struct Reply {
     Frame frame;
     std::optional<std::int64_t> revision;
@@ -18,16 +21,19 @@ struct Reply {
 class Dispatcher {
 public:
     // All dependencies are borrowed. Omit the service to disable social packets.
-    Dispatcher(const Registry& registry, domain::Players& players, social::Service* social = nullptr)
-        : registry_(registry), players_(players), social_(social) {}
+    Dispatcher(const Registry& registry, domain::Players& players, social::Service* social = nullptr,
+               Connections* connections = nullptr)
+        : registry_(registry), players_(players), social_(social), connections_(connections) {}
     // A read-only manifest is available even before a database is created.
-    static nlohmann::json catalog(const Registry& registry, bool include_social = true);
+    static nlohmann::json catalog(const Registry& registry, bool include_social = true, bool include_connections = true);
     nlohmann::json supported() const;
-    Reply dispatch(std::int32_t uid, const Frame& request, std::optional<std::int64_t> revision) const;
+    Reply dispatch(std::int32_t uid, const Frame& request, std::optional<std::int64_t> revision,
+                   const Access* access = nullptr) const;
 
 private:
     const Registry& registry_;
     domain::Players& players_;
     social::Service* social_;
+    Connections* connections_;
 };
 } // namespace io::xiaohua::protocol

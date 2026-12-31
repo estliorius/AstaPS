@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(AstaPS VERSION 0.1.0 DESCRIPTION "io.xiaohua.astaps native server" LANGUAGES C CXX)
+project(AstaPS VERSION 0.2.0 DESCRIPTION "io.xiaohua.astaps native server" LANGUAGES C CXX)
 include(CTest)
 include(GNUInstallDirs)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -211,9 +211,10 @@ astaps_module(migration native/src/migration/migration.cpp native/src/migration/
 target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::xiaohua::support
     io::xiaohua::equipment io::xiaohua::markers io::xiaohua::profile io::xiaohua::economy)
 astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/social.cpp
+    native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
     native/src/protocol/markers.cpp native/src/protocol/expeditions.cpp)
-target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social)
+target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social OpenSSL::Crypto)
 target_link_libraries(astaps_server PRIVATE io::xiaohua::assets io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
@@ -237,12 +238,15 @@ install(DIRECTORY native/examples/ DESTINATION ${CMAKE_INSTALL_DATADIR}/io.xiaoh
 astaps_test(tables LibArchive::LibArchive)
 astaps_test(migration)
 astaps_test(dispatcher Threads::Threads)
+astaps_suite(connection io::xiaohua::dispatcher)
 
 if(BUILD_TESTING)
     find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
     add_test(NAME system COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/system.py" $<TARGET_FILE:astaps>)
-    set_tests_properties(system PROPERTIES TIMEOUT 180)
+    add_test(NAME connect COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/native/tests/connect.py" $<TARGET_FILE:astaps>)
+    set_tests_properties(system connect PROPERTIES TIMEOUT 180)
     add_test(NAME catalog COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/catalog.py" $<TARGET_FILE:astaps>)
 endif()

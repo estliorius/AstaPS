@@ -2,6 +2,7 @@
 #include <io/xiaohua/support/json.hpp>
 #include <io/xiaohua/tables/tables.hpp>
 #include <io/xiaohua/domain/values.hpp>
+#include <set>
 
 namespace io::xiaohua::server {
 using configuration::Mode;
@@ -53,6 +54,30 @@ Settings settings(const std::filesystem::path& root, const json& config) {
         if (port == 0) port = field(game, "bindPort", 22101, 1, 65535);
         regions.push_back({{"name", "local"}, {"title", "AstaPS"}, {"address", game.at("accessAddress")}, {"port", port}});
     }
+    // Route each configured client profile only to named, public endpoints.
+    // A profile selects an address. It is never an authorization decision.
+    auto editions = json::object();
+    if (native.contains("clientRegions")) {
+        const auto& routing = native.at("clientRegions");
+        if (!routing.is_object() || routing.empty()) throw domain::Error("INVALID_CLIENT_REGIONS");
+        for (const auto& [edition, list] : routing.items()) {
+            if ((edition != "CN" && edition != "OS") || !list.is_array() || list.empty())
+                throw domain::Error("INVALID_CLIENT_REGIONS");
+            std::set<std::string> seen;
+            for (const auto& name : list) {
+                if (!seen.insert(domain::text(name, 128)).second) throw domain::Error("INVALID_CLIENT_REGIONS");
+                auto region = std::find_if(regions.begin(), regions.end(),
+                                           [&](const auto& r) { return r.at("name") == name; });
+                if (region == regions.end()) throw domain::Error("INVALID_CLIENT_REGIONS");
+                editions[edition].push_back(*region);
+            }
+        }
+    } else {
+        editions = {{"CN", regions}, {"OS", regions}};
+    }
+    json discovery{{"application", "io.xiaohua.astaps"}, {"version", "7.3.0"},
+                   {"editions", std::move(editions)}, {"authorization", "local-bearer"},
+                   {"transport", tls ? "https" : "http"}, {"kcpLoopback", native.value("localKcp", false)}};
     return {
         *mode, local_file(root, native.value("database", "astaps.sqlite3")),
         native.contains("rules") ? std::optional(local_file(root, native.at("rules").get<std::string>())) : std::nullopt,
@@ -65,7 +90,7 @@ Settings settings(const std::filesystem::path& root, const json& config) {
             field(watchdog, "autoRestartIntervalHours", 24, 1, 8760) : 0),
         field(config.at("account"), "maxPlayer", -1, -1, INT32_MAX),
         native.value("metrics", false), native.value("allowRegistration", false),
-        native.value("localKcp", false), native.value("playerConsole", false), std::move(regions)
+        native.value("localKcp", false), native.value("playerConsole", false), std::move(regions), std::move(discovery)
     };
 }
 

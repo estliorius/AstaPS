@@ -19,6 +19,7 @@ struct Settings {
     bool local_kcp;
     bool player_console;
     nlohmann::json regions;
+    nlohmann::json discovery;
     bool has_game() const { return mode != configuration::Mode::DISPATCH_ONLY; }
     bool has_dispatch() const { return mode != configuration::Mode::GAME_ONLY; }
 };
