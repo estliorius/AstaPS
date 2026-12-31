@@ -36,7 +36,7 @@ bool invited(const Json& state, std::int32_t uid) {
 }
 
 void require_phase(const Json& state, std::string_view phase) {
-    if (state.at("phase") != phase) throw Error("INVALID_ROOM_PHASE");
+    if (state.at("phase") != std::string(phase)) throw Error("INVALID_ROOM_PHASE");
 }
 
 void require_host(const Json& state, std::int32_t uid) {

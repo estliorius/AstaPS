@@ -106,7 +106,7 @@ void discover(Endpoint& node, const std::string& edition, std::string_view regio
     require(editions.contains(edition) && editions.at(edition).is_array(), "REGION_UNAVAILABLE");
     bool matched = false;
     for (const auto& entry : editions.at(edition)) {
-        if (entry.at("name") != region) continue;
+        if (entry.at("name") != std::string(region)) continue;
         require(!matched && entry.at("address") == loopback && entry.at("port").is_number_integer() &&
                 entry.at("port") == port, "REGION_MISMATCH");
         matched = true;
@@ -229,7 +229,7 @@ Json probe(std::string_view edition, std::string_view region, std::string_view h
         token = key;
         const auto now = std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
-        require(user.at("username") == username && positive(user.at("uid"), INT32_MAX) &&
+        require(user.at("username") == std::string(username) && positive(user.at("uid"), INT32_MAX) &&
                 decimal(user.at("accountId").get_ref<const std::string&>()) &&
                 positive(user.at("expiresAt"), INT64_MAX) && user.at("expiresAt") > now);
 
@@ -238,7 +238,7 @@ Json probe(std::string_view edition, std::string_view region, std::string_view h
         attempted = true;
         const auto link = game->api("POST", "connect", token, options);
         const auto matches = [&](const Json& info) {
-            return info.at("edition") == edition && info.at("region") == region &&
+            return info.at("edition") == std::string(edition) && info.at("region") == std::string(region) &&
                    info.at("version") == version && info.at("paused") == false &&
                    positive(info.at("enterSceneToken"), UINT32_MAX) &&
                    info.at("enterSceneToken") == link.at("enterSceneToken");

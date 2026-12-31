@@ -39,7 +39,7 @@ const Json& instance(const Json& state, std::string_view key) {
 const Json& definition(const Json& rules, const Json& item, std::string_view kind) {
     const auto type = std::to_string(positive(item.at("itemId")));
     const auto& table = section(section(rules, "gear"), "types");
-    if (!table.contains(type) || table.at(type).at("kind") != kind) throw Error("INVALID_GEAR_KIND");
+    if (!table.contains(type) || table.at(type).at("kind") != std::string(kind)) throw Error("INVALID_GEAR_KIND");
     if (base(rules, type).at("slot") != item.at("slot")) throw Error("EQUIPMENT_SLOT_CHANGED");
     return table.at(type);
 }

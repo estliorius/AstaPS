@@ -74,7 +74,7 @@ int main() {
     const auto preference = [&](string_view suffix, string_view value) {
         Json data{{"_input_type", "_UiSettingInputType_UI_SETTING_INPUT_TYPE_" + std::string(suffix)}};
         require(f.send(input, data, input) == data);
-        require(f.players.get(f.uid).state.at("onboarding").at("inputType") == value);
+        require(f.players.get(f.uid).state.at("onboarding").at("inputType") == std::string(value));
     };
     preference("KEYBOARD", "keyboard");
     const auto before = f.players.get(f.uid);

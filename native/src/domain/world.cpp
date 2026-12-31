@@ -145,8 +145,8 @@ void check_scene_access(const Json& state, const Json& rules, const std::string&
     const auto radius = number(script.at("radius"), 1, 1'000'000);
     double distance = 0, player_radius = 0, point_radius = 0;
     for (std::size_t i = 0; i < 3; ++i) {
-        const double origin = number(script.at("spawn").at(i), -1'000'000, 1'000'000);
-        const double player = number(pos.at(i), -1'000'000, 1'000'000);
+        const double origin = static_cast<double>(number(script.at("spawn").at(i), -1'000'000, 1'000'000));
+        const double player = static_cast<double>(number(pos.at(i), -1'000'000, 1'000'000));
         const double target = point.at("position").at(i).get<double>();
         if (!std::isfinite(target)) throw Error("INVALID_POSITION");
         distance += (target - player) * (target - player);

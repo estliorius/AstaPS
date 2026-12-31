@@ -135,7 +135,7 @@ void arrange(Json& home, const Json& layout, const Json& config) {
     const auto side = positive(config.at("gridSize"));
     const auto& types = config.at("furniture");
     const auto& owned = home.at("furniture");
-    std::set<std::pair<int, int>> occupied;
+    std::set<std::pair<std::int64_t, std::int64_t>> occupied;
     std::map<std::string, int> used;
     int comfort = 0, income = 0;
     for (const auto& item : layout) {
