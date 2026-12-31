@@ -158,6 +158,24 @@
           "rewards": {"102": 2, "109": 1}
         }
       }
+    },
+    "9": {
+      "title": "沿线听潮",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在货场换上支线，记下栈桥站的潮位。",
+          "signal": "transit.arrive", "id": 814, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "把记录带到远堤。若已经抵达，可核对行车记录。",
+          "signal": "transit.arrive", "id": 815, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "两站相差一刻钟。下一班车出发前，堤上的灯就会亮起来。",
+          "rewards": {"109": 1, "101": 2}
+        }
+      }
     }
   }
 }

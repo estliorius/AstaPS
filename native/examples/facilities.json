@@ -17,6 +17,14 @@
           {"name": "货场", "position": [4, 0, 0]},
           {"name": "升降梯", "position": [7, 0, 0]}
         ]
+      },
+      "82": {
+        "sceneId": 1, "name": "栈桥支线", "cooldownSeconds": 3,
+        "stations": [
+          {"name": "货场", "position": [4, 0, 0]},
+          {"name": "栈桥", "position": [4, 0, 4]},
+          {"name": "远堤", "position": [4, 0, 8]}
+        ]
       }
     }
   }

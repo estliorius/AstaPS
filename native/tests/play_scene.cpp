@@ -106,10 +106,51 @@ void test() {
     b.ai["info_list"][0]["entity_id"] = 19;
     b.reject(b.field(), "INCONSISTENT_SCENE_AI");
 }
+void map_test() {
+    const auto map = Json::parse(R"({
+        "uid":77,"version":4,"sceneId":1,"position":[0,0,0],"at":123,
+        "entities":[{"id":11,"name":"private","state":1,"available":true,"position":[0,0,1]}],
+        "devices":[{"id":601001,"deviceId":601,"state":2,"available":false,"position":[1,0,1]}],
+        "offers":[{"bargainId":81,"quote":7,"version":1,"terms":"private"}],
+        "transit":{"layerId":91,"layers":[{"id":91}],"readyAt":0,
+            "tracks":[{"id":81,"stations":[811,812],"curves":[8101]}],
+            "stations":[{"id":811,"position":[0,0,0],"here":true},{"id":812,"position":[4,0,0],"here":false}]}
+    })");
+    auto read = [](const Json& data, std::int64_t version) {
+        Json response{{"retcode", 0}, {"data", data}};
+        return client::detail::map_view(77, {200, version, response.dump()}, 4);
+    };
+    const auto valid = read(map, 4);
+    check(valid.at("interactions") == Json::array({11}) && valid.at("controls").empty());
+    check(valid.dump().find("private") == std::string::npos);
+    auto reject = [&](const char* path, const Json& value, std::string_view code, std::int64_t version = 4) {
+        auto altered = map;
+        altered[Json::json_pointer(path)] = value;
+        try {
+            (void)read(altered, version);
+        } catch (const client::detail::Rejected& error) {
+            check(code == error.code && error.conflict == (code == "VERSION_CHANGED"));
+            return;
+        }
+        check(false);
+    };
+    reject("/uid", 78, "MAP_UID_MISMATCH");
+    reject("/version", 3, "INVALID_REVISION");
+    reject("/version", 5, "VERSION_CHANGED", 5);
+    reject("/entities/0/id", 601001, "DUPLICATE_MAP_ID");
+    reject("/devices/0/available", 1, "INVALID_MAP_DATA");
+    reject("/position/0", 1.5, "INVALID_MAP_POSITION");
+    reject("/transit/stations/0/here", false, "INVALID_TRANSIT_NETWORK");
+    reject("/transit/tracks/0/stations/1", 815, "INVALID_TRANSIT_NETWORK");
+    reject("/transit/tracks/0/curves", Json::array(), "INVALID_TRANSIT_PATH");
+    reject("/transit/layerId", 92, "INVALID_TRANSIT_NETWORK");
+    reject("/offers/0/quote", 0, "INVALID_MAP_ID");
+    reject("/devices", Json(Json::size_type(17), nullptr), "INVALID_MAP_DATA");
+}
 } // namespace
 
 int main() {
-    try { test(); }
+    try { test(); map_test(); }
     catch (const client::detail::Rejected& e) { std::cerr << e.code << '\n'; return 1; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

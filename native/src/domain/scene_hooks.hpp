@@ -19,6 +19,7 @@ inline constexpr Hook hooks[]{
     {"field.react", "onReaction", "field"},
     {"dungeon.coop", "onCoop", "dungeons"},
     {"bargain.complete", "onDeal", "bargains"},
-    {"device.activate", "onDevice", "devices"}
+    {"device.activate", "onDevice", "devices"},
+    {"transit.arrive", "onArrive", "transit", "stations"}
 };
 } // namespace io::xiaohua::domain::scenes

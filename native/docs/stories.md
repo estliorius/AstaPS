@@ -39,6 +39,14 @@
 
 离开区域后即使曾完成区域探索，也需要走回交付地点。位置不符返回 `STORY_REGION_REQUIRED`，清单不符返回 `STORY_COST_MISMATCH`，材料不足返回 `INSUFFICIENT_ITEMS`。失败时不扣除任何材料。已经交付后重发旧请求会因版本冲突或阶段已变更而失败。
 
+## 支线《沿线听潮》
+
+接取 `story.start {"storyId":9}` 后，在观测站通过[轨车](transit.md)乘主线 81 到货场 812，换乘支线 82。可以先在栈桥 814 停靠，再坐到远堤 815，或从货场直达远堤。
+
+一次行动只推进当时的任务目标。直达的行程会记录两个站点的到站事实，完成第一阶段。此时用 `story.review {"storyId":9,"stageId":2}` 复核远堤的到站记录，然后用 `story.claim {"storyId":9}` 领奖。如果在到达两个站点后接取，服务端会在接取时自动核对历史。
+
+`story.review` 只允许当前阶段明确配置了 `retroactive:true` 的目标。支持的轨车信号为 `transit.arrive`，编号为站点编号。历史只认轨车的首次到站记录。与所有可追溯目标一样，未达成时返回 `STORY_HISTORY_PENDING`，重复或过期阶段返回 `STALE_STORY_STAGE`。复核不会接受玩家提供的进度、时钟或信号。
+
 ## 编写脚本
 
 除目标、对话、交付和结局外，可插入 `interlude` 文字过场。使用阶段限定角色与开关时，参阅[场景剧情与临时实体](scenarios.md)。

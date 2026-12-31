@@ -69,6 +69,9 @@ Entry entry(const Json& state, const Json& catalog, std::int32_t dungeon, const 
 
 constexpr RoomRoute routes[] = {
     {"GetWorldMpInfoReq", "GetWorldMpInfoRsp", false},
+    {"_DungeonQuickOpenReq", "_DungeonQuickOpenRsp", false},
+    {"PlayerGetForceQuitBanInfoReq", "PlayerGetForceQuitBanInfoRsp", false},
+    {"DungeonPlayerDieReq", "DungeonPlayerDieRsp", true},
     {"PlayerApplyEnterMpReq", "PlayerApplyEnterMpRsp", true},
     {"PlayerApplyEnterMpResultReq", "PlayerApplyEnterMpResultRsp", true},
     {"PlayerStartMatchReq", "PlayerStartMatchRsp", false},
@@ -183,6 +186,19 @@ Reply dispatch_room(const Registry& registry, domain::Players& players, domain::
     if (name == "GetWorldMpInfoReq") {
         fields(in, {});
         reply["is_in_mp_mode"] = !room.is_null() && room.at("members").size() > 1;
+    } else if (name == "_DungeonQuickOpenReq") {
+        fields(in, {"dungeon_entry_config_id"});
+        const auto dungeon = id(in, "dungeon_entry_config_id");
+        if (!room.is_null()) throw Error("ALREADY_IN_ROOM");
+        action = "quickOpen";
+        args = {{"dungeonId", dungeon}};
+        reply = {{"dungeon_entry_config_id", dungeon}};
+    } else if (name == "PlayerGetForceQuitBanInfoReq") {
+        fields(in, {});
+        if (const auto penalty = rooms.cooldown(uid)) {
+            if (penalty->expires > UINT32_MAX) throw Error("TIME_OUT_OF_RANGE");
+            reply = {{"match_id", penalty->dungeon}, {"expire_time", penalty->expires}};
+        }
     } else if (name == "PlayerStartMatchReq") {
         fields(in, {"match_type", "dungeon_id"}, {"match_id"});
         require_match(in);
@@ -254,6 +270,12 @@ Reply dispatch_room(const Registry& registry, domain::Players& players, domain::
             action = "bindRevive";
             args = {{"pointId", id(in, "slip_revive_point_id")}};
             reply = in;
+        } else if (name == "DungeonPlayerDieReq") {
+            fields(in, {"dungeon_id"}, {"die_type"});
+            same(in, "dungeon_id", dungeon);
+            if (in.contains("die_type") && in.at("die_type") != "PlayerDieType_PLAYER_DIE_KILL_BY_MONSTER")
+                throw Error("INVALID_DEFEAT_TYPE");
+            action = "callRescue";
         } else if (name == "DungeonDieOptionReq") {
             fields(in, {"die_option"}, {"is_quit_immediately"});
             if (in.at("die_option") != "PlayerDieOption_DIE_OPT_REVIVE" || in.value("is_quit_immediately", false))

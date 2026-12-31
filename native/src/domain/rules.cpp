@@ -1,4 +1,6 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/transit.hpp>
+#include <io/xiaohua/domain/reclamation.hpp>
 #include <io/xiaohua/domain/estates.hpp>
 #include <io/xiaohua/domain/resonance.hpp>
 #include <io/xiaohua/domain/journal.hpp>
@@ -78,6 +80,8 @@ constexpr Section sections[] = {
     {"bargains", bargains::validate, bargains::catalog},
     {"journal", journal::validate, journal::catalog},
     {"estates", estates::validate, estates::catalog},
+    {"reclamation", reclamation::validate, reclamation::catalog},
+    {"transit", transit::validate, transit::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -155,6 +159,7 @@ constexpr Route routes[] = {
     {"presets", apply<presets::apply>},
     {"profile", profile_action},
     {"quest", apply<world::apply>},
+    {"reclamation", apply<reclamation::apply>},
     {"residents", apply<residents::apply>},
     {"resonance", apply<resonance::apply>},
     {"scene", emit<scenes::apply>},
@@ -164,6 +169,7 @@ constexpr Route routes[] = {
     {"supplies", apply<supplies::apply>},
     {"team", apply<world::apply>},
     {"tower", emit<tower::apply>},
+    {"transit", emit<transit::apply>},
     {"trials", apply<trials::apply>},
     {"waypoint", apply<world::apply>},
 };
@@ -220,6 +226,7 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
     if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
     const auto prefix = action.substr(0, action.find('.'));
     hazards::before(state, action, args, data_, now);
+    transit::before(state, action, args, data_, now);
     const bool starting = activity::starts_battle(action);
     if ((prefix == "scene" || prefix == "waypoint" || action == "story.deliver" ||
          (starting && action != "trials.enter")) && rule_data::section(state, "trials").contains("active"))
@@ -258,6 +265,7 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
     hazards::after(state, action, args, data_, now);
     facilities::after(state, action, signals);
     estates::after(state, action, data_, now);
+    reclamation::after(state, action, data_, now, args);
     if (!admin) {
         events_.after(state, action, args, data_, now);
         progress(state, action, args, data_, now, signals);

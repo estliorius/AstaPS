@@ -117,8 +117,22 @@ public:
         };
         const auto result = client_.send(req);
         require(bool(result), "TRANSPORT_FAILED");
+        // During startup the listener may already accept requests while
+        // the node explicitly reports that it is not ready to serve.
+        const std::string_view route = path;
+        if (req.method == "GET" && result->status == 503 &&
+            (route == "discovery" || route == "connect" || route == "session"))
+            throw Failure{"NODE_UNAVAILABLE"};
+        if (result->status == 422 && req.method == "GET" && route == "connect" &&
+            bytes.size() <= 4096 && result->get_header_value_count("Content-Type") == 1 &&
+            !result->has_header("Content-Encoding")) {
+            const auto media = result->get_header_value("Content-Type");
+            if (media.substr(0, media.find(';')) == json_type &&
+                support::document(bytes, 4096).value("error", "") == "CONNECTION_REQUIRED")
+                throw Failure{"CONNECTION_REQUIRED"};
+        }
         if (result->status != 200 && (room_tag ||
-            (returned && (req.method == "POST" || std::string_view(path) == "connect/scene")))) {
+            (returned && (req.method == "POST" || route == "connect/scene" || route == "connect/map")))) {
             if (room_tag && result->status == 409) throw detail::Rejected{"ROOM_CONFLICT"};
             std::string code;
             if (result->status == 422 && bytes.size() <= 4096) {
@@ -309,6 +323,7 @@ Json session(std::string_view edition, std::string_view region, std::string_view
     std::optional<Endpoint> dispatch, game;
     std::string token;
     bool attempted = false;
+    bool dispatch_checked = false, game_checked = false;
     try {
         const auto game_host = tls.game_host.empty() ? std::string(host) : tls.game_host;
         if (tls.enabled) {
@@ -331,6 +346,7 @@ Json session(std::string_view edition, std::string_view region, std::string_view
         require(discover(*game, std::string(edition), region, game_host, game_port, local_kcp, tls.enabled) == slot,
                 "INCOMPATIBLE_NODE");
 
+        dispatch_checked = game_checked = true;
         stage = "login";
         const auto user = dispatch->api("POST", "login", {}, {{"username", username}, {"password", password}});
         const auto& key = user.at("token").get_ref<const std::string&>();
@@ -345,22 +361,25 @@ Json session(std::string_view edition, std::string_view region, std::string_view
         stage = "connect";
         attempted = true;
         Handshake handshake{{}, user.at("uid").get<std::uint32_t>(), 0};
-        if (slot) {
-            handshake.begin(*game, token, game_port, local_kcp, edition, slot, user.at("accountId"));
-        } else {
-            // Preserve support for nodes predating binary entry. An invalid or
-            // mismatched capability on either node is never a reason to retry.
-            const Json options{{"edition", edition}, {"region", region}, {"version", version}};
-            const auto link = game->api("POST", "connect", token, options);
-            require(link.at("edition") == std::string(edition) && link.at("region") == std::string(region) &&
-                    link.at("version") == version && link.at("paused") == false &&
-                    positive(link.at("enterSceneToken"), UINT32_MAX) && link.at("phase") == "connected" &&
-                    link.at("next") == steps[0].request);
-            handshake.scene_token = link.at("enterSceneToken").get<std::uint32_t>();
-        }
-        stage = "handshake";
-        handshake.run(*game, token, game_port, local_kcp);
-        handshake.ticket.clear();
+        auto enter = [&](bool initial) {
+            if (slot) {
+                handshake.begin(*game, token, game_port, local_kcp, edition, slot, user.at("accountId"));
+            } else {
+                // Preserve support for nodes predating binary entry. An invalid or
+                // mismatched capability on either node is never a reason to retry.
+                const Json options{{"edition", edition}, {"region", region}, {"version", version}};
+                const auto link = game->api("POST", "connect", token, options);
+                require(link.at("edition") == std::string(edition) && link.at("region") == std::string(region) &&
+                        link.at("version") == version && link.at("paused") == false &&
+                        positive(link.at("enterSceneToken"), UINT32_MAX) && link.at("phase") == "connected" &&
+                        link.at("next") == steps[0].request);
+                handshake.scene_token = link.at("enterSceneToken").get<std::uint32_t>();
+            }
+            if (initial) stage = "handshake";
+            handshake.run(*game, token, game_port, local_kcp);
+            handshake.ticket.clear();
+        };
+        enter(true);
         result["packets"] = std::size(steps) + (slot ? 1 : 0);
         stage = "ready";
         auto check_connection = [&] {
@@ -386,10 +405,12 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                                            &current, expected);
                 return kcp::Response{200, current, std::move(bytes)};
             };
-            auto read_scene = [&] {
+            auto read_scene = [&](detail::SceneView view) {
                 std::int64_t current{};
                 try {
-                    auto bytes = game->request("GET", "connect/scene", token, {}, binary, snapshot_limit, &current);
+                    const bool map = view == detail::SceneView::map;
+                    auto bytes = game->request("GET", map ? "connect/map" : "connect/scene", token, {},
+                                               map ? json_type : binary, snapshot_limit, &current);
                     return kcp::Response{200, current, std::move(bytes)};
                 } catch (const Failure& problem) {
                     // A read can fail without making the next write ambiguous.
@@ -414,8 +435,65 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                 reply.data = std::move(doc.at("data"));
                 return reply;
             };
+            auto reconnect = [&](std::int64_t known_revision) -> detail::Restored {
+                // Rediscover both *original* endpoints before sending any
+                // credential. Do not redirect or downgrade binary entry.
+                bool rebuild = false;
+                try {
+                    dispatch_checked = game_checked = false;
+                    require(discover(*dispatch, std::string(edition), region, game_host, game_port,
+                                     false, tls.enabled) == slot, "INCOMPATIBLE_NODE");
+                    dispatch_checked = true;
+                    require(discover(*game, std::string(edition), region, game_host, game_port,
+                                     local_kcp, tls.enabled) == slot, "INCOMPATIBLE_NODE");
+                    const auto at = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                    require(user.at("expiresAt") > at, "UNAUTHORIZED");
+                    const auto account = dispatch->api("GET", "session", token);
+                    if (!positive(account.at("uid"), INT32_MAX) || account.at("uid") != user.at("uid") ||
+                        account.at("accountId") != user.at("accountId") ||
+                        account.at("username") != user.at("username")) {
+                        dispatch_checked = false;
+                        throw Failure{"SESSION_MISMATCH"};
+                    }
+                    game_checked = true;
+                    try {
+                        check_connection();
+                    } catch (const Failure& failure) {
+                        if (std::string_view(failure.code) != "CONNECTION_REQUIRED") throw;
+                        rebuild = true;
+                    }
+                } catch (const Failure& failure) {
+                    // The preflight is read-only. A stopped node can be
+                    // brought back before the user explicitly tries again.
+                    const std::string_view reason = failure.code;
+                    if (reason == "TRANSPORT_FAILED" || reason == "NODE_UNAVAILABLE")
+                        throw detail::Rejected{failure.code};
+                    throw;
+                }
+                if (rebuild) {
+                    enter(false);
+                    check_connection();
+                }
+                std::int64_t captured{}, current{};
+                handshake.snapshot(game->request("GET", "connect/snapshot", token, {}, binary,
+                                                 snapshot_limit, &captured));
+                require(captured >= known_revision, "INVALID_REVISION");
+                auto room = request_room(0, nullptr);
+                // The room read may observe a concurrent party settlement.
+                // Check the player revision again before publishing anything.
+                const auto record = support::document(game->request("GET", "player", token, {}, json_type,
+                                                                     snapshot_limit, &current), snapshot_limit);
+                require(record.at("retcode").is_number_integer() && record.at("retcode") == 0 &&
+                        positive(record.at("data").at("uid"), INT32_MAX) &&
+                        record.at("data").at("uid") == handshake.uid &&
+                        record.at("data").at("version").is_number_unsigned() &&
+                        record.at("data").at("version") == current && current >= captured, "INVALID_REVISION");
+                if (current != captured) throw detail::Rejected{"VERSION_CHANGED", true};
+                return {current, std::move(room), rebuild};
+            };
             console->run(handshake.schema, handshake.uid, token, local_kcp ? game_port : 0, revision,
-                         post, read_scene, request_room, check_connection, result);
+                         post, read_scene, request_room, check_connection, reconnect, result);
         }
     } catch (const Failure& failure) {
         error = failure.code;
@@ -425,8 +503,9 @@ Json session(std::string_view edition, std::string_view region, std::string_view
     }
 
     // 分离节点需先关闭游戏连接。即使此步骤失败，也继续向调度节点撤销会话。
-    const bool closed = !attempted || game->close("connect", "closed", token);
-    const bool revoked = token.empty() || dispatch->close("session", "revoked", token);
+    // Never send the Bearer to an endpoint whose rediscovery failed.
+    const bool closed = !attempted || (game_checked && game->close("connect", "closed", token));
+    const bool revoked = token.empty() || (dispatch_checked && dispatch->close("session", "revoked", token));
     if (attempted) result["connectionClosed"] = closed;
     if (!token.empty()) result["sessionRevoked"] = revoked;
     if (!error && (!closed || !revoked)) {

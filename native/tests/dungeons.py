@@ -127,7 +127,8 @@ class Dungeons(unittest.TestCase):
             self.request(guest, command("join", avatarId=7), status=422, error="INVITATION_REQUIRED")
             act(host, "invite", uid=7002)
             invitation = self.request(guest)["lobbies"][0]
-            self.assertEqual(set(invitation), {"id", "version", "dungeonId", "hostUid", "count", "invited"})
+            self.assertEqual(set(invitation), {"id", "version", "dungeonId", "hostUid", "count", "invited", "public"})
+            self.assertIs(invitation["public"], False)
             self.assertTrue(invitation["invited"])
             act(host, "cancelInvite", uid=7002)
             self.request(guest, command("join", avatarId=7), status=422, error="INVITATION_REQUIRED")
@@ -184,7 +185,9 @@ class Dungeons(unittest.TestCase):
             self.assertEqual(self.player(host)["state"]["dungeons"]["1"]["clears"], 1)
             act(host, "leave")
             act(guest, "create", dungeonId=1, avatarId=7, public=True)
-            self.assertEqual(len(self.request(host)["lobbies"]), 1)
+            lobbies = self.request(host)["lobbies"]
+            self.assertEqual(len(lobbies), 1)
+            self.assertIs(lobbies[0]["public"], True)
             self.assertEqual(app.call(PATH + "?after=" + str(room["id"]), token=host)[2]["data"]["lobbies"], [])
             act(host, "join", avatarId=7)
             app.call("/api/v1/session", token=guest, method="DELETE")

@@ -131,7 +131,7 @@ astaps play CN local 127.0.0.1 8088 22101 local-test kcp
 | 接收和发送消息 | [二进制协议](docs/packets.md) · [本机 KCP](docs/kcp.md) · [好友与私聊](docs/social.md) |
 | 配置材料、商店、合成、邮件与定时订单 | [经济规则](docs/economy.md) · [锻造](docs/production.md) · [补给](docs/supplies.md) |
 | 配置队伍、离线派遣、传送点、任务、成就和升级 | [世界进度](docs/world.md) · [事件联动](docs/events.md) · [升级、突破与技能](docs/progression.md) · [装备](docs/equipment.md) |
-| 使用本服账号登录并进入场景 | [新玩家初始角色](docs/onboarding.md) · [分区与进场](docs/connections.md) · [场景快照](docs/scene-sync.md) · [实时换人与连锁](docs/resonance.md) · [场景装置](docs/devices.md) · [商贩议价](docs/bargains.md) · [好友来访](docs/visits.md) · [多庭院方案](docs/estates.md) · [图鉴与提示](docs/journal.md) · [终端客户端与连通性测试](docs/probe.md) · [区域交互](docs/areas.md) · [时钟和路线](docs/navigation.md) |
+| 使用本服账号登录并进入场景 | [新玩家初始角色](docs/onboarding.md) · [分区与进场](docs/connections.md) · [场景快照](docs/scene-sync.md) · [实时换人与连锁](docs/resonance.md) · [场景装置](docs/devices.md) · [商贩议价](docs/bargains.md) · [好友来访](docs/visits.md) · [饰品工坊](docs/reclamation.md) · [轨道交通](docs/transit.md) · [多庭院方案](docs/estates.md) · [图鉴与提示](docs/journal.md) · [终端客户端与连通性测试](docs/probe.md) · [区域交互](docs/areas.md) · [时钟和路线](docs/navigation.md) |
 | 编写场景和任务 | [脚本与区域](docs/scenes.md) · [临时实体](docs/scenarios.md) · [分阶段任务](docs/objectives.md) · [角色试炼](docs/trials.md) · [场景设施](docs/facilities.md) · [水域和复活](docs/hazards.md) · [分支剧情](docs/stories.md) · [赛季活动](docs/seasons.md) · [调查目标](docs/investigation.md) · [区域声望](docs/civic.md) |
 | 配置战斗与多人房间 | [实时遭遇](docs/field.md) · [回合战斗](docs/combat.md) · [联机副本](docs/dungeons.md) · [周期挑战](docs/tower.md) · [多轮连战](docs/challenge.md) |
 | 管理家园与进阶装备 | [家园与家具](docs/housing.md) · [家园邀约](docs/residents.md) · [装备突破与筛选](docs/gear.md) · [换装和保护方案](docs/presets.md) |

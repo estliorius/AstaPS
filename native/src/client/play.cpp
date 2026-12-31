@@ -132,6 +132,15 @@ void project_field(Json& details, const Json& active) {
 // the console boundary. Only validated numbers and local labels are emitted.
 void project_state(Json& event, const Json& state, const Command& cmd) {
     project_tasks(event, state, cmd);
+    if (cmd.name.starts_with("transit.")) project_transit(event, state, cmd.name, cmd.args);
+    if (cmd.name == "story.review") {
+        const auto id = cmd.args.at("storyId").get<std::int32_t>();
+        const auto& story = state.at("stories").at(std::to_string(id));
+        const auto stage = number(story, "stageId");
+        require(stage != cmd.args.at("stageId"));
+        event["story"] = {{"id", id}, {"stageId", stage},
+                          {"status", story.contains("completedAt") ? "completed" : "active"}};
+    }
     if (cmd.name == "team.switch" || cmd.name == "resonance.attune") {
         const auto avatar = number(state.at("world"), "activeAvatarId");
         event["avatarId"] = avatar;
@@ -353,7 +362,11 @@ struct Packets {
                                    "WRONG_SCENE", "FACILITY_OCCUPIED", "WATER_ACTIVE", "RESONANCE_UNCHANGED",
                                    "NOT_IN_ACTIVE_TEAM", "FIELD_PARTY_SIZE", "NO_FIELD_PARTY", "SWITCH_COOLDOWN",
                                    "ALREADY_ON_FIELD", "NOT_IN_FIELD_PARTY", "MEMBER_DEFEATED", "ATTUNEMENT_REQUIRED",
-                                   "UNKNOWN_OFFER", "LIMIT_REACHED", "DAILY_DISABLED",
+                                   "NOT_STORY_HISTORY", "STORY_HISTORY_PENDING", "PUBLIC_MATCH_COOLDOWN",
+                                   "RESCUE_ALREADY_REQUESTED", "RESCUE_UNAVAILABLE", "UNKNOWN_TRACK", "UNKNOWN_MAP_LAYER",
+                                   "MAP_LAYER_LOCKED", "STATION_REQUIRED", "TRANSFER_REQUIRED", "STALE_VEHICLE",
+                                   "NOT_ABOARD", "VEHICLE_EXISTS", "SAME_STATION", "UNKNOWN_VEHICLE", "VEHICLE_COOLDOWN",
+                                   "TRANSIT_DISABLED", "INVALID_TRANSIT_PATH", "HISTORY_FULL", "UNKNOWN_OFFER", "LIMIT_REACHED", "DAILY_DISABLED",
                                    "NO_ACTIVE_SCENE", "SCENE_NOT_READY", "CONNECTION_REQUIRED", "SNAPSHOT_TOO_LARGE"}) {
             if (reason == code) throw Rejected{reason};
         }
@@ -364,11 +377,11 @@ struct Packets {
 
 void Console::run(const Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
                   std::int64_t revision, const Post& post, const SceneRead& read_scene, const RoomRequest& request_room,
-                  const std::function<void()>& check_connection,
+                  const std::function<void()>& check_connection, const Reconnect& reconnect,
                   Json& report) const {
     Packets packets{schema, token, kcp_port, post};
     std::size_t commands = 0, errors = 0;
-    bool stale = false;
+    bool stale = false, disconnected = false;
     RoomConsole rooms;
     emit({{"event", "ready"}, {"version", revision}, {"edition", report.at("edition")},
           {"transport", report.at("transport")}, {"snapshotFrames", report.at("snapshotFrames")},
@@ -397,15 +410,41 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
         try {
             const auto cmd = parse(words);
             event["command"] = cmd.name;
-            if (stale && cmd.write) throw Rejected{"SYNC_REQUIRED"};
-            check_connection();
-            if (cmd.name.starts_with("room.")) {
+            if (cmd.name != "reconnect") {
+                if (disconnected) throw Rejected{"RECONNECT_REQUIRED"};
+                if (stale && cmd.write) throw Rejected{"SYNC_REQUIRED"};
+                try {
+                    check_connection();
+                } catch (const Failure& failure) {
+                    // Only a failed preflight proves that the user's command
+                    // was never submitted. A lost write response remains fatal.
+                    const std::string_view code = failure.code;
+                    if (code != "CONNECTION_REQUIRED" && code != "TRANSPORT_FAILED" &&
+                        code != "NODE_UNAVAILABLE") throw;
+                    disconnected = true;
+                    throw Rejected{failure.code};
+                }
+            }
+            if (cmd.name == "reconnect") {
+                disconnected = true;
+                auto recovered = reconnect(revision);
+                rooms.resume(recovered.room, uid, event, stale);
+                stale = stale || recovered.revision != revision;
+                revision = recovered.revision;
+                event["reconnect"] = recovered.rebuilt ? "rebuilt" : "resumed";
+                event["snapshotFrames"] = report.at("snapshotFrames");
+                event["packets"] = recovered.rebuilt ? report.at("packets") : Json(0);
+                event["selfUid"] = uid;
+                disconnected = false;
+            } else if (cmd.name.starts_with("room.")) {
                 rooms.execute(cmd, request_room, uid, event, stale);
                 event["selfUid"] = uid;
+            } else if (cmd.name == "map") {
+                event.update(map_view(uid, read_scene(SceneView::map), revision));
             } else if (cmd.name == "scene") {
                 // Publish only a complete snapshot. A read never acknowledges a
                 // changed revision or clears an outstanding sync requirement.
-                event.update(scene_view(schema, uid, read_scene(), revision));
+                event.update(scene_view(schema, uid, read_scene(SceneView::snapshot), revision));
             } else if (cmd.packet) {
                 auto version = packets.send(cmd, cmd.write ? Revision{revision} : Revision{}, event);
                 if (!cmd.write && cmd.name != "sync" && version != revision) throw Rejected{"VERSION_CHANGED", true};
@@ -425,13 +464,16 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
         } catch (const Rejected& problem) {
             ++errors;
             stale = stale || problem.conflict;
+            if (std::string_view(problem.code) == "CONNECTION_REQUIRED") disconnected = true;
             event["ok"] = false;
             event["error"] = problem.code;
         }
         event["version"] = revision;
         event["syncRequired"] = stale;
-        if (event.contains("command") && words.front().starts_with("room."))
+        const bool recovering = event.contains("command") && words.front() == "reconnect";
+        if (recovering || (event.contains("command") && words.front().starts_with("room.")))
             event["roomSyncRequired"] = rooms.stale();
+        if (recovering || disconnected) event["reconnectRequired"] = disconnected;
         emit(event);
     }
     report["commands"] = commands;

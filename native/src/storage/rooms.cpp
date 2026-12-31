@@ -61,6 +61,42 @@ void expire(sqlite3* db, std::int64_t now) {
     Statement cleanup(db, "DELETE FROM party_applications WHERE expires_at<=?");
     cleanup.bind(1, now);
     cleanup.run();
+    Statement ended(db, "DELETE FROM party_cooldowns WHERE expires_at<=?");
+    ended.bind(1, now);
+    ended.run();
+}
+
+std::optional<MatchCooldown> restriction(sqlite3* db, std::int32_t uid, std::int64_t now) {
+    Statement limit(db, "SELECT dungeon,expires_at FROM party_cooldowns WHERE uid=? AND expires_at>?");
+    limit.bind(1, uid);
+    limit.bind(2, now);
+    if (!limit.row()) return std::nullopt;
+    return MatchCooldown{static_cast<std::int32_t>(limit.integer(0)), limit.integer(1)};
+}
+
+// Inspect the committed room under the writer lock. A request cannot supply
+// the duration, the victim, or a replacement rule set for an ongoing fight.
+// A stale revision fails before any restriction can become visible.
+void departure(sqlite3* db, const Room& room, std::int32_t uid, std::int64_t now) {
+    Statement before(db, "SELECT id,version,expires_at,state FROM party_rooms WHERE id=? AND version=?");
+    before.bind(1, room.id);
+    before.bind(2, room.version);
+    if (!before.row()) throw Conflict("Stale room version");
+    const auto prior = extract(before);
+    const auto& state = prior.state;
+    if (!state.at("public").get<bool>() || state.at("phase") != "active" ||
+        state.at("members").size() < 2 || !state.contains("definition")) return;
+    const auto seconds = state.at("definition").value("abandonSeconds", std::int64_t{});
+    if (!seconds) return;
+    if (seconds < 1 || seconds > 3600 || now > 253402300799 - seconds)
+        throw std::runtime_error("Invalid room cooldown");
+    Statement record(db, R"(INSERT INTO party_cooldowns(uid,dungeon,expires_at) VALUES (?,?,?)
+                            ON CONFLICT(uid) DO UPDATE SET dungeon=excluded.dungeon,
+                            expires_at=excluded.expires_at WHERE excluded.expires_at>party_cooldowns.expires_at)");
+    record.bind(1, uid);
+    record.bind(2, participant(state.at("dungeonId")));
+    record.bind(3, now + seconds);
+    record.run();
 }
 
 bool has_blocks(sqlite3* db) {
@@ -155,6 +191,9 @@ bool internal::verify_rooms(sqlite3* db) {
     // Check both indexes even when the room table is empty. A partial backup
     // or divergent seat index must not be published as a working database.
     Statement index(db, "SELECT uid,room_id FROM party_members UNION ALL SELECT uid,room_id FROM party_invites LIMIT 0");
+    if (scalar(db, "SELECT count(*) FROM sqlite_schema WHERE name='party_cooldowns'")) {
+        Statement limits(db, "SELECT uid,dungeon,expires_at FROM party_cooldowns LIMIT 0");
+    }
     const bool applications = scalar(db,
         "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='party_applications'") != 0;
     if (applications) {
@@ -226,6 +265,12 @@ RoomStore::RoomStore(Repository& repo) : repo_(repo) {
     }
     // Older rooms have no approval flag. Keep their records, versions, and invite indexes intact.
     execute(db, R"(
+        CREATE TABLE IF NOT EXISTS party_cooldowns(
+            uid INTEGER PRIMARY KEY REFERENCES accounts(uid) ON DELETE CASCADE,
+            dungeon INTEGER NOT NULL CHECK(dungeon BETWEEN 1 AND 2147483647),
+            expires_at INTEGER NOT NULL CHECK(expires_at BETWEEN 1 AND 253402300799)
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS party_cooldown_expiry ON party_cooldowns(expires_at);
         CREATE TABLE IF NOT EXISTS party_applications(
             uid INTEGER PRIMARY KEY REFERENCES accounts(uid),
             room_id INTEGER NOT NULL REFERENCES party_rooms(id) ON DELETE CASCADE,
@@ -316,6 +361,12 @@ std::optional<Room> RoomStore::match(std::int32_t uid, std::int64_t now, std::in
     return std::move(result.front());
 }
 
+std::optional<MatchCooldown> RoomStore::cooldown(std::int32_t uid, std::int64_t now) const {
+    if (uid < 1 || now < 0) throw std::invalid_argument("Invalid room check");
+    std::lock_guard lock(repo_.impl_->mutex);
+    return restriction(repo_.impl_->handle.get(), uid, now);
+}
+
 bool RoomStore::can_share(std::int32_t uid, std::int32_t peer) const {
     std::lock_guard lock(repo_.impl_->mutex);
     auto* db = repo_.impl_->handle.get();
@@ -367,6 +418,7 @@ ApplicationResult RoomStore::apply(Room& room, std::int32_t actor, std::int64_t 
     if (withdraw) {
         if (!finish_application(db, room.id, actor, now)) return ApplicationResult::missing;
     } else {
+        if (restriction(db, actor, now)) throw Conflict("Public entry unavailable");
         const auto indexed = seats(current.state);
         ensure_available(db, actor, indexed);
         Statement seat(db, "SELECT 1 FROM party_members WHERE uid=?");
@@ -453,6 +505,9 @@ void RoomStore::publish(Room& room, std::int32_t actor, std::int64_t now,
     const auto previous = create ? Seats{} : indices(db, room.id);
     if (!previous.present.contains(actor) && !indexed.present.contains(actor))
         throw Conflict("Room membership changed");
+    if (!indexed.present.contains(actor)) departure(db, room, actor, now);
+    if (indexed.listed && !previous.present.contains(actor) && restriction(db, actor, now))
+        throw Conflict("Public entry unavailable");
     if (responding_to) {
         if (!indexed.listed || !room.state.value("approval", false) || room.state.at("hostUid") != actor ||
             !finish_application(db, room.id, responding_to, now)) throw Conflict("Application changed");

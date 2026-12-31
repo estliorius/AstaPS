@@ -184,7 +184,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     const auto& scene = scenes.at(id);
     fields(scene, {"name", "spawn", "radius", "maxStep", "entities"},
            {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear", "onFieldClear",
-            "onReaction", "onCoop", "onDeal", "onDevice", "obstacles", "navVersion"});
+            "onReaction", "onCoop", "onDeal", "onDevice", "onArrive", "obstacles", "navVersion"});
     text(scene.at("name"), 64);
     const collision::Obstacles obstacles(scene);
     obstacles.require_free(scene.at("spawn"));
@@ -251,6 +251,18 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
             if (!sources.contains(source)) throw Error("UNKNOWN_EVENT_SOURCE");
             const auto& spec = sources.at(source);
             if (hook.signal == "dungeon.coop" && !spec.contains("coop")) throw Error("UNKNOWN_EVENT_SOURCE");
+            if (hook.signal == "transit.arrive") {
+                bool found = false;
+                const auto& lines = section(source_table, "tracks");
+                const auto& layers = section(source_table, "layers");
+                for (const auto& line : lines) {
+                    const auto& stops = line.at("stations");
+                    if (std::find(stops.begin(), stops.end(), identifier(source)) == stops.end()) continue;
+                    const auto& layer = section(layers, key(line.at("layerId")));
+                    if (layer.contains("sceneId") && key(layer.at("sceneId")) == id) found = true;
+                }
+                if (!found) throw Error("WRONG_EVENT_SCENE");
+            }
             const bool local = hook.signal == "field.react" || hook.signal == "bargain.complete" ||
                                hook.signal == "device.activate";
             if (local && (!spec.contains("sceneId") || key(spec.at("sceneId")) != id))

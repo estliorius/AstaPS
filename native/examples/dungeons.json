@@ -34,6 +34,7 @@
     },
     "4": {
       "name": "双灯守夜",
+      "abandonSeconds": 60,
       "encounterId": 2,
       "minPlayers": 2,
       "maxPlayers": 4,

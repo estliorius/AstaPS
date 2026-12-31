@@ -63,7 +63,11 @@
     EMPTY_ROSTER: "请先获得一名角色。",
     STORY_REGION_REQUIRED: "请先抵达交付地点。", STORY_COST_MISMATCH: "所需物品已变化，请刷新后核对。",
     NOT_STORY_DELIVERY: "当前故事阶段无需交付物品。",
-    UNKNOWN_STATION: "灯台已变更，请刷新。", UNKNOWN_SCHOOL: "当前属性不可用。",
+    STORY_HISTORY_PENDING: "尚未查到符合目标的历史记录。请先完成当前目标。",
+    TRANSIT_DISABLED: "本服暂未开通轨车换乘。", UNKNOWN_TRACK: "该线路已变更，请刷新。",
+    STATION_REQUIRED: "请先站在对应站点。", INVALID_TRANSIT_PATH: "起点和终点不在当前线路上。",
+    UNKNOWN_MAP_LAYER: "该线路图层已变更，请刷新。", MAP_LAYER_LOCKED: "请先乘车经过指定站点。",
+    TRANSFER_REQUIRED: "请到共同站点换乘，或先收回原车。", UNKNOWN_STATION: "站点或灯台已变更，请刷新。", UNKNOWN_SCHOOL: "当前属性不可用。",
     RESONANCE_UNCHANGED: "当前角色已在此共鸣。", ATTUNEMENT_REQUIRED: "请先在灯台选择属性。",
     FIELD_PARTY_SIZE: "组队出战需 2 至 4 名队员。", NO_FIELD_PARTY: "单人出战不能换人。",
     ALREADY_ON_FIELD: "该角色正在出战。", NOT_IN_FIELD_PARTY: "该角色未加入本次遭遇。",
@@ -99,6 +103,8 @@
     REVIVE_NOT_BOUND: "需要先绑定本关复活点。", REVIVE_ALREADY_BOUND: "已绑定本关复活点。",
     REVIVE_POINT_MISMATCH: "复活点已变化，请同步房间。", RELAY_REQUIRED: "请先激活团队中继。",
     RELAY_ALREADY_ACTIVE: "团队中继已激活。", RELAY_POINT_MISMATCH: "中继点已变化，请同步房间。",
+    PUBLIC_MATCH_COOLDOWN: "公开组队仍在冷却，可通过私密邀请或单人进入。",
+    RESCUE_ALREADY_REQUESTED: "已发出呼救。", RESCUE_UNAVAILABLE: "本次没有剩余救援机会。",
     PLAYER_NOT_DOWN: "角色仍在战斗中。", PLAYER_DOWN: "角色已倒下。", RESCUE_EXPIRED: "自救时间已过。",
     ACTOR_NOT_SPAWNED: "请先召入剧情目标。", ACTOR_ALREADY_SPAWNED: "剧情目标已在场景中。",
     ACTOR_STAGE_REQUIRED: "请先推进到对应的故事阶段。", ACTOR_MISMATCH: "剧情目标已变化，请刷新后查看。",
@@ -119,6 +125,12 @@
     VEHICLE_EXISTS: "请先收回已有轨车。", UNKNOWN_VEHICLE: "轨车已变更，请刷新。",
     STALE_VEHICLE: "轨车线路已变更，请收回后重新召唤。", NOT_ABOARD: "请先登车。",
     SAME_STATION: "请选择其他站点。", VEHICLE_COOLDOWN: "请等待轨车再次发车。",
+    RECLAMATION_DISABLED: "本服暂未开放饰品回收。", RECLAMATION_LIMIT: "本期回收操作次数不足。",
+    RECLAMATION_SCHEDULE: "活动已更新，请刷新。", RECLAMATION_CREDIT_LIMIT: "可用积分将超出上限。",
+    INSUFFICIENT_CREDIT: "积分不足，请先供货。", UNKNOWN_RECLAMATION_RECIPE: "定制配方已变更，请刷新。",
+    INVALID_RECLAMATION_PROPS: "请选择不同的主属性和附加属性。", RECLAMATION_UNCHANGED: "请改为不同的附加属性。",
+    RECLAMATION_PENDING: "请先确认待选属性。", RECLAMATION_NOT_PENDING: "待选属性已变更，请刷新。",
+    EQUIPMENT_REFERENCED: "装备被换装方案引用，请先调整方案。", NO_RECOMMENDATION: "未找到符合筛选条件的饰品。",
     ESTATES_DISABLED: "本服暂未开放庭院方案。", UNKNOWN_HOME_MODULE: "该庭院方案已变更，请同步家园。",
     HOME_MODULE_LOCKED: "请先解锁庭院方案。", HOME_MODULE_UNLOCKED: "该方案已解锁。",
     HOME_MODULE_ACTIVE: "当前已使用该方案。", HOME_MODULE_LIMIT: "已达到庭院方案上限。",
@@ -1100,6 +1112,19 @@
     const id = String(stage.id);
     const scenes = catalog.scenes || {};
     if (stage.signal === "story.claim") return button("查看故事", () => navigateAdventure({mode: "map", story: id}));
+    if (stage.signal === "transit.arrive") {
+      const routes = catalog.transit;
+      const match = entries(routes?.tracks).find(([, track]) => track.stations.includes(+id));
+      const layer = match && routes.layers[match[1].layerId];
+      if (!layer) return small("当前站点暂不可用，请刷新。");
+      const scene = String(layer.sceneId), layout = scenes[scene];
+      const patch = {mode: "map", scene, showTransit: true};
+      if (state.scene?.sceneId === layer.sceneId)
+        return button("查看" + routes.stations[id].name + "线路", () => navigateAdventure(patch, "transit"));
+      if (layout && !layout.gateOnly && unlocked(state, layout))
+        return button("进入" + layout.name, () => enterScene(patch));
+      return button("查看线路所在场景", () => navigateAdventure(patch));
+    }
     if (stage.signal === "device.activate" || stage.signal === "bargain.complete") {
       const trade = stage.signal === "bargain.complete";
       const spec = trade ? catalog.bargains?.[id] : catalog.devices?.[id];
@@ -1236,7 +1261,13 @@
         update();
         if (next.disabled) interludeTimer = setInterval(update, 1000);
         book.append(next);
-      } else book.append(storyGuide(stage, state));
+      } else {
+        const tools = div("tools", storyGuide(stage, state));
+        if (stage.type === "objective" && stage.retroactive)
+          tools.append(button("核对已完成记录", () =>
+            act("story.review", {stageId: record.stageId}, "已按历史记录更新目标")));
+        book.append(tools);
+      }
     }
     return book;
   }
@@ -1447,12 +1478,99 @@
     return state.facilities?.chair?.sitting || state.facilities?.vehicle?.aboard;
   }
 
+  function transitAvailable(state, layer) {
+    return !!layer && (!layer.requiresArrival || state.transit?.arrived?.[layer.requiresArrival] != null);
+  }
+
+  function transitPanel(state, layout, updates) {
+    const cfg = catalog.transit, saved = state.transit || {};
+    const {position, sceneId} = state.scene;
+    const layers = entries(cfg?.layers).filter(([, layer]) => layer.sceneId === sceneId);
+    if (!layers.length) return null;
+    const box = make("details", "route-planner", make("summary", "", "轨车线路与换乘"));
+    box.id = "transit";
+    box.tabIndex = -1;
+    box.open = !!$(box.id)?.open || !!journey.showTransit;
+    delete journey.showTransit;
+    const act = (action, args, note) => explore("transit." + action, args, note, box.id);
+    const name = id => cfg.stations[id]?.name || "站点 #" + id;
+    const open = layers.filter(([, layer]) => transitAvailable(state, layer));
+    const selected = open.find(([id]) => +id === saved.selected?.[sceneId]) || open[0];
+    for (const [id, layer] of layers) {
+      if (transitAvailable(state, layer)) continue;
+      box.append(small("乘车经过" + name(layer.requiresArrival) + "可解锁「" + layer.name + "」。"));
+    }
+    if (!selected) return box;
+    const [key, layer] = selected;
+    const picker = select("线路图层", open.map(([id, def]) => [id, def.name]));
+    picker.value = key;
+    const switchLayer = button("切换线路图层", () => act("layer", {layerId: +picker.value}, "已切换线路图层"));
+    switchLayer.disabled = true;
+    picker.addEventListener("change", () => { switchLayer.disabled = picker.value === key; });
+    box.append(row(label("线路图层", picker), switchLayer),
+      small("切换图层不会改变角色位置。到站后可直接换乘，下车和收车请使用「场景设施与轨车」。"));
+    const vehicle = state.facilities?.vehicle;
+    const from = cfg.tracks[vehicle?.vehicleId]?.stations[vehicle?.stationId - 1];
+    for (const [id, track] of entries(cfg.tracks)) {
+      if (track.layerId !== +key) continue;
+      const spec = catalog.facilities?.vehicles?.[id];
+      if (!spec) continue;
+      const current = vehicle?.vehicleId === +id;
+      const details = info(layer.name + " · " + spec.name, track.stations.map(name).join(" → "));
+      const controls = [];
+      const wait = small("");
+      if (current && vehicle.aboard) {
+        const options = track.stations.filter(stop => stop !== from).map(stop => [String(stop), name(stop)]);
+        const dest = adventurePicker("ride" + id, "换乘线路目的站", options);
+        const start = button("沿线路乘车", () =>
+          act("ride", {sourceId: from, destId: +dest.value}, "已到达" + name(dest.value)));
+        details.append(small("当前停靠" + name(from) + "，沿途各站都会经停。"));
+        controls.push(label("沿线目的站", dest), start);
+        updates.push(() => {
+          const left = (state.facilities.rideReadyAt || 0) - now();
+          start.disabled = left > 0;
+          wait.textContent = left > 0 ? "还需 " + left + " 秒" : "";
+        });
+      } else if (current) details.append(small("车辆停靠" + name(from) + "，请在场景设施中登车。"));
+      else {
+        const nearby = spec.stations.findIndex(stop => !distance(stop.position, position));
+        const stationId = track.stations[nearby];
+        if (vehicle && stationId !== from) details.append(small("请先收回原车，或乘车到两条线路的共同站点。"));
+        else if (nearby >= 0) {
+          const call = button((vehicle ? "换乘" : "召车并登上") + layer.name, () =>
+            act("call", {trackId: +id, stationId}, "已登车 · " + name(stationId)));
+          call.disabled = !!state.facilities?.chair?.sitting || !state.world?.activeAvatarId;
+          controls.push(call);
+        } else {
+          const stops = track.stations.map((stop, i) => [String(i), name(stop) + " · " + spec.stations[i].position.join(" / ")]);
+          const pick = adventurePicker("walkStop" + id, spec.name + "步行目标", stops);
+          const stop = spec.stations[+pick.value];
+          const next = nextPoint(layout, position, stop.position);
+          const walk = button("步行至" + stop.name, () =>
+            explore("scene.move", {position: next}, "已向站点移动", box.id), "quiet");
+          walk.disabled = !next || !!seated(state);
+          controls.push(pick, walk);
+        }
+      }
+      details.append(wait);
+      box.append(row(details, ...controls));
+    }
+    const trip = saved.lastTrip;
+    if (trip) box.append(small("上次行程　" + trip.stations.map(name).join(" → ") +
+      " · 经停 " + Math.max(0, trip.stations.length - 2) + " 站"));
+    return box;
+  }
+
   function sceneFacilities(state, layout, updates) {
     const cfg = catalog.facilities, active = state.facilities || {};
     if (!cfg) return null;
     const {position, sceneId} = state.scene;
     const here = entries => Object.entries(entries || {}).filter(([, def]) => def.sceneId === sceneId);
-    const chairs = here(cfg.chairs), trees = here(cfg.trees), vehicles = here(cfg.vehicles);
+    const chairs = here(cfg.chairs), trees = here(cfg.trees);
+    const vehicles = here(cfg.vehicles).filter(([id]) => {
+      const track = catalog.transit?.tracks?.[id];
+      return !track || transitAvailable(state, catalog.transit.layers[track.layerId]);
+    });
     const carried = active.vehicle;
     if (!chairs.length && !trees.length && !vehicles.length && !carried && !active.chair) return null;
     const box = make("details", "route-planner", make("summary", "", "场景设施与轨车"));
@@ -1958,6 +2076,8 @@
     container.append(div("map-layout", map, side));
     const facilities = entered && sceneFacilities(state, layout, updates);
     if (facilities) container.append(facilities);
+    const transit = entered && transitPanel(state, layout, updates);
+    if (transit) container.append(transit);
     const hazards = entered && hazardGuide(state, layout, updates);
     if (hazards) container.append(hazards);
     const devices = entered && sceneDevices(state, layout, updates);
@@ -2822,17 +2942,24 @@
     else {
       const match = button("快速匹配（公开）", () => roomAction("match",
         {dungeonId: +pick.value, avatarId: +avatars.value}, "已进入公开房间"), "quiet");
-      opts.append(div("tools", start, match), small("快速匹配只加入或创建无需审批的公开房间。"));
-      if (history?.availableAt > now()) {
-        const tick = () => {
-          const left = history.availableAt - now();
-          start.disabled = left > 0;
-          match.disabled = left > 0;
-          start.textContent = left > 0 ? "冷却 " + left + " 秒" : "创建房间";
-        };
-        tick();
-        queueTimer = setInterval(tick, 1000);
+      const actions = div("tools", start, match);
+      opts.append(actions, small("快速匹配只加入或创建无需审批的公开房间。"));
+      if (def.abandonSeconds) preview.append(small("多人公开挑战中途退出，将暂停公开组队 " + def.abandonSeconds + " 秒。"));
+      const solo = button("单人快速进入", () => roomAction("quickOpen", {dungeonId: +pick.value}, "已进入私密挑战"));
+      if (def.minPlayers === 1 && state.world?.activeAvatarId) {
+        actions.append(solo);
+        opts.append(small("单人快速进入会使用队伍的当前角色 #" + state.world.activeAvatarId + "，立即开始私密挑战。"));
       }
+      const tick = () => {
+        const left = (history?.availableAt || 0) - now();
+        const blocked = rooms.publicCooldown?.expiresAt > now();
+        start.disabled = left > 0 || (blocked && audience.value !== "private");
+        match.disabled = left > 0 || blocked;
+        solo.disabled = left > 0;
+        start.textContent = left > 0 ? "冷却 " + left + " 秒" : "创建房间";
+      };
+      tick();
+      if (history?.availableAt > now() || rooms.publicCooldown?.expiresAt > now()) queueTimer = setInterval(tick, 1000);
     }
     return panel("发起挑战", div("battle-setup", opts, preview));
   }
@@ -2840,6 +2967,10 @@
   function roomBrowser(state, avatars) {
     const heading = make("section", "panel room-picker", label("出战角色", avatars),
       liveControl(), button("同步大厅", () => syncRooms("大厅已更新"), "quiet"));
+    const deadline = rooms.publicCooldown?.expiresAt || 0;
+    const publicActions = [];
+    const countdown = small("");
+    if (deadline > now()) heading.append(countdown);
     const invitations = [...rooms.lobbies].sort((a, b) => Number(b.invited) - Number(a.invited));
     const openRooms = list(panel("可加入的房间"), invitations, lobby => {
       const dungeon = catalog.dungeons?.[lobby.dungeonId];
@@ -2856,15 +2987,26 @@
         const apply = button("申请加入 #" + lobby.id, () =>
           roomAction("apply", {targetUid: lobby.hostUid}, "申请已发送，获批后可通过邀请加入。", lobby));
         apply.disabled = !avatars.value || lobby.count >= dungeon?.maxPlayers || rooms.lobbies.some(r => r.applied);
+        if (!apply.disabled) publicActions.push(apply);
         return row(description, apply);
       }
       const join = button("加入 #" + lobby.id, () => roomAction("join", {avatarId: +avatars.value}, "已加入房间", lobby));
       join.disabled = !avatars.value || lobby.count >= dungeon?.maxPlayers;
+      if (!join.disabled && (lobby.public || !lobby.invited)) publicActions.push(join);
       return row(description, join);
     }, rooms.next ? "本页暂无可加入的房间。" : "暂无开放房间。收到邀请后，房间会出现在这里。");
     openRooms.id = "room-list";
     openRooms.tabIndex = -1;
     if (rooms.next) openRooms.append(button("下一页房间", () => syncRooms("已切换房间列表", rooms.next), "quiet"));
+    if (deadline > now()) {
+      const tick = () => {
+        const left = deadline - now();
+        countdown.textContent = left > 0 ? "公开组队冷却 " + left + " 秒 · 仍可使用私密房间和单人快速进入。" : "";
+        for (const action of publicActions) action.disabled = left > 0;
+      };
+      tick();
+      clockTimer = setInterval(tick, 1000);
+    }
     return [heading, dungeonPicker(state, avatars), openRooms];
   }
 
@@ -2890,6 +3032,7 @@
       const name = (isHost ? "房主 " : "队员 ") + member.uid + (member === me ? " · 我" : "");
       const tools = [];
       if (lobby) tools.push(tag(member.ready ? "已准备" : "未准备"));
+      if (member.rescueRequestedAt != null) tools.push(tag("等待救援"));
       if (host && !isHost && room.phase !== "active") {
         tools.push(button("移出 " + member.uid, () => {
           if (confirm("确定将 UID " + member.uid + " 移出房间吗？")) {
@@ -3092,7 +3235,9 @@
       "房间 #" + room.id + (room.approval ? " · 公开申请" : room.public ? " · 公开" : " · 仅限邀请") + " · " + labels[room.phase]);
     heading.append(liveControl());
     const leave = button("离开房间", () => {
-      if (room.phase === "active" && !confirm("现在离开会中止全队的挑战，所有人都无法获得奖励。确定离开吗？")) return;
+      const penalty = room.public && room.members.length > 1 && def?.abandonSeconds ?
+        "还将暂停公开组队 " + def.abandonSeconds + " 秒。" : "";
+      if (room.phase === "active" && !confirm("现在离开会中止全队的挑战，所有人都无法获得奖励。" + penalty + "确定离开吗？")) return;
       return roomAction("leave", {}, "已离开房间");
     }, "danger");
     const top = make("section", "panel room-status", heading,
@@ -3100,6 +3245,19 @@
     top.id = "room-status";
     top.tabIndex = -1;
     const result = [top];
+    const active = room.phase === "active";
+    const self = room.members.find(member => member.uid === player.uid);
+    const actor = room.fight?.members.find(member => member.avatarId === player.uid);
+    const revive = self?.reviveBound && self.revivesLeft > 0;
+    if (actor?.hp === 0 && (active || (room.phase === "defeat" && room.rescueUntil > now())) &&
+        (revive || (active && room.coop?.rescuesLeft))) {
+      const help = button("发出呼救", () => roomAction("callRescue", {}, "已发出呼救，不改变当前回合"));
+      if (self.rescueRequestedAt != null) top.append(tag("已发出呼救"));
+      else top.append(help);
+    }
+    for (const member of room.members) {
+      if (member.uid !== player.uid && member.rescueRequestedAt != null) heading.append(tag("UID " + member.uid + " 正在呼救"));
+    }
     if (room.stageCount > 1 && room.phase !== "lobby") {
       heading.append(small("第 " + room.stageIndex + " / " + room.stageCount + " 关 · 累计 " + room.totalTurns + " 回合"));
     }
@@ -3703,6 +3861,136 @@
     return details;
   }
 
+  function reclamation(state) {
+    const config = catalog.reclamation;
+    const recipes = entries(config?.recipes);
+    const saved = state.reclamation || {};
+    if (!recipes.length) return null;
+    const data = state.equipment?.items || {};
+    const day = Math.floor((now() + 14400) / 86400);
+    const daily = saved.daily?.period === day ? saved.daily : {};
+    const credit = saved.credit || 0, scheduleId = config.scheduleId;
+    const box = make("details", "panel guide", make("summary", "", "饰品回收与定制 · 积分 " + credit + " / " + config.creditLimit));
+    box.id = "reclamation";
+    box.open = !!$(box.id)?.open;
+    const remaining = key => Math.max(0, config.daily[key] - (daily[key] || 0));
+    const describe = cost => entries(cost).map(([id, n]) =>
+      "#" + id + " × " + n + "（持有 " + (state.inventory[id] || 0) + "）").join("、");
+    const enough = cost => entries(cost).every(([id, n]) => (state.inventory[id] || 0) >= n);
+    const act = (verb, args, note) => explore("reclamation." + verb, args, note, box.id);
+    const offer = button("提交材料包", () => {
+      if (confirm("消耗 " + items(config.offerItems) + " 换取 " + config.offerCredit + " 积分吗？"))
+        return act("offer", {scheduleId, items: config.offerItems}, "已获得积分");
+    });
+    offer.disabled = !remaining("offer") || credit + config.offerCredit > config.creditLimit || !enough(config.offerItems);
+    box.append(text("本期 #" + scheduleId + " · 今日剩余供货 " + remaining("offer") + " 件、定制 " +
+      remaining("purchase") + " 件、改造 " + remaining("dust") + " 次、回收 " + remaining("transfer") + " 件。"),
+      small("每日 04:00 更新次数（东八区）。材料包按一件供货计。"),
+      row(info("材料包 · +" + config.offerCredit + " 积分", describe(config.offerItems)), offer));
+    const pick = adventurePicker("reclaimRecipe", "定制配方", recipes.map(([id, def]) => [id, def.name + " #" + id]));
+    const key = pick.value, recipe = config.recipes[key], slot = catalog.equipment.types[key].slot;
+    const props = catalog.gear.types[key].properties.map(id => [id, "属性 #" + id]);
+    const primary = select("定制主属性", props);
+    const extra = select("定制附加属性", props);
+    const setProps = () => {
+      for (const option of extra.options) option.disabled = option.value === primary.value;
+      if (extra.value === primary.value) extra.value = [...extra.options].find(option => !option.disabled).value;
+    };
+    setProps();
+    primary.addEventListener("change", setProps);
+    const buy = button("定制饰品", () => {
+      if (confirm("消耗 " + recipe.credit + " 积分和 " + items(recipe.cost) + " 定制「" + recipe.name +
+          "」吗？主属性 #" + primary.value + "，附加属性 #" + extra.value + "。"))
+        return act("purchase", {scheduleId, configId: +key, slot, main: +primary.value, append: [+extra.value]}, "饰品已入库");
+    });
+    buy.disabled = !remaining("purchase") || credit < recipe.credit || !enough(recipe.cost);
+    box.append(div("battle-setup", label("定制配方", pick), label("定制主属性", primary), label("定制附加属性", extra)),
+      row(info("槽位 " + slot + " · 需要 " + recipe.credit + " 积分", describe(recipe.cost)), buy));
+    const protectedIds = new Set();
+    for (const plans of Object.values(state.presets?.loadouts || {}))
+      for (const plan of Object.values(plans)) for (const id of Object.keys(plan.items || {})) protectedIds.add(+id);
+    const available = entries(data).filter(([id, item]) => config.recipes[item.itemId] && !item.avatarId &&
+      !item.locked && !state.gear?.items?.[id]?.favorite && !protectedIds.has(+id) && saved.pending?.id !== +id);
+    const properties = id => saved.items?.[id] ||
+      {main: catalog.gear.types[data[id].itemId].properties[0], append: []};
+    const format = props => "主属性 #" + props.main + " · 附加 " + (props.append.map(p => "#" + p).join("、") || "无");
+    const name = id => "#" + id + " · " + config.recipes[data[id].itemId].name + " · 等级 " + data[id].level;
+    box.append(small("仅可使用闲置饰品。锁定、收藏、换装方案引用或待确认的饰品将自动排除。"));
+    if (saved.pending) {
+      const pending = saved.pending;
+      const choose = useNew => act("select", {id: pending.id, useNew}, useNew ? "已应用新属性" : "已保留原属性");
+      const item = data[pending.id];
+      const current = item && catalog.gear.types[item.itemId]?.properties && item.itemId === pending.itemId;
+      const canUse = current && !item.locked && !item.avatarId && !state.gear?.items?.[pending.id]?.favorite && !protectedIds.has(pending.id);
+      const infoLine = info("装备 #" + pending.id + " · 属性待确认", current ? "原属性　" + format(properties(pending.id)) :
+        "找不到对应饰品，可以放弃待选。");
+      infoLine.append(text("新属性　" + format(pending)), small("两种选择均不返还改造材料。"));
+      const use = button("采用新属性", () => choose(true));
+      use.disabled = !canUse;
+      if (current && !canUse) infoLine.append(small("请先解除装备保护并卸下饰品。"));
+      box.append(row(infoLine, use, button("放弃新属性", () => choose(false), "quiet")));
+    }
+    if (available.length) {
+      const choose = adventurePicker("reclaimItem", "待改造饰品", available.map(([id]) => [id, name(id)]));
+      const id = choose.value, previous = properties(id);
+      const alternatives = catalog.gear.types[data[id].itemId].properties.filter(p => p !== previous.main && !previous.append.includes(p));
+      const replacement = select("新附加属性", alternatives.map(id => [id, "属性 #" + id]));
+      const modify = button("准备改造", () => {
+        if (confirm("立即扣除 " + items(config.dustCost) + " 生成待选属性吗？放弃新属性也不会退还材料。"))
+          return act("dust", {id: +id, append: [+replacement.value]}, "请选择要保留的属性");
+      });
+      modify.disabled = !!saved.pending || !remaining("dust") || !enough(config.dustCost) || !alternatives.length;
+      box.append(row(info("改造饰品 · " + format(previous), "消耗 " + describe(config.dustCost)),
+        label("待改造饰品", choose), label("新附加属性", replacement), modify));
+      const batch = select("待消耗饰品", available.map(([id]) => [id, name(id) + " · " + format(properties(id))]));
+      batch.multiple = true;
+      batch.size = Math.min(5, Math.max(2, available.length));
+      const ids = () => Array.from(batch.selectedOptions, option => +option.value);
+      const submit = async verb => {
+        const chosen = ids();
+        if (!chosen.length) return;
+        const args = verb === "offer" ? {scheduleId, ids: chosen} : {ids: chosen};
+        const version = etag;
+        const result = await request("/api/v1/actions/preview", "POST", {action: "reclamation." + verb, args}, version);
+        const proposed = result.data;
+        if (!proposed.preview || proposed.version !== player.version) throw new Error("Invalid preview");
+        if (version !== etag || !batch.isConnected || ids().join() !== chosen.join()) return;
+        const after = proposed.state.reclamation;
+        const outcome = verb === "offer" ? "获得 " + (after.credit - credit) + " 积分" :
+          "获得 " + items(after.lastTransfer.items) + "，回收进度变为 " + after.lastTransfer.remainExp + " / " + config.threshold;
+        if (confirm("永久消耗以下饰品并" + outcome + "吗？强化和升阶投入不返还。\n" + chosen.map(name).join("\n")))
+          return act(verb, args, verb === "offer" ? "已提交饰品" : "已回收饰品");
+      };
+      const give = button("提交饰品换积分", () => submit("offer"), "danger");
+      const transfer = button("回收饰品", () => submit("transfer"), "danger");
+      const hintLine = small("");
+      const update = () => {
+        const selected = ids();
+        const value = selected.reduce((n, id) => n + config.recipes[data[id].itemId].value, 0);
+        give.disabled = !value || selected.length > Math.min(32, remaining("offer")) || credit + value > config.creditLimit;
+        transfer.disabled = !value || selected.length > Math.min(32, remaining("transfer"));
+        hintLine.textContent = "已选 " + selected.length + " 件 · 可换 " + value + " 积分或增加 " + value + " 点回收进度";
+      };
+      update();
+      batch.addEventListener("change", update);
+      box.append(div("stack", label("待消耗饰品（最多 32 件）", batch), hintLine,
+        small("提交换积分或回收取材料都会永久移除所选饰品，确认前可查看实际所得。"), div("tools", give, transfer)));
+    } else box.append(small("目前没有可改造、供货或回收的饰品。"));
+    box.append(text("回收进度 " + (saved.exp || 0) + " / " + config.threshold + " · 满额额外获得 " + items(config.bonus)));
+    if (saved.lastTransfer) box.append(small("上次回收所得 " + items(saved.lastTransfer.items)));
+    const roster = entries(state.world?.avatars).map(([id]) => [id, "角色 #" + id]);
+    if (roster.length) {
+      const actor = select("推荐换装角色", roster), changes = div("");
+      actor.addEventListener("change", () => changes.replaceChildren());
+      const preview = button("预览推荐换装", () => {
+        const avatarId = +actor.value;
+        return previewGear("reclamation.equip", {avatarId}, changes, () => +actor.value === avatarId);
+      });
+      box.append(row(info("推荐换装", "按角色筛选条件、等级和升阶推荐，不取用其他角色穿戴的饰品。"), actor, preview), changes);
+    }
+    return box;
+  }
+
   function equipmentBench(state) {
     const all = entries(state.equipment?.items);
     if (!all.length) return null;
@@ -3721,6 +4009,9 @@
       change("gear.favorite", {id, favorite: !meta.favorite}, "收藏已更新")));
     const titleRow = row(info(title, item.avatarId ? "角色 #" + item.avatarId + " 穿戴中" : "存放在仓库"), ...actions);
     const pane = panel("装备工坊", label("管理装备", pick), titleRow);
+    const props = state.reclamation?.items?.[id];
+    if (part && props?.itemId === item.itemId) pane.append(small("主属性 #" + props.main +
+      " · 附加属性 " + props.append.map(p => "#" + p).join("、")));
     const cost = type?.costs?.[item.level - 1];
     if (cost) pane.append(row(info("强化至 " + (item.level + 1) + " 级", "消耗 " + items(cost)),
       button("强化装备", () => part ? change("gear.upgrade", {id, items: cost}, "饰品已强化") :
@@ -3758,7 +4049,8 @@
         if (!confirm("永久分解装备 #" + id + " 并获得 " + items(type.salvage) + " 吗？强化材料不会退回。")) return;
         return part ? change("gear.salvage", {ids: [id]}, "饰品已分解") : change("equipment.salvage", {id}, "装备已分解");
       }, "danger");
-      salvage.disabled = !!(item.locked || item.avatarId || meta.favorite);
+      salvage.disabled = !!(item.locked || item.avatarId || meta.favorite ||
+        (catalog.reclamation?.scheduleId && state.reclamation?.pending?.id === id));
       pane.append(row(info("分解可得 " + items(type.salvage), "仅限未穿戴、未锁定且未收藏的装备。"), salvage));
     }
     if (part && entries(state.world?.avatars).length) pane.append(gearPreferences(state, type, spec));
@@ -4029,6 +4321,8 @@
     if (eligible.length) result.push(training(eligible));
     const bench = equipmentBench(state);
     if (bench) result.push(bench);
+    const recycle = reclamation(state);
+    if (recycle) result.push(recycle);
     return result;
   }
 
@@ -4052,7 +4346,8 @@
     if (!changes.length) return target.replaceChildren(hint("当前装备无需变更。"));
     const summary = div("proposal", make("strong", "", (lock ? "锁定预览" : "换装预览") + " · " + changes.length + " 件 · 尚未保存"));
     list(summary, changes, text);
-    const confirmName = lock ? "确认批量锁定" : action === "presets.use" ? "确认应用方案" : "确认换装";
+    const confirmName = lock ? "确认批量锁定" : action === "reclamation.equip" ? "确认推荐换装" :
+      action === "presets.use" ? "确认应用方案" : "确认换装";
     const submit = button(confirmName, () => {
       if (!valid()) return target.replaceChildren();
       return change(action, args, lock ? "已锁定所选装备" : "已保存换装方案");

@@ -89,6 +89,7 @@ class PlayRooms(unittest.TestCase):
             guest(f"room.join {rid} 7", "ROOM_SYNC_REQUIRED")
             page = guest("room.sync")
             self.assertEqual((page["selfUid"], page["lobbies"][0]["hostUid"]), (7002, 7001))
+            self.assertTrue(page["lobbies"][0]["public"])
             guest(f"room.join {rid + 1} 7", "ROOM_NOT_LISTED")
             applied = guest(f"room.apply {rid}")
             self.assertTrue(applied["lobbies"][0]["applied"])
@@ -174,31 +175,49 @@ class PlayRooms(unittest.TestCase):
                 host("room.ready on")
                 host("room.start")
                 host("room.startCoop 401")
+                host("room.aid", "PLAYER_NOT_DOWN")
                 host("room.rescue 7002", "TARGET_NOT_DOWN")
                 wiped = host("room.turn basic")["room"]
                 self.assertEqual(wiped["members"][0]["hp"], 0)
-                self.assertEqual(guest("room.sync")["room"], wiped)
+                alerted = host("room.aid")["room"]
+                self.assertGreater(alerted["members"][0]["rescueRequestedAt"], 0)
+                for key in ("turnUid", "turnDeadline", "fight"):
+                    self.assertEqual(alerted[key], wiped[key])
+                host("room.aid", "RESCUE_ALREADY_REQUESTED")
+                self.assertEqual(guest("room.sync")["room"], alerted)
                 recovered = guest("room.rescue 7001")["room"]
                 self.assertEqual(recovered["coop"]["rescuesLeft"], 0)
                 self.assertGreater(recovered["members"][0]["hp"], 0)
+                self.assertNotIn("rescueRequestedAt", recovered["members"][0])
                 self.assertEqual(recovered["turnUid"], 7002)
+                guest("room.leave")
+                cooldown = guest("room.sync")["publicCooldown"]
+                self.assertEqual(cooldown["dungeonId"], 4)
+                self.assertGreater(cooldown["expiresAt"], 0)
+                guest("room.match 1 7", "PUBLIC_MATCH_COOLDOWN")
+                self.assertFalse(guest("room.quick 1")["room"]["public"])
                 guest("room.leave")
             self.assertEqual(host("room.sync")["room"]["phase"], "abandoned")
             host("room.leave")
-            host("room.create 3 7")
-            host("room.ready on")
-            host("room.start")
+            host("room.quick 4", "DUNGEON_PARTY_SIZE")
+            self.assertIsNone(host("room.sync")["room"])
+            quick = host("room.quick 3")["room"]
+            self.assertEqual((quick["phase"], quick["turnUid"], quick["public"]), ("active", 7001, False))
+            self.assertEqual(len(quick["members"]), 1)
             host("room.bindRevive 301")
             host("room.revive", "PLAYER_NOT_DOWN")
             wiped = host("room.turn basic")["room"]
             self.assertEqual(wiped["phase"], "defeat")
             self.assertIn("rescueUntil", wiped)
+            wiped = host("room.aid")["room"]
+            self.assertIn("rescueRequestedAt", wiped["members"][0])
             with self.client(True) as guest:
                 self.assertIsNone(guest("room.sync")["room"])
         with app.running(), self.client() as host:
             self.assertEqual(host("room.sync")["room"], wiped)
             revived = host("room.revive")["room"]
             self.assertEqual(revived["phase"], "active")
+            self.assertNotIn("rescueRequestedAt", revived["members"][0])
             self.assertEqual(revived["members"][0]["revivesLeft"], 1)
             host("room.revive", "PLAYER_NOT_DOWN")
             stage = host("room.turn basic")["room"]
@@ -250,12 +269,14 @@ class PlayRooms(unittest.TestCase):
             for line in ("room.create 1 7 1", "room.chat private", "room.ready true", "room.ready on 1 2",
                          "room.join 01 7", "room.sync 9007199254740992", "room.sync -1", "room.kick 2147483648",
                          "room.turn basic 7", "room.turn mend 1", "room.turn basic 1 999", "room.revive 1",
-                         "room.handoff 0", "room.respond 7002 yes", "room.rescue -1", "dungeon.claim 4 110 1"):
+                         "room.quick 1 7", "room.quick 0", "room.aid 7002", "room.handoff 0", "room.respond 7002 yes", "room.rescue -1", "dungeon.claim 4 110 1"):
                 self.assertNotIn("command", host(line, "INVALID_COMMAND"))
             rid = host("room.create 1 7")["room"]["id"]
             self.assertEqual(guest("room.sync")["lobbies"], [])
             host("room.invite 7002")
-            self.assertTrue(guest("room.sync")["lobbies"][0]["invited"])
+            invitation = guest("room.sync")["lobbies"][0]
+            self.assertTrue(invitation["invited"])
+            self.assertFalse(invitation["public"])
             host("room.cancelInvite 7002")
             guest(f"room.join {rid} 7", "INVITATION_REQUIRED")
             guest(f"room.join {rid} 7", "ROOM_SYNC_REQUIRED")

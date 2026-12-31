@@ -13,6 +13,11 @@ struct Room {
     nlohmann::json state = nlohmann::json::object();
 };
 
+struct MatchCooldown {
+    std::int32_t dungeon;
+    std::int64_t expires;
+};
+
 struct Application {
     std::int32_t uid;
     std::int64_t expires;
@@ -30,6 +35,8 @@ public:
     std::vector<Room> available(std::int32_t uid, std::int64_t now, std::int64_t after = 0) const;
     std::optional<Room> match(std::int32_t uid, std::int64_t now, std::int32_t dungeon,
                               std::int32_t capacity) const;
+    // Only voluntary departures from explicitly configured public battles count.
+    std::optional<MatchCooldown> cooldown(std::int32_t uid, std::int64_t now) const;
     bool can_share(std::int32_t uid, std::int32_t peer) const;
     std::vector<Application> applications(const Room& room, std::int64_t now,
                                           std::int32_t applicant = 0) const;

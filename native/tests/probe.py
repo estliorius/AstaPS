@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import ssl
 import subprocess
+import time
 import unittest
 
 import system
@@ -379,7 +380,9 @@ class Probe(unittest.TestCase):
             saved = before["state"]["devices"]["instances"]["601"]
             handle = str(saved["entityId"])
             self.assertNotEqual(handle, "601")
-            events = self.script("scene\nquit\n")
+            events = self.script("scene\nmap\nquit\n")
+            self.assertEqual(events[2]["deviceCount"], 1)
+            self.assertEqual(events[2]["version"], before["version"])
             view = events[1]
             self.assertEqual(view["sceneFrames"], 3)
             self.assertEqual(view["version"], before["version"])
@@ -390,6 +393,70 @@ class Probe(unittest.TestCase):
             self.assertNotIn("引航提灯", json.dumps(events, ensure_ascii=False))
             self.assertTrue(events[-1]["connectionClosed"] and events[-1]["sessionRevoked"])
             self.assertEqual(app.cli("player", "show", "7001"), before)
+        self.assert_no_sessions()
+
+    def test_map_and_transit(self):
+        app = self.app
+        app.seed_demo()
+        app.config["native"]["localKcp"] = True
+        app.save()
+        with app.running():
+            first = self.script(
+                "map\nenter 1\nmap\nmap\nstart 8\nstory.review 8 1\nstart 9\nstory.review 9 1\n"
+                "transit.layer 92\ntransit.call 81 812\ntransit.call 81 811\n"
+                "transit.ride 812 813\ntransit.ride 811 812\ntransit.layer 92\nmap\n"
+                "transit.call 82 812\nquit\n", edition="OS", transport="kcp")
+            self.assertEqual(first[1]["error"], "NO_ACTIVE_SCENE")
+            view = first[3]
+            self.assertEqual((view["scene"], view["position"]), (1, [0, 0, 0]))
+            self.assertEqual(first[2]["version"], first[4]["version"])
+            self.assertIn(11, view["interactions"])
+            self.assertIn({"id": 81, "quote": 7, "version": 1}, view["offers"])
+            self.assertEqual(view["transit"]["layers"], [91])
+            self.assertEqual(view["transit"]["tracks"], [{"id": 81, "stations": [811, 812, 813]}])
+            self.assertNotIn("观测站", json.dumps(view, ensure_ascii=False))
+            self.assertEqual(first[6]["error"], "NOT_STORY_HISTORY")
+            self.assertEqual(first[8]["error"], "STORY_HISTORY_PENDING")
+            self.assertEqual(first[9]["error"], "MAP_LAYER_LOCKED")
+            self.assertEqual(first[10]["error"], "STATION_REQUIRED")
+            self.assertTrue(first[11]["transit"]["aboard"])
+            self.assertEqual(first[12]["error"], "STATION_REQUIRED")
+            self.assertEqual(first[13]["transit"]["stations"], [811, 812])
+            self.assertEqual(first[14]["transit"]["layerId"], 92)
+            self.assertEqual(first[15]["transit"]["tracks"], [{"id": 82, "stations": [812, 814, 815]}])
+            self.assertEqual(first[16]["transit"]["vehicleId"], 82)
+            entity = first[16]["transit"]["entityId"]
+            self.assertNotEqual(entity, first[11]["transit"]["entityId"])
+            # The departure clock belongs to the player and survives transfers.
+            ready = first[13]["transit"]["readyAt"]
+            self.assertEqual(first[16]["transit"]["readyAt"], ready)
+            delay = max(0, ready - time.time() + 0.1)
+            self.assertLess(delay, 10)
+            time.sleep(delay)
+            second = self.script(
+                "transit.ride 812 815\nmap\nstory.review 9 2\nstory.review 9 2\nclaim 9\n"
+                f"transit.leave {entity}\ntransit.dismiss {entity}\nquit\n")
+            self.assertEqual(second[1]["transit"]["stations"], [812, 814, 815])
+            self.assertEqual(second[1]["transit"]["curves"], [8201, 8202])
+            self.assertEqual(second[1]["stages"]["9"], 2)
+            self.assertEqual(second[2]["position"], [4, 0, 8])
+            self.assertEqual([row["id"] for row in second[2]["transit"]["stations"] if row["here"]], [815])
+            self.assertEqual(second[3]["story"], {"id": 9, "stageId": 3, "status": "completed"})
+            self.assertEqual(second[4]["error"], "STALE_STORY_STAGE")
+            self.assertEqual(second[4]["version"], second[3]["version"])
+            self.assertEqual(second[5]["stories"]["9"], "claimed")
+            self.assertFalse(second[6]["transit"]["aboard"])
+            self.assertTrue(second[7]["transit"]["dismissed"])
+        self.assert_no_sessions()
+
+    def test_map_field_rejection(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            events = self.script("enter 1\nfield.start 1 7\nmap\nfield.retreat\nmap\nquit\n")
+        self.assertEqual(events[3]["error"], "FIELD_IN_PROGRESS")
+        self.assertNotIn("transit", events[3])
+        self.assertEqual(events[5]["scene"], 1)
         self.assert_no_sessions()
 
     def test_play_party_pulses(self):
@@ -493,6 +560,8 @@ class Probe(unittest.TestCase):
                       "field.skill 7", "field.report 1 hit", "scene.move 1000001 0 0",
                       "bargains.offer 81 1", "bargains.offer 81 0 1", "bargains.offer 81 5 1 9",
                       "field.start 3 7 true", "field.switch 0", "field.pulse 7", "resonance.attune 1 91 frost",
+                      "map 1", "transit.call 81 811 0", "transit.ride 811 813 812", "transit.layer 0",
+                      "transit.leave -1", "transit.dismiss 1 2", "story.review 9 2 done", "story.review 9 0",
                       "team.switch 7 8", "daily.claim 1", "shop.buy 1 -1", "craft 22 2147483648", "account list"]
             events = self.script("\n".join(denied))
             self.assertEqual([event["error"] for event in events[1:-1]], ["INVALID_COMMAND"] * len(denied))

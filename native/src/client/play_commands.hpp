@@ -12,9 +12,9 @@ namespace io::xiaohua::client::detail::commands {
 using Json = nlohmann::json;
 
 inline constexpr auto help =
-    "help | status | sync | scene | quit | needs STORY | start STORY | choose STORY STAGE SEQUENCE CHOICE | "
+    "help | status | sync | reconnect | scene | map | quit | needs STORY | start STORY | choose STORY STAGE SEQUENCE CHOICE | "
     "claim STORY | story.spawn STORY STAGE ENTITY | story.despawn STORY STAGE ENTITY | "
-    "story.continue STORY STAGE | story.deliver STORY STAGE ITEM COUNT [ITEM COUNT ...] | "
+    "story.review STORY STAGE | story.continue STORY STAGE | story.deliver STORY STAGE ITEM COUNT [ITEM COUNT ...] | "
     "enter SCENE | scene.move X Y Z | interact ENTITY | daily.claim | shop.buy ID COUNT | craft ID COUNT | "
     "quest.accept QUEST | quest.claim QUEST | objective.submit WATCHER COUNT [STAGE] | objective.cancel QUEST | "
     "fight ENCOUNTER AVATAR | turn basic/flare/guard/mend [TARGET] | "
@@ -24,6 +24,8 @@ inline constexpr auto help =
     "field.lock TARGET_OR_0 | field.tick | field.retreat | field.claim FIELD | "
     "field.skill strike/burst/guard/mend/bolt/dash [TARGET] | field.prepare SKILL [SKILL ...] | "
     "field.change SKILL [SKILL ...] | field.invoke SKILL SEQUENCE [TARGET] | "
+    "transit.call TRACK [STATION] | transit.ride SOURCE DEST | transit.layer LAYER | "
+    "transit.leave ENTITY | transit.dismiss ENTITY | room.quick DUNGEON | room.aid | "
     "room.sync [AFTER] | room.create DUNGEON AVATAR [private/public/approval] | room.match DUNGEON AVATAR | "
     "room.join ROOM AVATAR | room.apply ROOM | room.withdraw ROOM | room.respond UID accept/reject | "
     "room.invite UID | room.cancelInvite UID | room.kick UID | room.leave | room.ready on/off [AVATAR] | "
@@ -113,6 +115,19 @@ inline Command parse(const std::vector<std::string>& words) {
     const auto& name = words.front();
     const auto n = words.size();
     auto id = [&](std::size_t index) { return integer(words.at(index)); };
+    if (n == 1 && name == "map") return {name, "connect/map", Json::object(), false, false};
+    if (n == 3 && name == "story.review")
+        return {name, "story.review", {{"storyId", id(1)}, {"stageId", id(2)}}};
+    if ((n == 2 || n == 3) && name == "transit.call") {
+        Json args{{"trackId", id(1)}};
+        if (n == 3) args["stationId"] = id(2);
+        return {name, "transit.call", std::move(args)};
+    }
+    if (n == 3 && name == "transit.ride")
+        return {name, "transit.ride", {{"sourceId", id(1)}, {"destId", id(2)}}};
+    if (n == 2 && name == "transit.layer") return {name, "transit.layer", {{"layerId", id(1)}}};
+    if (n == 2 && (name == "transit.leave" || name == "transit.dismiss"))
+        return {name, name == "transit.leave" ? "facilities.leave" : "facilities.dismiss", {{"entityId", id(1)}}};
     if (n == 2 && name == "team.switch") return {name, "team.switch", {{"avatarId", id(1)}}};
     if (n == 3 && name == "resonance.attune")
         return {name, "resonance.attune", {{"sceneId", id(1)}, {"areaId", id(2)}}};
@@ -121,6 +136,7 @@ inline Command parse(const std::vector<std::string>& words) {
     if (name.starts_with("room.")) return room(words);
     if (n == 2 && name == "dungeon.claim") return {name, "dungeon.claim", {{"dungeonId", id(1)}}};
     if (name.starts_with("field.")) return field(words);
+    if (n == 1 && name == "reconnect") return {name, "reconnect", Json::object(), false, false};
     if (n == 1 && name == "scene") return {name, "connect/scene", Json::object(), false, false};
     if (n == 1 && (name == "sync" || name == "status"))
         return {name, "PersonalLineAllDataReq", Json::object(), true, false};

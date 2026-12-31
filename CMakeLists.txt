@@ -209,6 +209,10 @@ astaps_module(journal native/src/domain/journal.cpp)
 target_link_libraries(astaps_journal PUBLIC io::xiaohua::economy io::xiaohua::signals)
 astaps_module(estates native/src/domain/estates.cpp)
 target_link_libraries(astaps_estates PUBLIC io::xiaohua::housing)
+astaps_module(reclamation native/src/domain/reclamation.cpp)
+target_link_libraries(astaps_reclamation PUBLIC io::xiaohua::gear io::xiaohua::equipment io::xiaohua::economy)
+astaps_module(transit native/src/domain/transit.cpp)
+target_link_libraries(astaps_transit PUBLIC io::xiaohua::facilities io::xiaohua::devices)
 astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
     native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
@@ -234,6 +238,8 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::bargains
             io::xiaohua::journal
             io::xiaohua::estates
+            io::xiaohua::reclamation
+            io::xiaohua::transit
             io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
@@ -302,6 +308,8 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/journal.cpp
     native/src/protocol/resonance.cpp
     native/src/protocol/estates.cpp
+    native/src/protocol/reclamation.cpp
+    native/src/protocol/transit.cpp
     native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
@@ -310,7 +318,7 @@ target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua
 target_link_libraries(astaps_server PRIVATE io::xiaohua::assets io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
 astaps_module(client native/src/client/session.cpp native/src/client/play.cpp
-    native/src/client/play_scene.cpp native/src/client/play_rooms.cpp)
+    native/src/client/play_scene.cpp native/src/client/play_rooms.cpp native/src/client/play_map.cpp)
 target_link_libraries(astaps_client PUBLIC io::xiaohua::protocol
     PRIVATE io::xiaohua::kcp io::xiaohua::support io::xiaohua::transport)
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
@@ -380,9 +388,15 @@ astaps_suite(resonance io::xiaohua::players)
 astaps_suite(resonance_packets io::xiaohua::dispatcher)
 astaps_suite(estates io::xiaohua::estates)
 astaps_suite(estates_packets io::xiaohua::dispatcher)
+astaps_suite(reclamation io::xiaohua::reclamation)
+astaps_suite(reclamation_packets io::xiaohua::dispatcher)
+astaps_suite(transit io::xiaohua::transit io::xiaohua::players)
+astaps_suite(transit_packets io::xiaohua::dispatcher)
+astaps_suite(transit_story io::xiaohua::players)
 astaps_suite(areas io::xiaohua::dispatcher)
 astaps_suite(investigation_packets io::xiaohua::dispatcher)
 astaps_suite(coop io::xiaohua::dispatcher)
+astaps_suite(room_admission io::xiaohua::dispatcher Threads::Threads)
 astaps_suite(coop_points io::xiaohua::players Threads::Threads)
 astaps_suite(tower_packets io::xiaohua::dispatcher)
 astaps_suite(gear_packets io::xiaohua::dispatcher)
@@ -403,7 +417,9 @@ if(BUILD_TESTING)
     add_test(NAME play_rooms COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/play_rooms.py" $<TARGET_FILE:astaps>)
     set_tests_properties(system connect dungeons PROPERTIES TIMEOUT 180)
-    set_tests_properties(probe play_rooms PROPERTIES TIMEOUT 300)
+    add_test(NAME reconnect COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/native/tests/reconnect.py" $<TARGET_FILE:astaps>)
+    set_tests_properties(probe play_rooms reconnect PROPERTIES TIMEOUT 300)
     add_test(NAME examples COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/examples.py" $<TARGET_FILE:astaps>)
     set_tests_properties(examples PROPERTIES TIMEOUT 120)

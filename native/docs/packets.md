@@ -230,6 +230,9 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 | 请求 | 需要房间版本 | 行为 |
 | --- | --- | --- |
+| `_DungeonQuickOpenReq` | 否 | 按 `dungeon_entry_config_id` 用当前角色直接开始可单人参加的私密副本 |
+| `PlayerGetForceQuitBanInfoReq` | 否 | 返回当前公开组队冷却的来源副本 `match_id` 与到期秒 `expire_time`，无冷却时均为零 |
+| `DungeonPlayerDieReq` | 是 | 附 `dungeon_id`，只对本账号服务端判定的倒地状态发出求援，不会扣血或延长复活窗口 |
 | `GetWorldMpInfoReq` | 否 | 读取本人当前是否已与其他成员组成队伍 |
 | `PlayerApplyEnterMpReq` | 是 | 按大厅公布的房主 `target_uid` 和大厅版本提交申请。申请在等待期间不占位 |
 | `PlayerApplyEnterMpResultReq` | 是 | 房主处理 `apply_uid` 的申请。仅 `is_agreed=true` 发出邀请，申请人仍需加入 |
@@ -524,6 +527,29 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `HomeSceneInitFinishReq` | 是 | 完成入户并返回可用传送点 |
 | `HomeTransferReq` | 是 | 传送至当前庭院解锁的目标 |
 | `HomeSceneJumpReq` | 是 | 往返庭院与对应观景室 |
+
+## 饰品工坊与定向制作
+
+[规则与示例](reclamation.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `GetReliquaryTransferReq` | 是 | 回收符合配方、未受保护的饰品，按累计进度发放奖励 |
+| `GetReliquaryOfferingReq` | 是 | 向工作台供货换取积分，支持规则定义的材料或合格实例 |
+| `GetReliquaryPurchaseReq` | 是 | 扣除积分和材料，按配方定向制作一件饰品 |
+| `GetReliquaryDustReq` | 是 | 消耗材料申请新的副属性标签，等待确认 |
+| `GetReliquaryDustSelectReq` | 是 | 选择采用新标签或保留原方案，结束本次改造 |
+| `GetReliquaryRecommendationReq` | 否 | 根据已拥有的装备及筛选条件计算角色推荐方案 |
+
+## 轨道交通与换乘
+
+[规则与示例](transit.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `SnezhnayaTrainCallReq` | 是 | 在本人所在站点按已解锁线路召车并上车 |
+| `SnezhnayaTrainSetDestReq` | 是 | 服务端校验起终站、经停顺序和轨道，逐站执行移动与区域脚本 |
+| `_EnterMapLayerReq` | 是 | 切换当前场景已开放的交通图层 |
 
 ## 已认证连接与进场
 

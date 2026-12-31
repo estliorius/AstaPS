@@ -1,0 +1,16 @@
+{
+  "reclamation": {
+    "scheduleId": 91,
+    "offerItems": {"101": 3},
+    "offerCredit": 3,
+    "creditLimit": 30,
+    "dustCost": {"101": 1},
+    "daily": {"offer": 6, "purchase": 4, "dust": 4, "transfer": 8},
+    "threshold": 4,
+    "bonus": {"109": 1},
+    "recipes": {
+      "601": {"name": "铜叶潮扣", "credit": 3, "cost": {"101": 1}, "value": 2},
+      "602": {"name": "岬灯带饰", "credit": 3, "cost": {"101": 1}, "value": 1}
+    }
+  }
+}

@@ -46,6 +46,10 @@ public:
     Frame answer(const Registry& schema, Access session, const ConnectionRoute& route, const Json& input,
                  std::string header, const social::Service* social = nullptr, Clock::time_point now = Clock::now());
 
+    // Ready-only overworld map. Private script definitions are never serialized.
+    Json map_snapshot(Access session, const storage::Player& player, const Json& catalog,
+                      Clock::time_point now = Clock::now());
+
     // A fresh read-only projection of the active scene or real-time field.
     std::string scene_snapshot(const Registry& schema, Access session, const storage::Player& player,
                                const Json& catalog, Clock::time_point now = Clock::now());

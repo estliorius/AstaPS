@@ -128,6 +128,8 @@ Json project_room(const Json& source, std::uint32_t uid, const std::string& tag)
         Json seat{{"uid", id}, {"avatarId", number(member.at("avatarId"))}, {"ready", flag(member, "ready")}};
         if (member.contains("reviveBound")) seat["reviveBound"] = flag(member, "reviveBound");
         if (member.contains("revivesLeft")) seat["revivesLeft"] = number(member.at("revivesLeft"), 0, 3);
+        if (member.contains("rescueRequestedAt"))
+            seat["rescueRequestedAt"] = number(member.at("rescueRequestedAt"), 0, 253402300799LL);
         out["members"].push_back(std::move(seat));
     }
     require(seated.contains(uid) && seated.contains(number(source.at("hostUid"))));
@@ -158,6 +160,11 @@ Json project(const RoomReply& reply, std::uint32_t uid, std::int64_t after) {
         return page;
     }
     require(reply.tag.empty(), "INVALID_ROOM_TAG");
+    if (reply.data.contains("publicCooldown")) {
+        const auto& ban = reply.data.at("publicCooldown");
+        page["publicCooldown"] = {{"dungeonId", number(ban.at("dungeonId"))},
+                                  {"expiresAt", number(ban.at("expiresAt"), 1, 253402300799LL)}};
+    }
     auto previous = after;
     for (const auto& item : lobbies) {
         auto lobby = identity(item);
@@ -165,6 +172,7 @@ Json project(const RoomReply& reply, std::uint32_t uid, std::int64_t after) {
         previous = lobby.at("id").get<std::int64_t>();
         lobby["count"] = number(item.at("count"), 1, 4);
         lobby["invited"] = flag(item, "invited");
+        if (item.contains("public")) lobby["public"] = flag(item, "public");
         if (lobby.at("approval") == true) lobby["applied"] = flag(item, "applied");
         page["lobbies"].push_back(std::move(lobby));
     }
@@ -185,6 +193,9 @@ commands::Command commands::room(const std::vector<std::string>& words) {
         return {name, "create", {{"dungeonId", integer(words[1])}, {"avatarId", integer(words[2])},
                                  {"public", mode != "private"}, {"approval", mode == "approval"}}};
     }
+    if (n == 2 && name == "room.quick")
+        return {name, "quickOpen", {{"dungeonId", integer(words[1])}}};
+    if (n == 1 && name == "room.aid") return {name, "callRescue", Json::object()};
     if (n == 3 && name == "room.match")
         return {name, "match", {{"dungeonId", integer(words[1])}, {"avatarId", integer(words[2])}}};
     if (n == 3 && name == "room.join")
@@ -229,7 +240,7 @@ void RoomConsole::execute(const commands::Command& cmd, const RoomRequest& send,
     } else {
         if (stale_) throw Rejected{"ROOM_SYNC_REQUIRED"};
         body = {{"action", cmd.operation}, {"args", cmd.args}};
-        if (operation != "create" && operation != "match") {
+        if (operation != "create" && operation != "match" && operation != "quickOpen") {
             if (page_.is_null()) {
                 stale_ = true;
                 throw Rejected{"ROOM_SYNC_REQUIRED"};
@@ -277,8 +288,33 @@ void RoomConsole::execute(const commands::Command& cmd, const RoomRequest& send,
                 require(room.at("id") == body.at("roomId") && room.at("version") > body.at("version"));
             else
                 require(room.at("dungeonId") == cmd.args.at("dungeonId"));
+            if (operation == "quickOpen")
+                require(room.at("public") == false && room.at("phase") == "active" && room.at("hostUid") == uid &&
+                        room.at("turnUid") == uid && room.at("members").size() == 1);
+            if (operation == "callRescue") {
+                const auto& members = room.at("members");
+                require(std::any_of(members.begin(), members.end(), [&](const auto& seat) {
+                    return seat.at("uid") == uid && seat.contains("rescueRequestedAt") && seat.at("hp") == 0;
+                }));
+            }
         }
     }
+    accept(std::move(next), event, personal_stale);
+}
+
+void RoomConsole::resume(const RoomReply& reply, std::uint32_t uid, Json& event, bool& personal_stale) {
+    auto next = project(reply, uid, 0);
+    // An automatic refresh must not confirm an invitation, a new roster
+    // or a new turn on behalf of the user. Preserve an earlier conflict.
+    const bool confirm = stale_ || (page_.is_null() ? !next.at("room").is_null() :
+        next.at("room") != page_.at("room") || next.at("lobbies") != page_.at("lobbies"));
+    accept(std::move(next), event, personal_stale);
+    stale_ = confirm;
+}
+
+void RoomConsole::accept(Json next, Json& event, bool& personal_stale) {
+    const auto& room = next.at("room");
+    const Json* previous = page_.is_null() ? nullptr : &page_.at("room");
     if (!room.is_null() && previous && !previous->is_null() && previous->at("id") == room.at("id"))
         require(room.at("version") >= previous->at("version"), "INVALID_ROOM_REVISION");
     // Settlement writes all players. A room reply cannot acknowledge a personal

@@ -6,7 +6,7 @@ using namespace io::xiaohua::testing;
 using domain::Json;
 
 void crossing(bool early) {
-    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "stories.json"}));
+    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "housing.json", "facilities.json", "transit.json", "stories.json"}));
     const Json story{{"storyId", 6}};
     auto act = [&](string_view op, const Json& input) { f.players.execute(f.uid, op, input); };
     auto progress = [&]() { return f.players.get(f.uid).state.at("stories").at("6").at("stageId"); };
@@ -35,7 +35,7 @@ void crossing(bool early) {
 int main() {
     crossing(true);
     crossing(false);
-    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "stories.json"}));
+    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "housing.json", "facilities.json", "transit.json", "stories.json"}));
     constexpr auto lines = "PersonalLineAllDataReq", start = "UnlockPersonalLineReq";
     constexpr auto gates = "GetQuestLackingResourceReq", data = "_AnecdoteGetDataReq", claim = "_AnecdoteFinishReq";
     constexpr auto choose = "QuestUpdateQuestVarReq", deliver = "ItemGivingReq";
@@ -56,8 +56,8 @@ int main() {
     require(f.send(gates, request).at("_lacking_resource_info").at("_focused_parent_quest_id_list") == Json::array({1}));
     const auto available = f.send(data).at("_anecdote_info_list");
     require(available.front().at("state") == 1 && available.at(1).value("state", 0) == 0);
-    require(available.size() == 7 && available.at(4).at("id") == 6 && available.at(4).at("state") == 1);
-    require(available.back().at("id") == 8 && available.back().at("state") == 1);
+    require(available.size() == 8 && available.at(4).at("id") == 6 && available.at(4).at("state") == 1);
+    require(available.back().at("id") == 9 && available.back().at("state") == 1);
     f.denied(start, empty, "MISSING_FIELD");
     f.denied(start, third, "PREREQUISITE_NOT_MET");
     f.denied(gates, {{"quest_id", 404}}, "UNKNOWN_STORY");

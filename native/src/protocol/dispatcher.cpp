@@ -7,6 +7,8 @@
 #include "binary.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
 #include "areas.hpp"
+#include "transit.hpp"
+#include "reclamation.hpp"
 #include "estates.hpp"
 #include "resonance.hpp"
 #include "journal.hpp"
@@ -597,6 +599,15 @@ constexpr Route routes[] = {
     {"HomeSceneInitFinishReq", "HomeMarkPointNotify", estates_packet, true},
     {"HomeTransferReq", "ScenePlayerLocationNotify", estates_packet, true},
     {"HomeSceneJumpReq", "ScenePlayerLocationNotify", estates_packet, true},
+    {"GetReliquaryTransferReq", "GetReliquaryTransferRsp", reclamation_packet, true},
+    {"GetReliquaryOfferingReq", "GetReliquaryOfferingRsp", reclamation_packet, true},
+    {"GetReliquaryPurchaseReq", "GetReliquaryPurchaseRsp", reclamation_packet, true},
+    {"GetReliquaryDustReq", "GetReliquaryDustRsp", reclamation_packet, true},
+    {"GetReliquaryDustSelectReq", "GetReliquaryDustSelectRsp", reclamation_packet, true},
+    {"GetReliquaryRecommendationReq", "GetReliquaryRecommendationRsp", reclamation_packet, false},
+    {"SnezhnayaTrainCallReq", "SnezhnayaTrainCallRsp", transit_packet, true},
+    {"SnezhnayaTrainSetDestReq", "SnezhnayaTrainSetDestRsp", transit_packet, true},
+    {"_EnterMapLayerReq", "EnterMapLayerRsp", transit_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},

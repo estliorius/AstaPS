@@ -13,6 +13,7 @@ public:
     explicit Rooms(Players& players, TimeSource clock = {});
     Json view(std::int32_t uid, std::int64_t after = 0) const;
     Json current(std::int32_t uid) const;
+    std::optional<storage::MatchCooldown> cooldown(std::int32_t uid) const;
     // The binary request identifies a host, not a room ID. Revisions are global.
     std::int64_t apply(std::int32_t uid, std::int32_t host, std::int64_t version);
     Json execute(std::int32_t uid, const Json& command);

@@ -159,6 +159,10 @@ Json Rooms::describe(const Room& room, std::int32_t uid, std::int64_t now) const
     return state;
 }
 
+std::optional<storage::MatchCooldown> Rooms::cooldown(std::int32_t uid) const {
+    return store_.cooldown(uid, checked_time(clock_));
+}
+
 Json Rooms::view(std::int32_t uid, std::int64_t after) const {
     const auto now = checked_time(clock_);
     Json response{{"room", nullptr}, {"lobbies", Json::array()}};
@@ -166,6 +170,8 @@ Json Rooms::view(std::int32_t uid, std::int64_t after) const {
         response["room"] = describe(*room, uid, now);
         return response;
     }
+    if (const auto limit = store_.cooldown(uid, now))
+        response["publicCooldown"] = {{"dungeonId", limit->dungeon}, {"expiresAt", limit->expires}};
     auto rooms = store_.available(uid, now, after);
     if (rooms.size() > 50) {
         rooms.pop_back();
@@ -182,7 +188,8 @@ Json Rooms::view(std::int32_t uid, std::int64_t after) const {
         if (!pending && state.at("members").size() >= definition(dungeon).at("maxPlayers").get<std::size_t>()) continue;
         const auto host = positive(state.at("hostUid"));
         Json lobby{{"id", room.id}, {"version", room.version}, {"dungeonId", dungeon},
-            {"hostUid", host}, {"count", state.at("members").size()}, {"invited", invited(state, uid)}};
+            {"public", state.at("public")}, {"hostUid", host},
+            {"count", state.at("members").size()}, {"invited", invited(state, uid)}};
         if (approval) {
             lobby["approval"] = true;
             lobby["applied"] = pending;
@@ -327,7 +334,8 @@ Json Rooms::execute(std::int32_t uid, const Json& command) {
 Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_capacity) {
     const auto now = checked_time(clock_);
     const auto action = text(command.at("action"), 24);
-    if (action == "create") fields(command, {"action", "args"});
+    const bool quick = action == "quickOpen";
+    if (action == "create" || quick) fields(command, {"action", "args"});
     else fields(command, {"action", "args", "roomId", "version"});
     const auto& args = command.at("args");
     if (!args.is_object()) throw Error("INVALID_FIELDS");
@@ -336,19 +344,33 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
     std::vector<Player> snapshots;
     bool settle = false;
     auto& state = room.state;
-    if (action == "create") {
-        fields(args, {"dungeonId", "avatarId"}, {"public", "approval"});
+    if (action == "create" || quick) {
+        if (quick) fields(args, {"dungeonId"});
+        else fields(args, {"dungeonId", "avatarId"}, {"public", "approval"});
         if ((args.contains("public") && !args.at("public").is_boolean()) ||
             (args.contains("approval") && !args.at("approval").is_boolean())) throw Error("INVALID_FIELDS");
         if (args.value("approval", false) && !args.value("public", false)) throw Error("APPROVAL_REQUIRED");
         if (store_.current(uid, now)) throw Error("ALREADY_IN_ROOM");
-        const auto avatar = positive(args.at("avatarId"));
+        if (args.value("public", false) && store_.cooldown(uid, now)) throw Error("PUBLIC_MATCH_COOLDOWN");
+        std::optional<Player> owner;
+        if (quick) {
+            owner = players_.get(uid);
+            if (!section(owner->state, "world").contains("activeAvatarId")) throw Error("AVATAR_NOT_OWNED");
+        }
+        const auto avatar = quick ? positive(owner->state.at("world").at("activeAvatarId"))
+                                  : positive(args.at("avatarId"));
         state = {{"hostUid", uid}, {"dungeonId", positive(args.at("dungeonId"))},
                  {"phase", "lobby"}, {"public", args.value("public", false)}, {"attempt", 0},
                  {"members", Json::array({member(uid, avatar)})}, {"messages", Json::array()},
                  {"invites", Json::array()}};
         if (args.value("approval", false)) state["approval"] = true;
-        snapshots.push_back(inspect(uid, avatar, state, now));
+        if (quick) {
+            // Publish one private room already in combat. A solo start must
+            // never add a guest, bypass a party gate, or leave an empty lobby.
+            state.at("members").front()["ready"] = true;
+            begin(state, snapshots, now);
+            if (owner->version != snapshots.front().version) throw storage::Conflict("Active avatar changed");
+        } else snapshots.push_back(inspect(uid, avatar, state, now));
     } else {
         const auto id = number(command.at("roomId"), 1, max_revision);
         const auto expected = number(command.at("version"), 1, max_revision);
@@ -379,6 +401,8 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
         if (now < number(state.at("updatedAt"), 0, 253402300799)) throw Error("CLOCK_ROLLBACK");
         check_run_format(state);
 
+        if ((action == "apply" || action == "join") && state.at("public").get<bool>() &&
+            store_.cooldown(uid, now)) throw Error("PUBLIC_MATCH_COOLDOWN");
         if (application) {
             if (action == "apply") {
                 const auto& def = definition(positive(state.at("dungeonId")));
@@ -462,6 +486,20 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
             require_phase(state, "lobby");
             require_host(state, uid);
             begin(state, snapshots, now);
+        } else if (action == "callRescue") {
+            fields(args, {});
+            const bool defeated = state.at("phase") == "defeat" && state.contains("rescueUntil");
+            if (!defeated) require_phase(state, "active");
+            if (defeated && now >= number(state.at("rescueUntil"), 1, 253402300799)) throw Error("RESCUE_EXPIRED");
+            const auto& team = state.at("fight").at("members");
+            const auto fighter = std::ranges::find_if(team, [&](const auto& m) { return m.at("avatarId") == uid; });
+            if (fighter == team.end() || fighter->at("hp") != 0) throw Error("PLAYER_NOT_DOWN");
+            if (self->contains("rescueRequestedAt")) throw Error("RESCUE_ALREADY_REQUESTED");
+            const bool revive = self->value("reviveBound", false) && self->value("revivesLeft", 0) > 0;
+            const bool team_help = !defeated && state.contains("coop") &&
+                                   state.at("coop").contains("startedBy") && state.at("coop").at("rescuesLeft") > 0;
+            if (!revive && !team_help) throw Error("RESCUE_UNAVAILABLE");
+            (*self)["rescueRequestedAt"] = now;
         } else if (action == "startCoop" || action == "handoff" || action == "rescue") {
             dungeons::cooperate(state, uid, action, args, now);
         } else if (action == "relay" || action == "bindRevive" || action == "revive") {

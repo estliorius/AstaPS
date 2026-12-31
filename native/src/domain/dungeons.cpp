@@ -76,7 +76,10 @@ void validate_stages(const Json& def, const Json& encounters) {
 }
 
 void enter_stage(Json& room, const Json& stage) {
-    for (auto& member : room.at("members")) member.erase("reviveBound");
+    for (auto& member : room.at("members")) {
+        member.erase("reviveBound");
+        member.erase("rescueRequestedAt");
+    }
     room.erase("revive");
     const auto& def = room.at("definition");
     const bool first = room.at("stageIndex") == 1;
@@ -107,7 +110,7 @@ void validate(const Json& rules) {
         identifier(key);
         fields(def, {"name", "encounterId", "minPlayers", "maxPlayers", "turnSeconds"},
                     {"minLevel", "cooldownSeconds", "rewards", "firstRewards", "requiresStory", "sceneId", "pointId",
-                     "revive", "nextStages", "coop"});
+                     "revive", "nextStages", "coop", "abandonSeconds"});
         text(def.at("name"), 64);
         if (def.contains("sceneId") || def.contains("pointId")) {
             if (!def.contains("sceneId") || !def.contains("pointId")) throw Error("INVALID_DUNGEON_ENTRY");
@@ -123,6 +126,7 @@ void validate(const Json& rules) {
         number(def.at("turnSeconds"), 5, 300);
         number(def.value("minLevel", Json(1)), 1, 255);
         number(def.value("cooldownSeconds", Json(0)), 0, 604800);
+        number(def.value("abandonSeconds", Json(0)), 0, 3600);
         if (def.contains("requiresStory") &&
             !section(rules, "stories").contains(std::to_string(positive(def.at("requiresStory")))))
             throw Error("UNKNOWN_STORY");
@@ -240,6 +244,7 @@ void checkpoint(Json& room, std::int32_t uid, std::string_view action, const Jso
     const auto hp = number(fighter.at("maxHp"), 1) * number(point.at("hpPercent"), 1, 100);
     fighter["hp"] = (hp + 99) / 100;
     room.at("fight")["updatedAt"] = now;
+    member.erase("rescueRequestedAt");
     member["revivesLeft"] = number(member.at("revivesLeft"), 1, 3) - 1;
     if (rescue) {
         room["phase"] = "active";
@@ -289,6 +294,7 @@ void cooperate(Json& room, std::int32_t uid, std::string_view action, const Json
     const auto left = number(point.at("rescuesLeft"), 0, 3);
     if (!left) throw Error("RESCUE_EXHAUSTED");
     const auto hp = number(other.at("maxHp"), 1) * number(point.at("hpPercent"), 1, 100);
+    participant(room.at("members"), "uid", target).erase("rescueRequestedAt");
     other["hp"] = (hp + 99) / 100;
     fight["updatedAt"] = now;
     point["rescuesLeft"] = left - 1;
@@ -327,6 +333,7 @@ void reset_run(Json& room) {
     for (auto& member : room.at("members")) {
         member.erase("reviveBound");
         member.erase("revivesLeft");
+        member.erase("rescueRequestedAt");
     }
 }
 

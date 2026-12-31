@@ -1,4 +1,6 @@
 #include "perception.hpp"
+#include <io/xiaohua/domain/bargains.hpp>
+#include <io/xiaohua/domain/transit.hpp>
 #include <io/xiaohua/domain/devices.hpp>
 #include <io/xiaohua/protocol/connection.hpp>
 #include <io/xiaohua/domain/field.hpp>
@@ -164,5 +166,25 @@ std::string Connections::scene_snapshot(const Registry& schema, Access session, 
         append("SceneEntityAppearNotify", {{"appear_type", 1}, {"entity_list", actors(visible)}});
     }
     return output;
+}
+
+Json Connections::map_snapshot(Access session, const storage::Player& player, const Json& catalog,
+                               Clock::time_point now) {
+    if (player.uid != session.uid) throw Error("UID_MISMATCH");
+    if (status(session, now).at("phase") != "ready") throw Error("SCENE_NOT_READY");
+    const auto& state = player.state;
+    const auto& scene = section(state, "scene");
+    if (scene.empty()) throw Error("NO_ACTIVE_SCENE");
+    if (section(state, "field").contains("active")) throw Error("FIELD_IN_PROGRESS");
+    const auto at = handlers::milliseconds_now() / 1000;
+    const auto adjusted = domain::devices::overlay(state, catalog, at);
+    // Each projection uses the same immutable player and wall-clock second.
+    // The public catalogue contains neither the shop floor price nor scripts.
+    return {{"uid", player.uid}, {"version", player.version}, {"sceneId", positive(scene.at("sceneId"))},
+            {"position", scene.at("position")}, {"at", at},
+            {"entities", domain::scenes::visible(state, adjusted ? *adjusted : catalog)},
+            {"devices", domain::devices::visible(state, catalog, at)},
+            {"offers", domain::bargains::available(state, catalog, at)},
+            {"transit", domain::transit::visible(state, catalog, at)}};
 }
 } // namespace io::xiaohua::protocol

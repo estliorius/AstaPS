@@ -26,7 +26,7 @@ void reject(std::string_view expected, F&& run, std::source_location at = std::s
 Json example() {
     const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
     auto rules = Json::object();
-    for (auto name : {"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "stories.json"}) {
+    for (auto name : {"scenes.json", "combat.json", "dungeons.json", "devices.json", "bargains.json", "field.json", "resonance.json", "facilities.json", "transit.json", "stories.json"}) {
         std::ifstream file(root / "examples" / name);
         require(file.good());
         rules.update(Json::parse(file));
@@ -91,7 +91,7 @@ void validation() {
     invalid("/stories/1/stages/7/next", 3, "INVALID_FIELDS");
     invalid("/stories/1/requires", {2}, "CYCLIC_PREREQUISITES");
     invalid("/stories/2/requires", {1, 1}, "INVALID_PREREQUISITES");
-    invalid("/stories/2/requires", {9}, "INVALID_PREREQUISITES");
+    invalid("/stories/2/requires", {999}, "INVALID_PREREQUISITES");
     invalid("/stories/2/stages/1/id", 999, "UNKNOWN_STORY_SOURCE");
     invalid("/stories/3/stages/1/cost", empty, "INVALID_ITEMS");
     invalid("/stories/3/stages/1/cost/101", 1.5, "INVALID_NUMBER");

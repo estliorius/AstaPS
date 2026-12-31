@@ -200,6 +200,7 @@ class Connections(unittest.TestCase):
         app = self.app
         app.seed_demo()
         path = "/api/v1/connect/scene"
+        world = "/api/v1/connect/map"
         with app.running():
             self.assertEqual(app.call(path)[0], 401)
             for profile in ["OS", "CN"]:
@@ -209,6 +210,7 @@ class Connections(unittest.TestCase):
                 opts = dict(self.setup, edition=profile)
                 self.assertEqual(app.call("/api/v1/connect", opts, token=token)[0], 200)
                 self.assertEqual(app.call(path, token=token)[2]["error"], "SCENE_NOT_READY")
+                self.assertEqual(app.call(world, token=token)[2]["error"], "SCENE_NOT_READY")
                 self.assertEqual(app.call("/api/v1/connect/web", opts, token=token)[0], 200)
                 def apply(action, **args):
                     nonlocal previous
@@ -234,7 +236,21 @@ class Connections(unittest.TestCase):
                     self.assertEqual(app.call(path, token=token)[2]["error"], "NO_ACTIVE_SCENE")
                     apply("scene.enter", sceneId=1)
                     self.assertEqual(pull(basic), pull(basic))
+                    status, headers, content = app.call(world, token=token)
+                    self.assertEqual(status, 200)
+                    view = content["data"]
+                    self.assertEqual(headers["ETag"], '"' + str(previous["version"]) + '"')
+                    self.assertEqual(view["version"], previous["version"])
+                    self.assertEqual(view["position"], [0, 0, 0])
+                    self.assertEqual(view["uid"], 7001)
+                    self.assertTrue(view["entities"])
+                    self.assertFalse(view["devices"])
+                    self.assertEqual(view["offers"][0]["bargainId"], 81)
+                    self.assertEqual([entry["id"] for entry in view["transit"]["layers"]], [91])
+                    for key in ("inventory", "reserve", "onInteract", "pendingRewards", "token"):
+                        self.assertNotIn(key, json.dumps(view))
                     apply("field.start", fieldId=1, avatarId=7)
+                self.assertEqual(app.call(world, token=token)[2]["error"], "FIELD_IN_PROGRESS")
                 # Renewing the login on a new profile must reuse the committed simulation.
                 active = pull(basic + [20522, 118, 27528])
                 self.assertEqual(active, pull(basic + [20522, 118, 27528]))

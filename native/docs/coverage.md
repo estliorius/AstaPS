@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **296** 个请求处理器，其中 272 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **308** 个请求处理器，其中 284 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（272）
+## 原生版已注册同名处理器（284）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -16,6 +16,8 @@
 | `_AvatarChangeTraceEffectReq` | 22468 | `HandlerAvatarChangeTraceEffectReq` | `_AvatarChangeTraceEffectRsp` |
 | `_AvatarChangeWeaponSkinReq` | 28641 | `HandlerAvatarChangeWeaponSkinReq` | `_AvatarChangeWeaponSkinRsp` |
 | `_BattlePassSetRewardPlanReq` | 26653 | `HandlerBattlePassSetRewardPlanReq70` | `_BattlePassSetRewardPlanRsp` |
+| `_DungeonQuickOpenReq` | 23052 | `HandlerDungeonQuickOpenReq` | `_DungeonQuickOpenRsp` |
+| `_EnterMapLayerReq` | 23148 | `HandlerEnterMapLayerReq` | `EnterMapLayerRsp` |
 | `_GetShopBatchReq` | 8470 | `HandlerGetShopBatchReq` | `_GetShopBatchRsp` |
 | `_GetWidgetQuickSlotListReq` | 4187 | `HandlerGetWidgetQuickSlotListReq` | `_GetWidgetQuickSlotListRsp` |
 | `_QuestQuickLaunchReq` | 24880 | `HandlerQuestQuickLaunchReq` | `_QuestQuickLaunchRsp` |
@@ -70,6 +72,7 @@
 | `DestroyMaterialReq` | 3980 | `HandlerDestroyMaterialReq` | `DestroyMaterialRsp` |
 | `DungeonDieOptionReq` | 4013 | `HandlerDungeonDieOptionReq` | `DungeonDieOptionRsp` |
 | `DungeonEntryInfoReq` | 282 | `HandlerDungeonEntryInfoReq` | `DungeonEntryInfoRsp` |
+| `DungeonPlayerDieReq` | 29293 | `HandlerDungeonPlayerDieReq` | `DungeonPlayerDieRsp` |
 | `DungeonRestartReq` | 27338 | `HandlerDungeonRestartReq` | `DungeonRestartRsp` |
 | `DungeonSlipRevivePointActivateReq` | 4306 | `HandlerDungeonSlipRevivePointActivateReq` | `DungeonSlipRevivePointActivateRsp` |
 | `DungeonWayPointActivateReq` | 28706 | `HandlerDungeonWayPointActivateReq` | `DungeonWayPointActivateRsp` |
@@ -134,8 +137,14 @@
 | `GetPushTipsRewardReq` | 1112 | `HandlerGetPushTipsRewardReq` | `GetPushTipsRewardRsp` |
 | `GetQuestLackingResourceReq` | 4815 | `HandlerGetQuestLackingResourceReq` | `GetQuestLackingResourceRsp` |
 | `GetRegionSearchReq` | 9861 | `HandlerGetRegionSearchReq` | `RegionSearchNotify` |
+| `GetReliquaryDustReq` | 27753 | `HandlerReliquaryRequests` | `GetReliquaryDustRsp` |
+| `GetReliquaryDustSelectReq` | 28859 | `HandlerReliquaryRequests` | `GetReliquaryDustSelectRsp` |
 | `GetReliquaryLockGeneralOptionReq` | 26978 | `HandlerReliquaryRequests` | `GetReliquaryLockGeneralOptionRsp` |
+| `GetReliquaryOfferingReq` | 27350 | `HandlerReliquaryRequests` | `GetReliquaryOfferingRsp` |
+| `GetReliquaryPurchaseReq` | 23804 | `HandlerReliquaryRequests` | `GetReliquaryPurchaseRsp` |
+| `GetReliquaryRecommendationReq` | 29982 | `HandlerReliquaryRequests` | `GetReliquaryRecommendationRsp` |
 | `GetReliquarySetSchemeReq` | 22447 | `HandlerReliquaryRequests` | `GetReliquarySetSchemeRsp` |
+| `GetReliquaryTransferReq` | 26572 | `HandlerReliquaryRequests` | `GetReliquaryTransferRsp` |
 | `GetReliquaryWearCustomDataReq` | 25860 | `HandlerReliquaryRequests` | `GetReliquaryWearCustomDataRsp` |
 | `GetSceneAreaReq` | 21330 | `HandlerGetSceneAreaReq` | `GetSceneAreaRsp` |
 | `GetScenePointReq` | 4810 | `HandlerGetScenePointReq` | `GetScenePointRsp` |
@@ -190,6 +199,7 @@
 | `PlayerCookArgsReq` | 22608 | `HandlerPlayerCookArgsReq` | `PlayerCookArgsRsp` |
 | `PlayerCookReq` | 25501 | `HandlerPlayerCookReq` | `PlayerCookRsp` |
 | `PlayerEnterDungeonReq` | 26399 | `HandlerPlayerEnterDungeonReq` | `PlayerEnterDungeonRsp` |
+| `PlayerGetForceQuitBanInfoReq` | 26157 | `HandlerPlayerGetForceQuitBanInfoReq` | `PlayerGetForceQuitBanInfoRsp` |
 | `PlayerGuestConfirmMatchReq` | 2017 | `HandlerPlayerGuestConfirmMatchReq` | `PlayerGuestConfirmMatchRsp` |
 | `PlayerLoginReq` | 27993 | `HandlerPlayerLoginReq` | `PlayerLoginRsp` |
 | `PlayerOfferingReq` | 29960 | `HandlerPlayerOfferingReq` | `PlayerOfferingRsp` |
@@ -245,6 +255,8 @@
 | `SetUpAvatarTeamReq` | 26193 | `HandlerSetUpAvatarTeamReq` | `SetUpAvatarTeamRsp` |
 | `SetUpLunchBoxWidgetReq` | 8180 | `HandlerSetUpLunchBoxWidgetReq` | `SetUpLunchBoxWidgetRsp` |
 | `SetWidgetSlotReq` | 26578 | `HandlerSetWidgetSlotReq` | `SetWidgetSlotRsp` |
+| `SnezhnayaTrainCallReq` | 9454 | `HandlerSnezhnayaTrainCallReq` | `SnezhnayaTrainCallRsp` |
+| `SnezhnayaTrainSetDestReq` | 7096 | `HandlerSnezhnayaTrainSetRouteReq` | `SnezhnayaTrainSetDestRsp` |
 | `StartCoopPointReq` | 25848 | `HandlerStartCoopPointReq` | `StartCoopPointRsp` |
 | `TakeAchievementGoalRewardReq` | 22499 | `HandlerTakeAchievementGoalRewardReq` | `TakeAchievementGoalRewardRsp` |
 | `TakeAchievementRewardReq` | 5933 | `HandlerTakeAchievementRewardReq` | `TakeAchievementRewardRsp` |
@@ -313,14 +325,12 @@
 | `TakeCityReputationParentQuestReq` | 9816 | — | `TakeCityReputationParentQuestRsp` |
 | `ToTheMoonQueryPathReq` | 6114 | — | `ToTheMoonQueryPathRsp` |
 
-## 原生版仅有编解码（56）
+## 原生版仅有编解码（44）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
 | `_BeyondCreateHallReq` | 28259 | `HandlerBeyondCreateHallReq` | — |
 | `_BeyondDoGachaReq` | 23518 | `HandlerBeyondDoGachaReq` | — |
-| `_DungeonQuickOpenReq` | 23052 | `HandlerDungeonQuickOpenReq` | — |
-| `_EnterMapLayerReq` | 23148 | `HandlerEnterMapLayerReq` | — |
 | `_GetBeyondPlayerInfoReq` | 21567 | `HandlerGetBeyondPlayerInfoReq` | — |
 | `_GetBeyondPlayerSocialInfoReq` | 25554 | `HandlerGetBeyondPlayerSocialInfoReq` | — |
 | `_MusicGameBookSettleReq` | 21847 | `HandlerMusicGameSettleReq` | — |
@@ -333,7 +343,6 @@
 | `CheckUgcUpdateReq` | 8516 | `HandlerCheckUgcUpdateReq` | — |
 | `ClientLoadingCostumeVerificationNotify` | 27994 | `HandlerClientLoadingCostumeVerificationNotify` | — |
 | `DoGachaReq` | 23198 | `HandlerDoGachaReq` | — |
-| `DungeonPlayerDieReq` | 29293 | `HandlerDungeonPlayerDieReq` | — |
 | `EvtEntityRenderersChangedNotify` | 21832 | `HandlerEvtEntityRenderersChangedNotify` | — |
 | `GachaOpenWishNotify` | 1675 | `HandlerGachaOpenWishNotify` | — |
 | `GachaWishReq` | 8450 | `HandlerGachaWishReq` | — |
@@ -344,12 +353,6 @@
 | `GetGachaInfoReq` | 27996 | `HandlerGetGachaInfoReq` | — |
 | `GetGameplayRecommendationReq` | 20404 | `HandlerReliquaryRequests` | — |
 | `GetParentQuestVideoKeyReq` | 24281 | `HandlerGetParentQuestVideoKeyReq` | — |
-| `GetReliquaryDustReq` | 27753 | `HandlerReliquaryRequests` | — |
-| `GetReliquaryDustSelectReq` | 28859 | `HandlerReliquaryRequests` | — |
-| `GetReliquaryOfferingReq` | 27350 | `HandlerReliquaryRequests` | — |
-| `GetReliquaryPurchaseReq` | 23804 | `HandlerReliquaryRequests` | — |
-| `GetReliquaryRecommendationReq` | 29982 | `HandlerReliquaryRequests` | — |
-| `GetReliquaryTransferReq` | 26572 | `HandlerReliquaryRequests` | — |
 | `GetShopmallDataReq` | 29180 | `HandlerGetShopmallDataReq` | — |
 | `GetUgcBriefInfoReq` | 25620 | `HandlerGetUgcBriefInfoReq` | — |
 | `GetUgcReq` | 22262 | `HandlerGetUgcReq` | — |
@@ -362,15 +365,12 @@
 | `McoinExchangeHcoinReq` | 25128 | `HandlerMcoinExchangeHcoinReq` | — |
 | `MonsterAIConfigHashNotify` | 5848 | `HandlerMonsterAIConfigHashNotify` | — |
 | `MusicGameStartReq` | 6275 | `HandlerMusicGameStartReq` | — |
-| `PlayerGetForceQuitBanInfoReq` | 26157 | `HandlerPlayerGetForceQuitBanInfoReq` | — |
 | `ReformFireworksReq` | 21494 | `HandlerReformFireworksReq` | — |
 | `ReunionBriefInfoReq` | 22239 | `HandlerReunionBriefInfoReq` | — |
 | `SceneAudioNotify` | 4834 | `HandlerSceneAudioNotify` | — |
 | `SetBeyondProfilePictureReq` | 1687 | `HandlerSetBeyondProfilePictureReq` | — |
 | `SetEntityClientDataNotify` | 5398 | `HandlerSetEntityClientDataNotify` | — |
 | `SetPlayerPropReq` | 4527 | `HandlerSetPlayerPropReq` | — |
-| `SnezhnayaTrainCallReq` | 9454 | `HandlerSnezhnayaTrainCallReq` | — |
-| `SnezhnayaTrainSetDestReq` | 7096 | `HandlerSnezhnayaTrainSetRouteReq` | — |
 | `TakeMaterialDeleteReturnReq` | 28970 | `HandlerTakeMaterialDeleteReturnReq` | — |
 | `WearTpsEquipReq` | 21692 | `HandlerWearTpsEquipReq` | — |
 

@@ -227,7 +227,8 @@ bool Node::player_route(const Request& request, Response& response) {
                                                request.method == "DELETE")) ||
         (request.path == "/api/v1/connect/web" && request.method == "POST") ||
         (request.path == "/api/v1/connect/online" && (request.method == "GET" || request.method == "POST")) ||
-        ((request.path == "/api/v1/connect/snapshot" || request.path == "/api/v1/connect/scene") &&
+        ((request.path == "/api/v1/connect/snapshot" || request.path == "/api/v1/connect/scene" ||
+          request.path == "/api/v1/connect/map") &&
          request.method == "GET")) {
         const auto token = bearer(request);
         const auto user = db_->validate(token);
@@ -239,6 +240,11 @@ bool Node::player_route(const Request& request, Response& response) {
             if (!social_) throw domain::Error("ONLINE_UNAVAILABLE");
             if (request.method == "POST") success(response, connections_->visibility(session, input(request, 4096)));
             else success(response, connections_->online(session, *social_, cursor<std::int32_t>(request)));
+        } else if (request.path == "/api/v1/connect/map") {
+            const auto player = players_->get(user->uid);
+            auto view = connections_->map_snapshot(session, player, players_->catalog());
+            set_version(response, player.version);
+            success(response, std::move(view));
         } else if (request.path == "/api/v1/connect/snapshot" || request.path == "/api/v1/connect/scene") {
             const auto player = players_->get(user->uid);
             auto output = request.path == "/api/v1/connect/scene"

@@ -15,6 +15,7 @@ SignalSources::SignalSources(const Json& rules) {
     add("achievement.claim", section(world, "achievements"));
     add("bargain.complete", section(rules, "bargains"));
     add("device.activate", section(rules, "devices"));
+    add("transit.arrive", section(section(rules, "transit"), "stations"));
     add("field.clear", section(rules, "field"));
     const auto& lamps = section(rules, "resonance");
     auto has = [&](const char* school) {
@@ -58,7 +59,7 @@ SignalSources::SignalSources(const Json& rules) {
 }
 
 bool SignalSources::once(std::string_view signal, std::int32_t id) const {
-    return signal == "device.activate" || signal == "bargain.complete" || signal == "scene.flag" ||
+    return signal == "transit.arrive" || signal == "device.activate" || signal == "bargain.complete" || signal == "scene.flag" ||
            signal == "story.claim" || signal == "quest.claim" || signal == "achievement.claim" ||
            (signal == "scene.interact" && single_entities_.contains(id));
 }

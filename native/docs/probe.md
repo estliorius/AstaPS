@@ -72,7 +72,9 @@ quit
 | 命令 | 用途 |
 | --- | --- |
 | `help`、`quit` | 显示命令格式、结束本次会话。标准输入结束也会退出 |
+| `reconnect` | 使用当前有效会话重新核对节点、连接、七帧快照和房间 |
 | `status`、`sync` | 读取故事状态。遇到版本冲突后，`sync` 才会接纳新版本并恢复写入 |
+| `map` | 查看当前场景的可交互实体、商贩报价和解锁车站。场内战斗请用 `scene` |
 | `scene` | 读取当前场景实体或场内敌人的位置、生命、警戒和冷却。不会推进战斗或修改存档 |
 | `needs 故事` | 查询未完成的前置剧情编号和未到达的区域编号 |
 | `start 故事`、`claim 故事` | 开始剧情、领取已经达成的结局奖励 |
@@ -82,6 +84,7 @@ quit
 | `field.start 场次 角色`、`field.tick`、`field.retreat` | 开始实时遭遇、按服务器时间推进、撤退 |
 | `scene.move X Y Z` | 走到场景内的绝对位置，整数坐标可为负数 |
 | `story.spawn 故事 阶段 实体`、`story.despawn 故事 阶段 实体` | 让当前剧情阶段指定的临时实体出现或撤出。仍用 `interact 实体` 交互 |
+| `story.review 故事 阶段` | 复核当前可追溯阶段的历史记录。不能提交数量、结果或奖励 |
 | `story.continue 故事 阶段` | 确认已经开始的文字过场，由服务器检查最短等待时间 |
 | `story.deliver 故事 阶段 物品 数量 [物品 数量 ...]` | 确认本阶段的完整交付清单。物品不可重复，数量必须匹配，成功会扣除材料 |
 | `daily.claim`、`shop.buy 商品 数量`、`craft 配方 数量` | 领取当日补给、按商店价格购买、消耗材料制作 |
@@ -183,6 +186,32 @@ field.tick
 
 `scene` 可以在重连后使用。连续查看不会推进场内时钟，需要结算已过去的时间时使用 `field.tick`。客户端核对单一玩家身份、帧时间、实体集合与存档版本后才显示完整结果。读取失败时不会展示部分实体，版本变化仍需 `sync`。即使选用 KCP，快照也通过游戏节点的 HTTP 接口读取。HTTPS 模式全程校验证书和主机名。
 
+### 查看地图、换线和复核故事
+
+进入场景后可输入 `map`，只读查询游戏节点的 `/api/v1/connect/map`。客户端核对 UID、个人版本、坐标和站点线路，只在所有检查通过后显示结果。`entityCount`、`deviceCount` 是可见总数，`interactions`、`controls` 分别列出当前可用的实体和设备编号，`offers` 显示附近可以报价的商品、版本和要价。实时战斗中会返回 `FIELD_IN_PROGRESS`，可改用 `scene` 查看战况。
+
+用尚未到过支线的新演示账号体验[轨道交通](transit.md)。下列命令依次从观测站 811 到货场 812，换乘支线到远堤 815。先看地图中的 `transit.layers`、`tracks`、`stations`，带 `here: true` 的站点在脚下。解锁支线 92 后再次查看地图可以看到新的车站。
+
+```text
+enter 1
+start 9
+map
+transit.call 81 811
+transit.ride 811 812
+transit.layer 92
+map
+transit.call 82 812
+transit.ride 812 815
+map
+story.review 9 2
+claim 9
+```
+
+- `transit.call 线路 [站号]` 在当前站点召车并上车。指定站号时必须和当前位置相符。两条线路的换乘站相同时可以直接召另一辆车。
+- `transit.layer 图层` 切换已解锁的地图图层，角色与车辆都不移动。`transit.ride 起点 终点` 只指定两端，途经站由服务端计算。换车不会清除冷却，若返回 `VEHICLE_COOLDOWN`，可在地图中比较服务器 Unix 秒 `at` 和最早发车时间 `transit.readyAt`，到时再输入乘车命令。
+- 由 812 一次乘到 815 会经过 814，故事 9 先到阶段 2。`story.review 9 2` 复核已记录的 815 到达事实。条件未满足返回 `STORY_HISTORY_PENDING`，非追溯阶段返回 `NOT_STORY_HISTORY`。已完成的阶段不会因重复复核发奖。
+- `transit.leave 实体号` 下车，`transit.dismiss 实体号` 收车。使用最近召车结果中的 `transit.entityId`。换线后车辆实体号可能变化。
+
 ### 两个终端组队
 
 用两个不同的测试账号启动 `astaps play`。两个账号要在同一实例中拥有参战角色。下面假设房主和队员都拥有角色 7，队员的 UID 为 7002。输入 `room.sync` 可在 `selfUid` 查看本人的 UID。示例中的房间号 1 请换成第一步返回的 `room.id`。每行按顺序执行，分行的命令要逐条输入。
@@ -202,15 +231,19 @@ field.tick
 
 | 命令 | 作用 |
 | --- | --- |
+| `room.quick 副本` | 用自己的当前出战角色直接开启私密单人副本。可用 `room.quick 3` 体验复活点，多人副本仍需组队 |
 | `room.sync [游标]` | 查看当前房间。没有入队时列出至多 50 个可见大厅，下一页使用上次返回的 `next`。只允许向当前页列出的房间申请、撤回或加入 |
 | `room.create 副本 角色 [private/public/approval]`、`room.match 副本 角色` | 默认私密，`public` 可直接加入，`approval` 需要邀请。快速匹配只使用可直接加入的公开房间，找不到会创建一个 |
 | `room.apply 房间`、`room.withdraw 房间`、`room.respond UID accept/reject` | 申请、撤回和审批。批准只产生邀请，队员自己执行 `room.join 房间 角色` |
 | `room.invite UID`、`room.cancelInvite UID`、`room.kick UID`、`room.leave` | 发出或取消邀请、非战斗期间移出成员、本人离队。战斗中离队会放弃本轮 |
 | `room.ready on/off [角色]`、`room.start`、`room.restart` | 准备或取消，所有人准备好后房主开战，结算后房主可返回大厅再准备 |
 | `room.turn basic/flare [目标]`、`room.turn guard/mend`、`room.skip` | 仅当前行动者可选技能。到达截止时间后，任一队员可以代为防御 |
+| `room.aid` | 倒地且具备救援条件时向队友求援。成员的 `rescueRequestedAt` 表示求援时间。每次倒地只能发出一次，救起后清除 |
 | `room.startCoop 点位`、`room.handoff UID`、`room.rescue UID` | 开启合作点、将当前回合交给存活队友、救起一位倒地队友。查看 `room.coop` 了解贡献者和剩余救援次数 |
 | `room.relay 点位`、`room.bindRevive 点位`、`room.revive` | 激活中继、本人预先绑定复活点、倒地后消耗一次额度自救。副本 3 首关可绑定 301，第二关先激活 303 再绑定 302。全灭时注意 `rescueUntil` |
 | `dungeon.claim 副本` | 背包满时奖励会暂存。腾出空间并同步后补领，重复领取返回 `REWARD_NOT_READY` |
+
+在公开多人副本战斗期间主动离开，可能进入公开匹配冷却。执行 `room.sync` 查看 `publicCooldown.dungeonId` 和 `publicCooldown.expiresAt`。当前大厅的 `public` 可区分公开房间和私密邀请。冷却期间仍可接受私密邀请或用 `room.quick` 开始单人副本。
 
 [房间](dungeons.md)使用游戏节点的 `/api/v1/dungeons`，只显示必要的数字、状态与固定标签，不显示房间聊天、账号名或令牌。客户端自动使用最近一次可见的房间版本 `room.version`。遇到 `ROOM_CONFLICT` 或 `roomSyncRequired: true` 时，请先 `room.sync`，确认当前房间和行动者，再决定是否重新输入命令。客户端不会自动重放。战斗中不能同时开始个人遭遇，遇到 `ROOM_BATTLE_ACTIVE` 时先查看当前副本。
 
@@ -239,6 +272,26 @@ claim 8
 `bargains.offer 商品 报价 商品版本` 会立即提交报价，成交时立即扣款交货。示例中的商品版本为 1。第一次报价 1 时看 `bargain.quote`，第二次报价 5 后看 `bargain.paid`。若收到 `BARGAIN_TERMS_CHANGED`，先核对当前条款，不要盲目加价。
 
 `team.switch` 切换场外角色。`resonance.attune 场景 灯台` 将当前角色绑定到灯台。`field.start 遭遇 角色 party` 携带当前小队，战斗内用 `field.switch 角色` 换人。查看 `field.avatarId`、`field.bench` 与 `field.lastPulse` 确认前台角色、后备血量和最近脉冲。只有触发连锁并获胜后才能完成故事 8，错过时机可继续战斗或撤退重试。
+
+### 断线后继续
+
+连接空闲过久或服务重启时，保留当前 `astaps play` 窗口。等待原节点就绪后输入 `reconnect`。无需再次输入密码。如果窗口已退出，请重新启动客户端并正常登录。
+
+- 客户端在每条操作前检查场景连接。检查阶段返回 `CONNECTION_REQUIRED`、`NODE_UNAVAILABLE` 或 `TRANSPORT_FAILED` 时，操作尚未发出。出现 `reconnectRequired: true` 后可使用 `help`、`reconnect`、`quit`，其他操作会被拒绝。若检查时节点仍不可达，稍后可以再手动重连。
+- `reconnect` 会重新核对调度和游戏节点、地区、分区、传输方式、入口能力和本次登录的账号。仍处于就绪状态时返回 `reconnect: resumed`。当服务明确报告场景连接已失效时，客户端使用当前会话重新执行进场流程，成功后返回 `reconnect: rebuilt`。两种情况都会校验七帧快照、本人的存档版本以及最新房间或大厅。
+- 重连不会替你确认存档和房间的变化。若 `syncRequired` 为真，先输入 `sync`。若 `roomSyncRequired` 为真，先输入 `room.sync`。两项都为真时两条命令都要输入。确认进度和当前行动者后，再决定是否重新输入先前的操作。
+- 重连不会保存密码、重新登录或延长会话期限。账号已在另一端登录、会话过期或已撤销时，客户端会退出。节点或分区不符时，也不会向未通过校验的节点发送清理请求。此时请核实原节点地址，在原实例重新登录以替换旧会话。
+
+例如已经组队的玩家可以在服务重启后逐行检查以下状态。请根据实际战斗状态选择下一步。
+
+```text
+reconnect
+sync
+room.sync
+status
+```
+
+如果先前的写入已经发出但应答丢失，客户端会结束本次会话。请重新登录后先查存档和房间，避免重复提交。输入结束和 `quit` 都会尝试关闭连接并撤销本次登录。
 
 ### 版本和传输
 
@@ -279,4 +332,4 @@ claim 8
 
 取得有效令牌后，即使中途出错，客户端也会尝试撤销会话。若清理同时失败，报告保留原来的失败阶段，另用 `connectionClosed` 和 `sessionRevoked` 标明已尝试的清理结果。若进程被中断或登录响应丢失，客户端可能无法撤销新会话。可重新登录该测试账号后退出，使先前的令牌失效。
 
-在项目根目录运行 `ctest --test-dir build/native -R '^(probe|play_rooms)$' --output-on-failure` 可用临时实例复测。
+在项目根目录运行 `ctest --test-dir build/native -R '^(probe|play_rooms|reconnect)$' --output-on-failure` 可用临时实例复测。

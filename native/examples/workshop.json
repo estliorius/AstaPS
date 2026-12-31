@@ -285,6 +285,7 @@
     },
     "4": {
       "name": "双灯守夜",
+      "abandonSeconds": 60,
       "encounterId": 2,
       "minPlayers": 2,
       "maxPlayers": 4,
@@ -457,6 +458,24 @@
         "2": {
           "type": "ending", "text": "桥面上擦出了火星，冰雾旋即落下。在两盏灯照亮的狭窄通道里，运货车平稳驶过。",
           "rewards": {"102": 2, "109": 1}
+        }
+      }
+    },
+    "9": {
+      "title": "沿线听潮",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在货场换上支线，记下栈桥站的潮位。",
+          "signal": "transit.arrive", "id": 814, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "把记录带到远堤。若已经抵达，可核对行车记录。",
+          "signal": "transit.arrive", "id": 815, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "两站相差一刻钟。下一班车出发前，堤上的灯就会亮起来。",
+          "rewards": {"109": 1, "101": 2}
         }
       }
     }
@@ -795,6 +814,14 @@
           {"name": "货场", "position": [4, 0, 0]},
           {"name": "升降梯", "position": [7, 0, 0]}
         ]
+      },
+      "82": {
+        "sceneId": 1, "name": "栈桥支线", "cooldownSeconds": 3,
+        "stations": [
+          {"name": "货场", "position": [4, 0, 0]},
+          {"name": "栈桥", "position": [4, 0, 4]},
+          {"name": "远堤", "position": [4, 0, 8]}
+        ]
       }
     }
   },
@@ -948,6 +975,37 @@
         "requiresComfort": 7, "requiresVisit": 2,
         "note": "窗台上摊着一张旧星图。北面三颗星的连线，恰好是从漂木小院到观星台的航线。"
       }
+    }
+  },
+  "reclamation": {
+    "scheduleId": 91,
+    "offerItems": {"101": 3},
+    "offerCredit": 3,
+    "creditLimit": 30,
+    "dustCost": {"101": 1},
+    "daily": {"offer": 6, "purchase": 4, "dust": 4, "transfer": 8},
+    "threshold": 4,
+    "bonus": {"109": 1},
+    "recipes": {
+      "601": {"name": "铜叶潮扣", "credit": 3, "cost": {"101": 1}, "value": 2},
+      "602": {"name": "岬灯带饰", "credit": 3, "cost": {"101": 1}, "value": 1}
+    }
+  },
+  "transit": {
+    "stations": {
+      "811": {"name": "观测站"},
+      "812": {"name": "货场"},
+      "813": {"name": "升降梯"},
+      "814": {"name": "栈桥"},
+      "815": {"name": "远堤"}
+    },
+    "tracks": {
+      "81": {"layerId": 91, "stations": [811,812,813], "curves": [8101,8102]},
+      "82": {"layerId": 92, "stations": [812,814,815], "curves": [8201,8202]}
+    },
+    "layers": {
+      "91": {"sceneId": 1, "name": "巡堤主线"},
+      "92": {"sceneId": 1, "name": "栈桥支线", "requiresArrival": 812}
     }
   }
 }

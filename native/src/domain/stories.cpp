@@ -125,7 +125,7 @@ void check_stage(const Json& stage, std::vector<std::int32_t>& targets, const Js
         if (sources.once(signal, id) && target != 1) throw Error("INVALID_STORY_TARGET");
         if (stage.contains("retroactive") && !stage.at("retroactive").is_boolean())
             throw Error("INVALID_STORY_HISTORY");
-        const bool historical = signal == "scene.enter" || signal == "scene.interact" ||
+        const bool historical = signal == "transit.arrive" || signal == "scene.enter" || signal == "scene.interact" ||
                                 signal == "scene.flag" || signal == "device.activate" || signal == "bargain.complete";
         if (stage.value("retroactive", false) && (target != 1 || !historical))
             throw Error("INVALID_STORY_HISTORY");
@@ -216,6 +216,9 @@ void check_history(const Json& state, Json& record, std::int64_t now, const Sign
         if (signal == "bargain.complete") {
             const auto& deal = section(section(section(state, "bargains"), "records"), key);
             if (!deal.contains("completedAt") || number(deal.at("completedAt"), 0, last_second) > now) return;
+        } else if (signal == "transit.arrive") {
+            const auto& ledger = section(section(state, "transit"), "arrived");
+            if (!ledger.contains(key) || number(ledger.at(key), 0, last_second) > now) return;
         } else if (signal == "device.activate") {
             const auto& ledger = section(section(state, "devices"), "activated");
             if (!ledger.contains(key) || number(ledger.at(key), 0, last_second) > now) return;
@@ -339,11 +342,11 @@ Json catalog(const Json& rules) { return section(rules, "stories"); }
 
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now, bool) {
     if (action != "story.start" && action != "story.choose" && action != "story.deliver" &&
-        action != "story.continue" && action != "story.claim")
+        action != "story.continue" && action != "story.claim" && action != "story.review")
         return false;
     if (now < 0 || now > last_second) throw Error("INVALID_TIME");
     if (action == "story.choose") fields(args, {"storyId", "stageId", "choiceId"});
-    else if (action == "story.continue") fields(args, {"storyId", "stageId"});
+    else if (action == "story.continue" || action == "story.review") fields(args, {"storyId", "stageId"});
     else if (action == "story.deliver") fields(args, {"storyId", "stageId", "items"});
     else fields(args, {"storyId"});
     const auto key = std::to_string(positive(args.at("storyId")));
@@ -353,6 +356,20 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
     if (action == "story.claim") {
         claim(state, record, rules, now);
     } else {
+        if (action == "story.review") {
+            const auto stage_id = positive(args.at("stageId"));
+            if (record.contains("completedAt") || record.at("stageId") != stage_id) throw Error("STALE_STORY_STAGE");
+            if (number(record.at("stageStartedAt"), 0, last_second) > now) throw Error("CLOCK_ROLLBACK");
+            const auto& stage = current_stage(record);
+            if (stage.at("type") != "objective" || !stage.value("retroactive", false))
+                throw Error("NOT_STORY_HISTORY");
+            // A single command can emit several one-shot facts. A separate
+            // review may use those durable facts after the original command
+            // has committed, without ever accepting progress from the caller.
+            check_history(state, record, now);
+            if (record.at("stageId") == stage_id) throw Error("STORY_HISTORY_PENDING");
+            return true;
+        }
         if (action == "story.choose") choose(record, args, now);
         if (action == "story.continue") continue_story(record, args, now);
         if (action == "story.deliver") deliver(state, record, args, rules, now);
