@@ -53,7 +53,9 @@ struct Sandbox {
 
 bool has(const json& report, std::string_view code) {
     const auto& values = report.at("findings");
-    return std::any_of(values.begin(), values.end(), [&](const auto& issue) { return issue.at("code") == code; });
+    return std::any_of(values.begin(), values.end(), [&](const json& issue) {
+        return issue.at("code").get_ref<const std::string&>() == code;
+    });
 }
 
 void initialize() {

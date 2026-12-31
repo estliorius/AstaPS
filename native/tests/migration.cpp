@@ -62,7 +62,7 @@ struct Fixture {
         require(dry.at("dryRun") && !run.at("dryRun"), at);
         for (const auto& report : {dry, run}) {
             require(!report.at("ok") && !report.at("published"), at);
-            require(report.at("error").at("code") == code, at);
+            require(report.at("error").at("code").get_ref<const std::string&>() == code, at);
             require(report.dump().find("not-for-logs") == std::string::npos, at);
         }
         require(!fs::exists(target), at);

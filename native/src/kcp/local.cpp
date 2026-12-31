@@ -88,7 +88,7 @@ struct InvalidEnvelope {};
 Revision revision_of(std::string_view wire) {
     const auto value = get(wire, 6, 8);
     if (value == absent) return std::nullopt;
-    if (value > std::numeric_limits<std::int64_t>::max()) throw InvalidEnvelope{};
+    if (value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) throw InvalidEnvelope{};
     return static_cast<std::int64_t>(value);
 }
 

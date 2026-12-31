@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <io.h>
+#include <share.h>
 #else
 #include <unistd.h>
 #endif
@@ -150,12 +151,14 @@ bool prepare_file(const fs::path& file, bool exclusive, bool create = true) {
 #ifdef _WIN32
     // New files inherit the containing directory's ACL.
     if (create) {
-        int fd = _wopen(file.c_str(), _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
-                        _S_IREAD | _S_IWRITE);
-        if (fd >= 0) {
+        int fd = -1;
+        const auto result = _wsopen_s(&fd, file.c_str(), _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+                                      _SH_DENYNO, _S_IREAD | _S_IWRITE);
+        if (result == 0) {
             _close(fd);
             return true;
         }
+        if (result != EEXIST || exclusive) throw std::system_error(result, std::generic_category(), "Create database");
     }
 #else
     struct stat directory {};
@@ -170,10 +173,10 @@ bool prepare_file(const fs::path& file, bool exclusive, bool create = true) {
             return true;
         }
     }
-#endif
     if (create && (errno != EEXIST || exclusive)) {
         throw std::system_error(errno, std::generic_category(), "Create database");
     }
+#endif
 #ifdef _WIN32
     if (!fs::is_regular_file(fs::symlink_status(file))) throw std::runtime_error("Expected a regular database file");
 #else

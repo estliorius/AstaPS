@@ -82,8 +82,10 @@ nlohmann::json protocol_command(const std::vector<std::string>& words) {
     std::string_view name = words[2];
     if (name.front() >= '0' && name.front() <= '9') {
         auto id = domain::identifier(name);
-        if (id > UINT16_MAX || !registry.name(id)) throw domain::Error("UNKNOWN_OPCODE");
-        name = *registry.name(id);
+        if (id > UINT16_MAX) throw domain::Error("UNKNOWN_OPCODE");
+        const auto resolved = registry.name(static_cast<std::uint16_t>(id));
+        if (!resolved) throw domain::Error("UNKNOWN_OPCODE");
+        name = *resolved;
     }
     if (words[1] == "show") return registry.describe(name);
     constexpr auto limit = 2 * protocol::max_body_bytes + 2;

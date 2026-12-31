@@ -7,6 +7,7 @@
 #include <charconv>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -67,9 +68,11 @@ void build(const char* archive, const char* index, const char* output) {
     }
     if (!table.eof() || commands.empty()) throw std::runtime_error("cannot read the protocol index");
     const auto bytes = files.SerializeAsString();
-    auto len = compressBound(bytes.size());
+    if (bytes.size() > std::numeric_limits<uLong>::max()) throw std::runtime_error("oversized descriptor archive");
+    const auto length = static_cast<uLong>(bytes.size());
+    auto len = compressBound(length);
     std::vector<unsigned char> compressed(len);
-    if (compress2(compressed.data(), &len, reinterpret_cast<const Bytef*>(bytes.data()), bytes.size(),
+    if (compress2(compressed.data(), &len, reinterpret_cast<const Bytef*>(bytes.data()), length,
                   Z_BEST_COMPRESSION) != Z_OK) {
         throw std::runtime_error("cannot compress descriptor archive");
     }
