@@ -1,0 +1,77 @@
+{
+  "dungeons": {
+    "1": {
+      "name": "灯塔巡检",
+      "encounterId": 2,
+      "minPlayers": 1,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "rewards": {"101": 3},
+      "firstRewards": {"110": 1}
+    },
+    "2": {
+      "name": "潮门协防",
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 20,
+      "cooldownSeconds": 60,
+      "rewards": {"102": 3},
+      "firstRewards": {"109": 2}
+    },
+    "3": {
+      "name": "两岸接力",
+      "encounterId": 1,
+      "minPlayers": 1,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "revive": {"pointId": 301, "perPlayer": 2, "hpPercent": 60},
+      "nextStages": [
+        {"encounterId": 2, "revivePointId": 302, "relayPointId": 303}
+      ],
+      "rewards": {"103": 2},
+      "firstRewards": {"110": 1}
+    },
+    "4": {
+      "name": "双灯守夜",
+      "abandonSeconds": 60,
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "coop": {
+        "pointId": 401,
+        "required": 2,
+        "rescues": 1,
+        "hpPercent": 50,
+        "rewards": {"110": 1}
+      },
+      "rewards": {"101": 2},
+      "firstRewards": {"102": 1}
+    },
+    "5": {
+      "name": "风暴阵列",
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "abandonSeconds": 60,
+      "nextStages": [{"encounterId": 1}],
+      "raid": {
+        "steps": [
+          {"stage": 1, "wave": 1, "kind": "spread", "seconds": 30},
+          {"stage": 1, "wave": 2, "kind": "focus", "target": 2, "seconds": 30},
+          {"stage": 2, "wave": 1, "kind": "spread", "seconds": 30}
+        ],
+        "rewards": {"109": 2, "110": 1}
+      },
+      "rewards": {"101": 3},
+      "firstRewards": {"102": 1}
+    },
+    "71": {
+      "name": "合围铸钟场", "encounterId": 71,
+      "minPlayers": 1, "maxPlayers": 4, "turnSeconds": 45,
+      "rewards": {"101": 3}, "firstRewards": {"104": 1}
+    }
+  }
+}

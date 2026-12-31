@@ -1,0 +1,60 @@
+{
+  "combat": {
+    "encounters": {
+      "1": {
+        "name": "晨雾练习场",
+        "turnLimit": 8,
+        "waves": [
+          [{"name": "草编哨兵", "hp": 32, "attack": 9}]
+        ],
+        "rewards": {"101": 2},
+        "firstRewards": {"102": 1}
+      },
+      "2": {
+        "name": "风车哨站",
+        "turnLimit": 16,
+        "waves": [
+          [
+            {"name": "铜翼", "hp": 24, "attack": 7, "chargeEvery": 3},
+            {"name": "锡翼", "hp": 28, "attack": 6, "defense": 2}
+          ],
+          [{"name": "发条巡卫", "hp": 74, "attack": 14, "defense": 3, "chargeEvery": 4}]
+        ],
+        "rewards": {"101": 4},
+        "firstRewards": {"101": 1, "103": 1}
+      },
+      "3": {
+        "name": "石潮闸门",
+        "minLevel": 3,
+        "turnLimit": 24,
+        "waves": [
+          [{"name": "灰岩兽", "hp": 54, "attack": 13, "defense": 6}],
+          [
+            {"name": "潮灯", "hp": 48, "attack": 18, "chargeEvery": 3},
+            {"name": "潮灯", "hp": 48, "attack": 18, "chargeEvery": 3}
+          ],
+          [{"name": "玄武岩巨像", "hp": 172, "attack": 22, "defense": 8, "chargeEvery": 3}]
+        ],
+        "firstRewards": {"104": 1}
+      },
+      "71": {
+        "name": "返潮的铸钟场",
+        "turnLimit": 24,
+        "waves": [
+          [
+            {
+              "name": "拾浪铸钟师", "hp": 144, "attack": 14, "defense": 1,
+              "pattern": {
+                "opening": ["slam", "sweep", "strike", "siphon", "shell"],
+                "below": 50,
+                "final": ["sweep", "slam", "siphon", "shell", "strike"]
+              }
+            }
+          ]
+        ],
+        "rewards": {"101": 3},
+        "firstRewards": {"104": 1}
+      }
+    }
+  }
+}

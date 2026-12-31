@@ -1,0 +1,20 @@
+{
+  "exchange": {
+    "version": 1,
+    "energy": {"capacity": 6, "initial": 2, "seconds": 300, "pack": 4, "cost": {"101": 2}},
+    "shops": {
+      "91": {
+        "name": "潮堤集市",
+        "sheets": {
+          "901": {"name": "堤岸补给", "startsAt": 1, "endsAt": 4102444800},
+          "902": {"name": "夜巡备料", "startsAt": 1, "endsAt": 4102444800}
+        }
+      }
+    },
+    "goods": {
+      "911": {"shopType": 91, "sheetId": 901, "name": "巡堤木料", "energy": 1, "cost": {"101": 1}, "items": {"109": 1}, "dailyLimit": 3, "stock": 60},
+      "912": {"shopType": 91, "sheetId": 902, "name": "换班餐盒", "energy": 2, "cost": {"109": 1}, "items": {"106": 2}, "dailyLimit": 2, "stock": 30}
+    },
+    "returning": {"missionId": 91, "idleSeconds": 259200, "duration": 86400, "target": 2, "items": {"110": 1}}
+  }
+}

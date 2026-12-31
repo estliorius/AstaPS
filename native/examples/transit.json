@@ -1,0 +1,19 @@
+{
+  "transit": {
+    "stations": {
+      "811": {"name": "观测站"},
+      "812": {"name": "货场"},
+      "813": {"name": "升降梯"},
+      "814": {"name": "栈桥"},
+      "815": {"name": "远堤"}
+    },
+    "tracks": {
+      "81": {"layerId": 91, "stations": [811,812,813], "curves": [8101,8102]},
+      "82": {"layerId": 92, "stations": [812,814,815], "curves": [8201,8202]}
+    },
+    "layers": {
+      "91": {"sceneId": 1, "name": "巡堤主线"},
+      "92": {"sceneId": 1, "name": "栈桥支线", "requiresArrival": 812}
+    }
+  }
+}

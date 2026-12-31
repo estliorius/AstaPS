@@ -1,0 +1,40 @@
+{
+  "civic": {
+    "1": {
+      "name": "观测站修缮",
+      "itemId": 101,
+      "stages": {
+        "1": {"amount": 2, "exp": 10, "rewards": {"102": 1}},
+        "2": {"amount": 3, "exp": 15, "rewards": {"103": 2}},
+        "3": {"amount": 4, "exp": 25, "requiresQuest": 1, "rewards": {"105": 1}}
+      },
+      "levels": {
+        "1": {"threshold": 10, "rewards": {"109": 1}},
+        "2": {"threshold": 30, "rewards": {"110": 2}},
+        "3": {"threshold": 65, "rewards": {"108": 2}}
+      },
+      "quests": {
+        "1": {"exp": 10, "rewards": {"104": 1}},
+        "2": {"exp": 10, "rewards": {"102": 2}}
+      },
+      "explore": {
+        "1": {"percent": 50, "exp": 5, "rewards": {"103": 1}},
+        "2": {"percent": 100, "exp": 10, "rewards": {"104": 1}}
+      }
+    },
+    "2": {
+      "name": "瞭望台扩建",
+      "itemId": 102,
+      "stages": {
+        "1": {"amount": 2, "exp": 10, "rewards": {"109": 2}},
+        "2": {"amount": 4, "exp": 15, "rewards": {"110": 1}}
+      },
+      "levels": {
+        "1": {"threshold": 15, "rewards": {"108": 1}}
+      },
+      "explore": {
+        "1": {"percent": 100, "exp": 5, "rewards": {"105": 1}}
+      }
+    }
+  }
+}

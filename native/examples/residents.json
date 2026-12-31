@@ -1,0 +1,25 @@
+{
+  "residents": {
+    "storeLimit": 30,
+    "daily": {
+      "901": {"avatarId": 7, "name": "今天海面平静吗", "reply": "刚才看见一群小鱼追着浪花进了港。", "exp": 4}
+    },
+    "events": {
+      "91": {
+        "name": "长凳上的风向图",
+        "avatarId": 7, "furnitureId": 801, "seconds": 900,
+        "choices": {
+          "911": {"name": "一起画航线", "reply": "下一次退潮，我们沿着这条线去看看。", "cost": {"101": 1}, "exp": 6, "rewards": {"102": 2}},
+          "912": {"name": "修好凳边的木牌", "reply": "从码头过来的人不会再走错路了。", "cost": {"42": 1}, "exp": 6, "rewards": {"101": 3}}
+        }
+      },
+      "92": {
+        "name": "灯下的归港信号",
+        "avatarId": 7, "furnitureId": 802, "seconds": 900, "requiresEvent": 91, "minFriendship": 2,
+        "choices": {
+          "921": {"name": "用灯光指路", "reply": "船上的人看到了，正挥手向我们致意。", "cost": {"102": 1}, "exp": 8, "rewards": {"104": 1}}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,267 @@
+{
+  "stories": {
+    "1": {
+      "title": "航标试灯",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "入夜前赶到潮汐观测站。",
+          "signal": "scene.enter", "id": 1, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "转动引水轮，给岸边的信号灯供电。",
+          "signal": "scene.interact", "id": 11, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "dialogue", "speaker": "值班员",
+          "text": "试灯只够照亮一条航道。练习场的草编哨兵能测出光束够不够远。先给哪边打信号？",
+          "choices": {
+            "1": {"text": "给近岸的夜渡船引路。", "next": 4},
+            "2": {"text": "给外海的渔队指明礁石的位置。", "next": 5}
+          }
+        },
+        "4": {
+          "type": "objective", "text": "在晨雾练习场击败草编哨兵，校准近岸灯。",
+          "signal": "combat.win", "id": 1, "target": 1, "next": 6
+        },
+        "5": {
+          "type": "objective", "text": "在晨雾练习场击败草编哨兵，校准远光灯。",
+          "signal": "combat.win", "id": 1, "target": 1, "next": 7
+        },
+        "6": {
+          "type": "ending", "text": "夜渡船在灯下靠岸。船夫捎来了对岸的第一封回信。",
+          "rewards": {"101": 1}
+        },
+        "7": {
+          "type": "ending", "text": "渔队绕过暗礁，桅顶亮起三盏小灯，向观测站报平安。",
+          "rewards": {"102": 1}
+        }
+      }
+    },
+    "2": {
+      "title": "长夜巡检",
+      "requires": [1],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "完成一次「灯塔巡检」，确认补给线畅通。",
+          "signal": "dungeon.clear", "id": 1, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "下一班值守带来了足够的灯油，两条航道都亮了起来。",
+          "rewards": {"103": 1}
+        }
+      }
+    },
+    "3": {
+      "title": "桥头的修灯包",
+      "requires": [1],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "delivery", "text": "桥头的检修灯进了水。把两份物品 101 和一份物品 102 送到潮汐观测站的堤顶升降梯旁（7, 0, 0）。",
+          "regionId": 71, "cost": {"101": 2, "102": 1}, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "修灯人接过材料，把灯罩封好。你走回桥头，脚边一排暖黄的小灯次第亮起。",
+          "rewards": {"109": 2}
+        }
+      }
+    },
+    "5": {
+      "title": "交班之前",
+      "requires": [2],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "dialogue", "speaker": "守灯人", "text": "潮雾还没散。能找个搭档，和我一起看住两座灯塔吗？",
+          "choices": {
+            "1": {"text": "我带队去守灯。", "next": 2},
+            "2": {"text": "我打信号，请岸上的人来接班。", "next": 3}
+          }
+        },
+        "2": {
+          "type": "objective", "text": "和队友进入副本 4，开启合作点 401，至少两位队员各行动一次。亲自出手并共同通关。",
+          "signal": "dungeon.coop", "id": 4, "target": 1, "next": 4
+        },
+        "3": {
+          "type": "delivery", "text": "向升降梯旁的接班人交付 3 件物品 101。",
+          "regionId": 71, "cost": {"101": 3}, "next": 5
+        },
+        "4": {
+          "type": "ending", "text": "两座灯塔同时亮了。守灯人在航海日志上记下了你们的名字。",
+          "rewards": {"110": 2}
+        },
+        "5": {
+          "type": "ending", "text": "换班的船靠上码头。守灯人把备用的灯芯留给了你。",
+          "rewards": {"109": 1}
+        }
+      }
+    },
+    "6": {
+      "title": "夜渡小记",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站的入口放置引航提灯。需要 1 件物品 101。",
+          "signal": "device.activate", "id": 601, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "再用 1 件物品 101 放置夜航浮台。走到 [0,0,3]，趁灯还亮着时乘浮台渡河。",
+          "signal": "device.activate", "id": 603, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "dialogue", "speaker": "船工", "text": "浮台停稳了。今晚的渡口，给后面的人留点什么？",
+          "choices": {
+            "1": {"text": "刻下今晚的水位。", "next": 4},
+            "2": {"text": "画张夜行路线图。", "next": 5}
+          }
+        },
+        "4": {"type": "ending", "text": "你在石阶上刻下一道细线，船工递给你两根备用灯芯。", "rewards": {"109": 2}},
+        "5": {"type": "ending", "text": "船工把图钉在渡口的木牌上，又把剩下的颜料送给了你。", "rewards": {"102": 3}}
+      }
+    },
+    "7": {
+      "title": "迟来的零件",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站入口与港口木匠议价，成交后取得码头补给包。",
+          "signal": "bargain.complete", "id": 81, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "dialogue", "speaker": "木匠", "text": "包里还有一对小铜环。升降梯的摇铃坏了，有人要去送件吗？",
+          "choices": {
+            "1": {"text": "我带过去。", "next": 3},
+            "2": {"text": "我把尺寸记下来，另请人送去。", "next": 4}
+          }
+        },
+        "3": {
+          "type": "delivery", "text": "到观测站升降梯旁，交付两件物品 102。",
+          "regionId": 71, "cost": {"102": 2}, "next": 5
+        },
+        "4": {"type": "ending", "text": "你画好草图，学徒按图挑了两只合适的环。", "rewards": {"101": 1}},
+        "5": {"type": "ending", "text": "你把铜环交给修理工。船刚靠岸，摇铃就响了。", "rewards": {"109": 3}}
+      }
+    },
+    "8": {
+      "title": "两盏灯的距离",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective",
+          "text": "用两名角色分别点亮熔芯与凝霜灯台。小队进入「雾桥增援」，在首次脉冲后 1 至 5 秒内换人施放另一属性，触发连锁并获胜。",
+          "signal": "field.chain", "id": 3, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "桥面上擦出了火星，冰雾旋即落下。在两盏灯照亮的狭窄通道里，运货车平稳驶过。",
+          "rewards": {"102": 2, "109": 1}
+        }
+      }
+    },
+    "9": {
+      "title": "沿线听潮",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在货场换上支线，记下栈桥站的潮位。",
+          "signal": "transit.arrive", "id": 814, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "把记录带到远堤。若已经抵达，可核对行车记录。",
+          "signal": "transit.arrive", "id": 815, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "两站相差一刻钟。下一班车出发前，堤上的灯就会亮起来。",
+          "rewards": {"109": 1, "101": 2}
+        }
+      }
+    },
+    "10": {
+      "title": "风穿过四座灯塔",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "组队通关风暴阵列，全员参与并完成三次对位。",
+          "signal": "raid.perfect", "id": 5, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "风声一停，灯塔的玻璃窗上映出了同一艘归船。",
+          "rewards": {"103": 2}
+        }
+      }
+    },
+    "11": {
+      "title": "归港钟的最后一响",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "dialogue", "speaker": "巡堤工",
+          "text": "铸钟师听不见我喊停。你看那把锤，落下前总要停一停。要我去叫帮手吗？",
+          "choices": {
+            "1": {"text": "我看得清锤子的方向，让我一个人去。", "next": 2},
+            "2": {"text": "一起去。有人看锤，有人护着炉子。", "next": 3}
+          }
+        },
+        "2": {
+          "type": "objective", "text": "在回合战斗「返潮的铸钟场」击败铸钟师。",
+          "signal": "combat.win", "id": 71, "target": 1, "next": 4
+        },
+        "3": {
+          "type": "objective", "text": "在副本「合围铸钟场」击败铸钟师。可组队或单人挑战。",
+          "signal": "dungeon.clear", "id": 71, "target": 1, "next": 4
+        },
+        "4": {
+          "type": "interlude", "text": "冷却的铜水", "cutsceneId": 711,
+          "lines": [
+            {"speaker": "铸钟师", "text": "我以为再敲一次，裂缝就能合上。"},
+            {"speaker": "巡堤工", "text": "你听，船上有人在回你。那边听得见。"}
+          ],
+          "minSeconds": 0, "next": 5
+        },
+        "5": {
+          "type": "ending", "text": "你把裂开的铜片装进新钟。第一声钟响时，堤外的船一齐亮了灯。",
+          "rewards": {"109": 3}
+        }
+      }
+    },
+    "12": {
+      "title": "冰灯照见的航道",
+      "requires": [11],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站转动引水轮，再用冰灯工坊点亮一艘棱镜小舟。",
+          "signal": "sculpture.build", "id": 961, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "在观测站按近岸到远帆的顺序发出归航信号。",
+          "signal": "fireworks.launch", "id": 951, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "回港的小船靠在冰灯旁。天快亮时，船主把最后一盏灯留给了下一班值守。",
+          "rewards": {"103": 2, "110": 1}
+        }
+      }
+    },
+    "13": {
+      "title": "换班前的最后一课",
+      "requires": [12],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "通过正式航标训练「近岸识向」，学会辨认近岸的三处灯位。",
+          "signal": "beacons.pass", "id": 971, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "通过正式航标训练「岬角巡望」，接替守塔员值夜。",
+          "signal": "beacons.pass", "id": 972, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "天还没亮，守塔员已经睡着了。你合上记录簿，独自守完了这一班。",
+          "rewards": {"104": 1}
+        }
+      }
+    }
+  }
+}

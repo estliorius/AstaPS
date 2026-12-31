@@ -1,0 +1,17 @@
+{
+  "devices": {
+    "601": {
+      "sceneId": 1, "kind": "lamp", "name": "引航提灯", "position": [-1, 0, 1], "range": 2,
+      "seconds": 600, "cooldownSeconds": 2, "cost": {"101": 1}
+    },
+    "602": {
+      "sceneId": 1, "kind": "barrier", "name": "检修路障", "position": [-4, 0, 0], "range": 4,
+      "seconds": 180, "cooldownSeconds": 2, "cost": {"101": 1}, "requiresFlag": 101, "extents": [1, 1, 1]
+    },
+    "603": {
+      "sceneId": 1, "kind": "platform", "name": "夜航浮台", "position": [0, 0, 3], "range": 3,
+      "seconds": 600, "cooldownSeconds": 3, "cost": {"101": 1}, "requiresLamp": 601,
+      "route": [[-3, 0, 3], [-6, 0, 3]]
+    }
+  }
+}

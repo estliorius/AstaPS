@@ -1,0 +1,28 @@
+{
+  "equipment": {
+    "capacity": 1024,
+    "types": {
+      "501": {"slot": 1, "costs": [{"101": 2}, {"101": 4, "103": 1}], "salvage": {"102": 1}},
+      "502": {"slot": 1, "salvage": {"102": 2}},
+      "503": {"slot": 2},
+      "601": {"slot": 3, "costs": [{"101": 2}, {"101": 4}], "salvage": {"102": 2}},
+      "602": {"slot": 4, "costs": [{"101": 1}], "salvage": {"102": 1}}
+    }
+  },
+  "gear": {
+    "types": {
+      "501": {
+        "kind": "weapon",
+        "promotions": [{"level": 2, "cost": {"101": 1}}, {"level": 3, "cost": {"101": 2}}],
+        "refinements": [{"copies": 1, "cost": {"101": 1}}, {"copies": 2, "cost": {"101": 2}}]
+      },
+      "601": {
+        "kind": "artifact",
+        "setId": 41,
+        "properties": [81, 82, 83],
+        "promotions": [{"level": 2, "cost": {"101": 1}}]
+      },
+      "602": {"kind": "artifact", "setId": 41, "properties": [81, 82, 84]}
+    }
+  }
+}

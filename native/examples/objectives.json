@@ -1,0 +1,20 @@
+{
+  "objectives": {
+    "3": [
+      {
+        "title": "码头补给",
+        "goals": {
+          "301": {"text": "购买两份商品 12", "type": 1, "signal": "shop.buy", "id": 12, "target": 2},
+          "302": {"text": "制作一份配方 22", "type": 2, "signal": "craft", "id": 22, "target": 1}
+        }
+      },
+      {
+        "title": "检验器械",
+        "goals": {
+          "303": {"text": "完成一次岸边演练", "type": 3, "signal": "field.clear", "id": 1, "target": 1},
+          "304": {"text": "通过晨雾练习场", "type": 4, "signal": "combat.win", "id": 1, "target": 1}
+        }
+      }
+    ]
+  }
+}

@@ -1,4 +1,25 @@
-# AstaPS
+# AstaPS · C++20
+
+English · [简体中文](README_zh-CN.md) · **[Native quick start](native/README.md)** · [API and operations](native/docs/operations.md) · [Migration](native/docs/migration.md)
+
+The standalone [C++20 server](native/) uses the package name `io.xiaohua.astaps`. One executable and SQLite provide account management, versioned player saves, crafting, equipment, progression, teams, friends, chat and backups. The C++ server has no JVM or MongoDB runtime dependency.
+
+```sh
+docker compose -f compose.native.yaml up --build --wait
+curl --fail http://127.0.0.1:8088/health/ready
+docker compose -f compose.native.yaml exec astaps astaps account create local-test 7001
+```
+
+Open the [player center](http://127.0.0.1:8088/console/) after creating an account. The [demo command](native/README.md#体验中文玩家中心) creates an isolated, playable sample with its own account and rules.
+
+![Player center with sample data](native/docs/screenshots/player-center.png)
+
+The default deployment publishes ports only on localhost. For a custom client, see the [packet reference](native/docs/packets.md). The registry handles serialization for 2,199 commands. Consult the [handler coverage report](native/docs/coverage.md) for implemented operations. The native server provides [authenticated region selection](native/docs/connections.md), [turn-based battles](native/docs/combat.md), [scripted scenes](native/docs/scenes.md), [branching quests](native/docs/stories.md) and [cooperative dungeons](native/docs/dungeons.md). **Stock OS/CN clients cannot connect directly.** These modes have independent rules and cannot execute legacy game scripts or Java plugins. Back up the original database and [preview the supported migration](native/docs/migration.md) before changing servers.
+
+<details>
+<summary>Java 21 reference implementation and original feature documentation</summary>
+
+## Java 21 reference implementation
 
 English · [简体中文](README_zh-CN.md) · [Feature status](docs/features/README.md)
 
@@ -137,3 +158,5 @@ The import commit at the root of this repository credits by name the authors who
 ## Proto Sources
 
 Protocol definitions sourced from **Shizuki♡**. NT is from **Shizuki♡**.
+
+</details>

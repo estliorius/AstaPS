@@ -1,4 +1,25 @@
-# AstaPS
+# AstaPS · C++20
+
+[English](README.md) · 简体中文 · **[原生版快速开始](native/README.md)** · [运维与 API](native/docs/operations.md) · [迁移指南](native/docs/migration.md)
+
+这个分支使用 C++20 重写服务端，包名为 `io.xiaohua.astaps`，代码位于 [native/](native/)。可使用单个 `astaps` 程序和 SQLite 启动，支持账号、存档、物品交易、锻造、队伍、装备、任务、成就、好友、私聊及备份恢复。
+
+```sh
+docker compose -f compose.native.yaml up --build --wait
+curl --fail http://127.0.0.1:8088/health/ready
+docker compose -f compose.native.yaml exec astaps astaps account create local-test 7001
+```
+
+创建账号后，用浏览器打开 [中文玩家中心](http://127.0.0.1:8088/console/)。想体验完整示例，可用独立程序[新建带规则的演示实例](native/README.md#体验中文玩家中心)。
+
+![AstaPS 玩家中心示例账号](native/docs/screenshots/player-center.png)
+
+默认只在本机开放端口。使用自有客户端时，请阅读[认证和协议清单](native/docs/packets.md)。原生版能编解码 2,199 个命令，每种请求的实际支持情况见[移植对照表](native/docs/coverage.md)。支持[本服分区和进场](native/docs/connections.md)、[回合战斗](native/docs/combat.md)、[场景脚本](native/docs/scenes.md)、[分支剧情](native/docs/stories.md)和[多人副本](native/docs/dungeons.md)。**尚不支持原版 OS/CN 客户端直连**。原生玩法使用自定义规则，无法直接运行旧服脚本或 Java 插件。请保留旧库备份，先在独立目录进行[迁移预演](native/docs/migration.md)。
+
+<details>
+<summary>展开 Java 21 参考版本的原始说明和功能清单</summary>
+
+## Java 21 参考版本
 
 [English](README.md) · 简体中文 · [功能状态](docs/features/README.md)
 
@@ -137,3 +158,5 @@ give 202 --amount 3 @10001
 ## 协议来源
 
 协议定义来源于 **Shizuki♡**。NT 来自 **Shizuki♡**。
+
+</details>

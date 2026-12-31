@@ -1,0 +1,1260 @@
+{
+  "economy": {
+    "slots": 48,
+    "daily": { "101": 6 },
+    "usable": {
+      "104": { "items": { "102": 2 } },
+      "105": { "choices": { "1": { "103": 2 }, "2": { "108": 1 } } }
+    },
+    "shop": {
+      "11": { "cost": { "101": 3 }, "items": { "102": 2 }, "limit": 2, "refresh": "daily" },
+      "12": { "cost": { "101": 1 }, "items": { "103": 1 } }
+    },
+    "recipes": {
+      "21": { "cost": { "102": 2 }, "items": { "103": 1 } },
+      "22": { "cost": { "103": 2 }, "items": { "104": 1 } }
+    }
+  },
+  "production": {
+    "compounds": {
+      "31": { "groupId": 1, "seconds": 3, "maxCount": 5, "cost": { "101": 1 }, "items": { "109": 2 } },
+      "32": { "groupId": 1, "seconds": 15, "maxCount": 4, "cost": { "109": 2 }, "items": { "110": 1 } }
+    }
+  },
+  "training": {
+    "7": {
+      "skills": { "701": [{ "cost": { "101": 1 } }, { "cost": { "102": 2 } }] },
+      "talents": [{ "id": 7101, "cost": { "108": 1 } }, { "id": 7102, "cost": { "109": 4 } }],
+      "friendship": { "exp": [10, 20], "rewards": { "2": { "rewardId": 7202, "items": { "101": 3 } } } }
+    }
+  },
+  "progression": {
+    "player": {
+      "exp": [10, 20, 30],
+      "sources": {"1": 30, "2": 10, "3": 10, "4": 10, "5": 20, "6": 20},
+      "experienceEvents": {
+        "2": {"signal": "daily.claim", "id": 1, "dailyLimit": 1},
+        "3": {"signal": "combat.win", "id": 1, "dailyLimit": 2},
+        "4": {"signal": "field.clear", "id": 1, "dailyLimit": 2},
+        "5": {"signal": "quest.claim", "id": 1, "dailyLimit": 1},
+        "6": {"signal": "dungeon.clear", "id": 1, "dailyLimit": 2}
+      },
+      "rewards": {
+        "2": {"rewardId": 12, "items": {"104": 1}},
+        "3": {"rewardId": 13, "items": {"103": 1}}
+      }
+    },
+    "avatar": {
+      "exp": [10, 20, 30],
+      "targetMaterial": 105,
+      "materials": {
+        "101": {"exp": 10, "cost": {"102": 1}},
+        "105": {"exp": 5}
+      },
+      "promotions": [
+        {"level": 3, "minPlayerLevel": 2, "cost": {"103": 1}}
+      ]
+    }
+  },
+  "world": {
+    "quests": {
+      "1": { "title": "备齐物资", "text": "接取后在商店购买 2 份商品 11。可一次买齐，花费物品 101 共 6 件。", "target": 2, "rewards": { "104": 1 } },
+      "2": { "title": "工坊交接", "text": "接取后按配方 21 制作 2 份，合计消耗 4 件物品 102。", "target": 2, "requires": [1], "rewards": { "105": 1 } },
+      "3": { "title": "出航检查", "text": "准备码头补给，检验器械。每阶段完成后提交各项目标。", "target": 2, "rewards": { "110": 2 } }
+    },
+    "achievementGroups": {
+      "1": {"name": "值勤第一天", "requires": [1], "rewards": {"105": 6}},
+      "2": {"name": "准时交接", "requires": [1,2], "rewards": {"105": 6}}
+    },
+    "achievements": {
+      "1": { "title": "早班报到", "text": "领取一次每日补给。", "target": 1, "rewards": { "106": 1 } },
+      "2": { "title": "签收回执", "text": "提交并领取任务 1「备齐物资」的奖励。", "target": 1, "requiresQuests": [1], "rewards": { "107": 1 } }
+    },
+    "scenes": {
+      "1": { "points": { "1": { "position": [4,0,8] }, "2": { "position": [-8,2,5] } } }
+    }
+  },
+  "expeditions": {
+    "limit": 2,
+    "routes": {
+      "1": { "hours": { "1": { "101": 2 }, "4": { "101": 10 } } },
+      "2": { "hours": { "2": { "102": 3 } } }
+    }
+  },
+  "events": [
+    { "action": "daily.claim", "achievementId": 1 },
+    { "action": "shop.buy", "id": 11, "questId": 1 },
+    { "action": "craft", "id": 21, "questId": 2 },
+    { "action": "quest.claim", "id": 1, "achievementId": 2 }
+  ],
+  "scenes": {
+    "1": {
+      "name": "潮汐观测站",
+      "spawn": [0, 0, 0],
+      "radius": 24,
+      "maxStep": 4,
+      "entities": {
+        "11": {
+          "name": "引水轮",
+          "kind": "switch",
+          "position": [1, 0, 0],
+          "range": 2,
+          "states": ["idle", "running", "ready"],
+          "initialState": "idle",
+          "once": true,
+          "onInteract": [
+            {"op": "state", "entityId": 11, "state": "running"},
+            {"op": "flag", "flagId": 101},
+            {"op": "after", "timerId": 501}
+          ]
+        },
+        "12": {
+          "name": "浮箱",
+          "kind": "chest",
+          "position": [4, 0, 0],
+          "range": 1,
+          "states": ["submerged", "floating", "open"],
+          "initialState": "submerged",
+          "once": true,
+          "requiresFlags": [102],
+          "requiresState": "floating",
+          "rewards": {"42": 3},
+          "onInteract": [
+            {"op": "state", "entityId": 12, "state": "open"},
+            {"op": "flag", "flagId": 103}
+          ]
+        },
+        "13": {
+          "name": "堤顶升降梯",
+          "kind": "gate",
+          "position": [7, 0, 0],
+          "range": 2,
+          "states": ["closed", "ready"],
+          "initialState": "closed",
+          "requiresFlags": [103],
+          "requiresState": "ready",
+          "cooldownSeconds": 5,
+          "destination": 2
+        }
+      },
+      "timers": {
+        "501": {
+          "delaySeconds": 3,
+          "steps": [
+            {"op": "state", "entityId": 11, "state": "ready"},
+            {"op": "state", "entityId": 12, "state": "floating"},
+            {"op": "flag", "flagId": 102}
+          ]
+        }
+      },
+      "zones": [
+        {
+          "position": [7, 0, 0],
+          "range": 2,
+          "regionId": 71,
+          "target": 2,
+          "onEnter": [{"op": "state", "entityId": 13, "state": "ready"}],
+          "onLeave": [{"op": "reset", "entityId": 13}],
+          "onComplete": [{"op": "flag", "flagId": 105}]
+        }
+      ]
+    },
+    "2": {
+      "name": "堤顶瞭望台",
+      "gateOnly": true,
+      "requiresFlags": [103],
+      "spawn": [0, 4, 0],
+      "radius": 8,
+      "maxStep": 4,
+      "navVersion": 2,
+      "obstacles": [
+        {"min": [-3, 2, -2], "max": [-2, 6, 2]}
+      ],
+      "onEnter": [{"op": "flag", "flagId": 104}],
+      "timers": {
+        "502": {"delaySeconds": 5, "steps": [{"op": "reset", "entityId": 22}]}
+      },
+      "entities": {
+        "21": {
+          "name": "值班员",
+          "kind": "npc",
+          "position": [0, 4, 1],
+          "range": 2,
+          "states": ["waiting", "greeted"],
+          "initialState": "waiting",
+          "cooldownSeconds": 10,
+          "onInteract": [{"op": "state", "entityId": 21, "state": "greeted"}]
+        },
+        "22": {
+          "name": "航标控制台",
+          "kind": "switch",
+          "position": [1, 4, 0],
+          "range": 2,
+          "states": ["idle", "east", "west"],
+          "initialState": "idle",
+          "requiresState": "idle",
+          "cooldownSeconds": 5,
+          "onInteract": [{"op": "after", "timerId": 502}],
+          "options": {
+            "1": {
+              "name": "照亮东堤",
+              "steps": [{"op": "state", "entityId": 22, "state": "east"}, {"op": "flag", "flagId": 106}]
+            },
+            "2": {
+              "name": "照亮西堤",
+              "requiresFlags": [105],
+              "steps": [{"op": "state", "entityId": 22, "state": "west"}, {"op": "flag", "flagId": 107}]
+            }
+          }
+        }
+      }
+    }
+  },
+  "combat": {
+    "encounters": {
+      "1": {
+        "name": "晨雾练习场",
+        "turnLimit": 8,
+        "waves": [
+          [{"name": "草编哨兵", "hp": 32, "attack": 9}]
+        ],
+        "rewards": {"101": 2},
+        "firstRewards": {"102": 1}
+      },
+      "2": {
+        "name": "风车哨站",
+        "turnLimit": 16,
+        "waves": [
+          [
+            {"name": "铜翼", "hp": 24, "attack": 7, "chargeEvery": 3},
+            {"name": "锡翼", "hp": 28, "attack": 6, "defense": 2}
+          ],
+          [{"name": "发条巡卫", "hp": 74, "attack": 14, "defense": 3, "chargeEvery": 4}]
+        ],
+        "rewards": {"101": 4},
+        "firstRewards": {"101": 1, "103": 1}
+      },
+      "3": {
+        "name": "石潮闸门",
+        "minLevel": 3,
+        "turnLimit": 24,
+        "waves": [
+          [{"name": "灰岩兽", "hp": 54, "attack": 13, "defense": 6}],
+          [
+            {"name": "潮灯", "hp": 48, "attack": 18, "chargeEvery": 3},
+            {"name": "潮灯", "hp": 48, "attack": 18, "chargeEvery": 3}
+          ],
+          [{"name": "玄武岩巨像", "hp": 172, "attack": 22, "defense": 8, "chargeEvery": 3}]
+        ],
+        "firstRewards": {"104": 1}
+      },
+      "71": {
+        "name": "返潮的铸钟场",
+        "turnLimit": 24,
+        "waves": [
+          [
+            {
+              "name": "拾浪铸钟师", "hp": 144, "attack": 14, "defense": 1,
+              "pattern": {
+                "opening": ["slam", "sweep", "strike", "siphon", "shell"],
+                "below": 50,
+                "final": ["sweep", "slam", "siphon", "shell", "strike"]
+              }
+            }
+          ]
+        ],
+        "rewards": {"101": 3},
+        "firstRewards": {"104": 1}
+      }
+    }
+  },
+  "dungeons": {
+    "1": {
+      "name": "灯塔巡检",
+      "encounterId": 2,
+      "minPlayers": 1,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "rewards": {"101": 3},
+      "firstRewards": {"110": 1}
+    },
+    "2": {
+      "name": "潮门协防",
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 20,
+      "cooldownSeconds": 60,
+      "rewards": {"102": 3},
+      "firstRewards": {"109": 2}
+    },
+    "3": {
+      "name": "两岸接力",
+      "encounterId": 1,
+      "minPlayers": 1,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "revive": {"pointId": 301, "perPlayer": 2, "hpPercent": 60},
+      "nextStages": [
+        {"encounterId": 2, "revivePointId": 302, "relayPointId": 303}
+      ],
+      "rewards": {"103": 2},
+      "firstRewards": {"110": 1}
+    },
+    "4": {
+      "name": "双灯守夜",
+      "abandonSeconds": 60,
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "coop": {
+        "pointId": 401,
+        "required": 2,
+        "rescues": 1,
+        "hpPercent": 50,
+        "rewards": {"110": 1}
+      },
+      "rewards": {"101": 2},
+      "firstRewards": {"102": 1}
+    },
+    "5": {
+      "name": "风暴阵列",
+      "encounterId": 2,
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "abandonSeconds": 60,
+      "nextStages": [{"encounterId": 1}],
+      "raid": {
+        "steps": [
+          {"stage": 1, "wave": 1, "kind": "spread", "seconds": 30},
+          {"stage": 1, "wave": 2, "kind": "focus", "target": 2, "seconds": 30},
+          {"stage": 2, "wave": 1, "kind": "spread", "seconds": 30}
+        ],
+        "rewards": {"109": 2, "110": 1}
+      },
+      "rewards": {"101": 3},
+      "firstRewards": {"102": 1}
+    },
+    "71": {
+      "name": "合围铸钟场", "encounterId": 71,
+      "minPlayers": 1, "maxPlayers": 4, "turnSeconds": 45,
+      "rewards": {"101": 3}, "firstRewards": {"104": 1}
+    }
+  },
+  "stories": {
+    "1": {
+      "title": "航标试灯",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "入夜前赶到潮汐观测站。",
+          "signal": "scene.enter", "id": 1, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "转动引水轮，给岸边的信号灯供电。",
+          "signal": "scene.interact", "id": 11, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "dialogue", "speaker": "值班员",
+          "text": "试灯只够照亮一条航道。练习场的草编哨兵能测出光束够不够远。先给哪边打信号？",
+          "choices": {
+            "1": {"text": "给近岸的夜渡船引路。", "next": 4},
+            "2": {"text": "给外海的渔队指明礁石的位置。", "next": 5}
+          }
+        },
+        "4": {
+          "type": "objective", "text": "在晨雾练习场击败草编哨兵，校准近岸灯。",
+          "signal": "combat.win", "id": 1, "target": 1, "next": 6
+        },
+        "5": {
+          "type": "objective", "text": "在晨雾练习场击败草编哨兵，校准远光灯。",
+          "signal": "combat.win", "id": 1, "target": 1, "next": 7
+        },
+        "6": {
+          "type": "ending", "text": "夜渡船在灯下靠岸。船夫捎来了对岸的第一封回信。",
+          "rewards": {"101": 1}
+        },
+        "7": {
+          "type": "ending", "text": "渔队绕过暗礁，桅顶亮起三盏小灯，向观测站报平安。",
+          "rewards": {"102": 1}
+        }
+      }
+    },
+    "2": {
+      "title": "长夜巡检",
+      "requires": [1],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "完成一次「灯塔巡检」，确认补给线畅通。",
+          "signal": "dungeon.clear", "id": 1, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "下一班值守带来了足够的灯油，两条航道都亮了起来。",
+          "rewards": {"103": 1}
+        }
+      }
+    },
+    "3": {
+      "title": "桥头的修灯包",
+      "requires": [1],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "delivery", "text": "桥头的检修灯进了水。把两份物品 101 和一份物品 102 送到潮汐观测站的堤顶升降梯旁（7, 0, 0）。",
+          "regionId": 71, "cost": {"101": 2, "102": 1}, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "修灯人接过材料，把灯罩封好。你走回桥头，脚边一排暖黄的小灯次第亮起。",
+          "rewards": {"109": 2}
+        }
+      }
+    },
+    "5": {
+      "title": "交班之前",
+      "requires": [2],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "dialogue", "speaker": "守灯人", "text": "潮雾还没散。能找个搭档，和我一起看住两座灯塔吗？",
+          "choices": {
+            "1": {"text": "我带队去守灯。", "next": 2},
+            "2": {"text": "我打信号，请岸上的人来接班。", "next": 3}
+          }
+        },
+        "2": {
+          "type": "objective", "text": "和队友进入副本 4，开启合作点 401，至少两位队员各行动一次。亲自出手并共同通关。",
+          "signal": "dungeon.coop", "id": 4, "target": 1, "next": 4
+        },
+        "3": {
+          "type": "delivery", "text": "向升降梯旁的接班人交付 3 件物品 101。",
+          "regionId": 71, "cost": {"101": 3}, "next": 5
+        },
+        "4": {
+          "type": "ending", "text": "两座灯塔同时亮了。守灯人在航海日志上记下了你们的名字。",
+          "rewards": {"110": 2}
+        },
+        "5": {
+          "type": "ending", "text": "换班的船靠上码头。守灯人把备用的灯芯留给了你。",
+          "rewards": {"109": 1}
+        }
+      }
+    },
+    "6": {
+      "title": "夜渡小记",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站的入口放置引航提灯。需要 1 件物品 101。",
+          "signal": "device.activate", "id": 601, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "再用 1 件物品 101 放置夜航浮台。走到 [0,0,3]，趁灯还亮着时乘浮台渡河。",
+          "signal": "device.activate", "id": 603, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "dialogue", "speaker": "船工", "text": "浮台停稳了。今晚的渡口，给后面的人留点什么？",
+          "choices": {
+            "1": {"text": "刻下今晚的水位。", "next": 4},
+            "2": {"text": "画张夜行路线图。", "next": 5}
+          }
+        },
+        "4": {"type": "ending", "text": "你在石阶上刻下一道细线，船工递给你两根备用灯芯。", "rewards": {"109": 2}},
+        "5": {"type": "ending", "text": "船工把图钉在渡口的木牌上，又把剩下的颜料送给了你。", "rewards": {"102": 3}}
+      }
+    },
+    "7": {
+      "title": "迟来的零件",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站入口与港口木匠议价，成交后取得码头补给包。",
+          "signal": "bargain.complete", "id": 81, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "dialogue", "speaker": "木匠", "text": "包里还有一对小铜环。升降梯的摇铃坏了，有人要去送件吗？",
+          "choices": {
+            "1": {"text": "我带过去。", "next": 3},
+            "2": {"text": "我把尺寸记下来，另请人送去。", "next": 4}
+          }
+        },
+        "3": {
+          "type": "delivery", "text": "到观测站升降梯旁，交付两件物品 102。",
+          "regionId": 71, "cost": {"102": 2}, "next": 5
+        },
+        "4": {"type": "ending", "text": "你画好草图，学徒按图挑了两只合适的环。", "rewards": {"101": 1}},
+        "5": {"type": "ending", "text": "你把铜环交给修理工。船刚靠岸，摇铃就响了。", "rewards": {"109": 3}}
+      }
+    },
+    "8": {
+      "title": "两盏灯的距离",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective",
+          "text": "用两名角色分别点亮熔芯与凝霜灯台。小队进入「雾桥增援」，在首次脉冲后 1 至 5 秒内换人施放另一属性，触发连锁并获胜。",
+          "signal": "field.chain", "id": 3, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "桥面上擦出了火星，冰雾旋即落下。在两盏灯照亮的狭窄通道里，运货车平稳驶过。",
+          "rewards": {"102": 2, "109": 1}
+        }
+      }
+    },
+    "9": {
+      "title": "沿线听潮",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在货场换上支线，记下栈桥站的潮位。",
+          "signal": "transit.arrive", "id": 814, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "把记录带到远堤。若已经抵达，可核对行车记录。",
+          "signal": "transit.arrive", "id": 815, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "两站相差一刻钟。下一班车出发前，堤上的灯就会亮起来。",
+          "rewards": {"109": 1, "101": 2}
+        }
+      }
+    },
+    "10": {
+      "title": "风穿过四座灯塔",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "组队通关风暴阵列，全员参与并完成三次对位。",
+          "signal": "raid.perfect", "id": 5, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "风声一停，灯塔的玻璃窗上映出了同一艘归船。",
+          "rewards": {"103": 2}
+        }
+      }
+    },
+    "11": {
+      "title": "归港钟的最后一响",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "dialogue", "speaker": "巡堤工",
+          "text": "铸钟师听不见我喊停。你看那把锤，落下前总要停一停。要我去叫帮手吗？",
+          "choices": {
+            "1": {"text": "我看得清锤子的方向，让我一个人去。", "next": 2},
+            "2": {"text": "一起去。有人看锤，有人护着炉子。", "next": 3}
+          }
+        },
+        "2": {
+          "type": "objective", "text": "在回合战斗「返潮的铸钟场」击败铸钟师。",
+          "signal": "combat.win", "id": 71, "target": 1, "next": 4
+        },
+        "3": {
+          "type": "objective", "text": "在副本「合围铸钟场」击败铸钟师。可组队或单人挑战。",
+          "signal": "dungeon.clear", "id": 71, "target": 1, "next": 4
+        },
+        "4": {
+          "type": "interlude", "text": "冷却的铜水", "cutsceneId": 711,
+          "lines": [
+            {"speaker": "铸钟师", "text": "我以为再敲一次，裂缝就能合上。"},
+            {"speaker": "巡堤工", "text": "你听，船上有人在回你。那边听得见。"}
+          ],
+          "minSeconds": 0, "next": 5
+        },
+        "5": {
+          "type": "ending", "text": "你把裂开的铜片装进新钟。第一声钟响时，堤外的船一齐亮了灯。",
+          "rewards": {"109": 3}
+        }
+      }
+    },
+    "12": {
+      "title": "冰灯照见的航道",
+      "requires": [11],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "在潮汐观测站转动引水轮，再用冰灯工坊点亮一艘棱镜小舟。",
+          "signal": "sculpture.build", "id": 961, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "在观测站按近岸到远帆的顺序发出归航信号。",
+          "signal": "fireworks.launch", "id": 951, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "回港的小船靠在冰灯旁。天快亮时，船主把最后一盏灯留给了下一班值守。",
+          "rewards": {"103": 2, "110": 1}
+        }
+      }
+    },
+    "13": {
+      "title": "换班前的最后一课",
+      "requires": [12],
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective", "text": "通过正式航标训练「近岸识向」，学会辨认近岸的三处灯位。",
+          "signal": "beacons.pass", "id": 971, "target": 1, "retroactive": true, "next": 2
+        },
+        "2": {
+          "type": "objective", "text": "通过正式航标训练「岬角巡望」，接替守塔员值夜。",
+          "signal": "beacons.pass", "id": 972, "target": 1, "retroactive": true, "next": 3
+        },
+        "3": {
+          "type": "ending", "text": "天还没亮，守塔员已经睡着了。你合上记录簿，独自守完了这一班。",
+          "rewards": {"104": 1}
+        }
+      }
+    }
+  },
+  "navigation": {
+    "startMinute": 360,
+    "secondsPerMinute": 2,
+    "maxAdvanceMinutes": 2880,
+    "allowPause": true,
+    "sunrise": 360,
+    "sunset": 1080
+  },
+  "seasons": {
+    "1": {
+      "title": "灯港值勤簿",
+      "startsAt": 1,
+      "endsAt": 4102444800,
+      "scoreLimit": 100,
+      "weeklyCap": 60,
+      "tasks": {
+        "1": {"title": "报到", "signal": "daily.claim", "id": 1, "target": 1, "reset": "daily", "points": 10},
+        "2": {"title": "添置灯芯", "signal": "shop.buy", "id": 11, "target": 2, "reset": "daily", "points": 10},
+        "3": {"title": "晨间演练", "signal": "combat.win", "id": 1, "target": 2, "reset": "weekly", "points": 25},
+        "4": {"title": "首轮巡检", "signal": "dungeon.clear", "id": 1, "target": 1, "reset": "never", "points": 30},
+        "5": {"title": "巡堤备料", "signal": "exchange.buy", "id": 911, "target": 2, "reset": "daily", "points": 5}
+      },
+      "tiers": {
+        "1": {"points": 10, "plans": {"1": {"101": 2}, "2": {"102": 1}}},
+        "2": {"points": 30, "plans": {"1": {"103": 2}, "2": {"104": 1}}},
+        "3": {"points": 60, "plans": {"1": {"105": 2}, "2": {"108": 2}}},
+        "4": {"points": 100, "plans": {"1": {"109": 2}, "2": {"110": 2}}}
+      },
+      "milestones": {
+        "1": {"points": 10, "rewards": {"101": 1}},
+        "2": {"points": 20, "rewards": {"102": 1}}
+      }
+    }
+  },
+  "housing": {
+    "sceneId": 301,
+    "gridSize": 12,
+    "workstations": 2,
+    "coinItemId": 810,
+    "coinLimit": 60,
+    "intervalSeconds": 30,
+    "furniture": {
+      "801": {"name": "漂木凳", "seconds": 5, "cost": {"42": 1}, "comfort": 2, "coins": 1},
+      "802": {"name": "潮汐灯", "seconds": 10, "cost": {"42": 2}, "comfort": 5, "coins": 2}
+    },
+    "levels": {
+      "1": {"comfort": 2, "rewards": {"42": 1}},
+      "2": {"comfort": 7, "rewards": {"42": 2}}
+    }
+  },
+  "equipment": {
+    "capacity": 48,
+    "types": {
+      "501": {"slot": 1, "costs": [{"101": 2}, {"101": 4, "103": 1}], "salvage": {"102": 1}},
+      "502": {"slot": 1, "salvage": {"102": 2}},
+      "503": {"slot": 2},
+      "601": {"slot": 3, "costs": [{"101": 2}, {"101": 4}], "salvage": {"102": 2}},
+      "602": {"slot": 4, "costs": [{"101": 1}], "salvage": {"102": 1}}
+    }
+  },
+  "gear": {
+    "types": {
+      "501": {
+        "kind": "weapon",
+        "promotions": [{"level": 2, "cost": {"101": 1}}, {"level": 3, "cost": {"101": 2}}],
+        "refinements": [{"copies": 1, "cost": {"101": 1}}, {"copies": 2, "cost": {"101": 2}}]
+      },
+      "601": {
+        "kind": "artifact",
+        "setId": 41,
+        "properties": [81, 82, 83],
+        "promotions": [{"level": 2, "cost": {"101": 1}}]
+      },
+      "602": {"kind": "artifact", "setId": 41, "properties": [81, 82, 84]}
+    }
+  },
+  "tower": {
+    "title": "雾钟塔",
+    "startsAt": 0,
+    "endsAt": 4102444800,
+    "cycleSeconds": 604800,
+    "buffs": {
+      "1": {"title": "裂帆", "effect": "reduceHp", "percent": 25},
+      "2": {"title": "消音罩", "effect": "reduceAttack", "percent": 40},
+      "3": {"title": "轻型绞盘", "effect": "reduceHp", "percent": 35}
+    },
+    "floors": {
+      "1": {
+        "title": "校钟室",
+        "levels": [
+          {"encounterId": 1, "parTurns": 1, "minHpPercent": 95, "buffIds": [1, 2]},
+          {"encounterId": 2, "parTurns": 8, "minHpPercent": 50, "buffIds": [2, 3]}
+        ],
+        "requiredStars": 4,
+        "starRewards": {"110": 1},
+        "repeatRewards": {"101": 2}
+      },
+      "2": {
+        "title": "逆风平台",
+        "levels": [
+          {"encounterId": 2, "parTurns": 6, "minHpPercent": 70, "buffIds": [1, 2]},
+          {"encounterId": 2, "parTurns": 5, "minHpPercent": 65, "buffIds": [2, 3]}
+        ],
+        "requiredStars": 5,
+        "starRewards": {"109": 2},
+        "repeatRewards": {"101": 3}
+      }
+    }
+  },
+  "investigation": {
+    "chapters": {
+      "1": {
+        "title": "今日委托 · 备齐物资",
+        "reset": "daily",
+        "goals": {
+          "101": {"title": "向值班员报到", "signal": "daily.claim", "id": 1, "target": 1, "rewards": {"101": 1}},
+          "102": {"title": "报到后购入两份零件", "requires": [101], "signal": "shop.buy", "id": 11, "target": 2, "rewards": {"102": 1}}
+        },
+        "rewards": {"103": 1}
+      },
+      "2": {
+        "title": "航道调查 · 灯下的足迹",
+        "reset": "never",
+        "goals": {
+          "201": {"title": "收好航标试灯的回执", "signal": "story.claim", "id": 1, "target": 1, "rewards": {"104": 1}},
+          "202": {
+            "title": "近岸路线复查练习场，外海路线复查风车哨站",
+            "requires": [201], "target": 1, "rewards": {"105": 1},
+            "branch": {
+              "storyId": 1, "stageId": 3,
+              "choices": {"1": {"signal": "combat.win", "id": 1}, "2": {"signal": "combat.win", "id": 2}}
+            }
+          },
+          "203": {"title": "登上雾钟塔第一层", "requires": [202], "signal": "tower.clear", "id": 1, "target": 1, "rewards": {"108": 1}},
+          "204": {"title": "完成灯塔巡检", "requires": [202], "signal": "dungeon.clear", "id": 1, "target": 1, "rewards": {"109": 1}}
+        },
+        "rewards": {"110": 2}
+      }
+    },
+    "monsters": {
+      "1": {"encounterId": 1, "wave": 1, "slot": 1, "sceneId": 1, "entityId": 11},
+      "2": {"encounterId": 2, "wave": 2, "slot": 1, "sceneId": 1, "entityId": 11}
+    }
+  },
+  "onboarding": {
+    "starters": {
+      "7": {"name": "测潮员", "items": {"101": 4}},
+      "8": {"name": "修缮师", "items": {"102": 2}}
+    },
+    "tutorials": {
+      "1": {"title": "第一支队伍", "text": "初始角色已加入一队。获得新角色后，可以在队伍中更换出战成员。"},
+      "2": {"title": "观测站的补给", "text": "领取每日补给后，可以在商店兑换材料，再到工坊合成。"}
+    }
+  },
+  "supplies": {
+    "dailyLimit": 8,
+    "recipes": {
+      "1": {"name": "烘烤潮麦饼", "cost": {"101": 1}, "itemId": 106, "mastery": 2, "maxBatch": 5},
+      "2": {"name": "炖煮灯塔汤", "cost": {"101": 1, "102": 1}, "itemId": 107, "mastery": 3, "maxBatch": 4, "requiresRecipe": 1}
+    },
+    "meals": {
+      "106": {"name": "潮麦饼", "items": {"103": 1}, "cooldownSeconds": 3},
+      "107": {"name": "灯塔汤", "items": {"108": 1}, "cooldownSeconds": 6}
+    }
+  },
+  "field": {
+    "1": {
+      "name": "岸边演练",
+      "sceneId": 1, "anchor": [0,0,0], "enterRange": 8, "radius": 3, "durationSeconds": 90, "cooldownSeconds": 10,
+      "obstacles": [{"min": [-2,0,-1], "max": [-2,0,1]}],
+      "enemies": [
+        {"entityId": 111, "name": "演练木偶", "position": [2,0,0], "hp": 32, "attack": 6, "reach": 1,
+         "attackEvery": 4, "moveEvery": 3, "windup": 3}
+      ],
+      "rewards": {"101": 1}, "firstRewards": {"102": 2}
+    },
+    "2": {
+      "name": "堤坝抢修",
+      "sceneId": 1, "anchor": [4,0,0], "enterRange": 4, "radius": 5,
+      "durationSeconds": 120, "cooldownSeconds": 30,
+      "obstacles": [
+        {"min": [-3,0,-1], "max": [-1,0,-1]}, {"min": [1,0,1], "max": [3,0,1]},
+        {"min": [-3,0,3], "max": [-3,0,4]}
+      ],
+      "enemies": [
+        {"entityId": 121, "name": "滚轴", "position": [-3,0,-3], "hp": 70, "attack": 14, "reach": 1,
+         "attackEvery": 3, "moveEvery": 1, "windup": 2},
+        {"entityId": 122, "name": "测距仪", "position": [4,0,2], "hp": 52, "attack": 10, "reach": 4,
+         "attackEvery": 2, "moveEvery": 2, "windup": 2}
+      ],
+      "rewards": {"101": 3, "102": 2}, "firstRewards": {"109": 1}
+    },
+    "3": {
+      "name": "雾桥增援", "sceneId": 1, "anchor": [0,0,0], "enterRange": 6, "radius": 5,
+      "durationSeconds": 120, "cooldownSeconds": 10,
+      "obstacles": [{"min": [3,0,3], "max": [4,0,4]}],
+      "enemies": [
+        {"entityId": 131, "name": "木轮左卫", "position": [2,0,1], "hp": 68, "attack": 7, "reach": 3,
+         "attackEvery": 5, "moveEvery": 2, "windup": 5},
+        {"entityId": 132, "name": "木轮右卫", "position": [-2,0,1], "hp": 68, "attack": 7, "reach": 3,
+         "attackEvery": 5, "moveEvery": 2, "windup": 5},
+        {"entityId": 133, "name": "摆锤", "position": [0,0,-2], "hp": 72, "attack": 9, "reach": 3,
+         "attackEvery": 4, "moveEvery": 2, "windup": 4}
+      ],
+      "rewards": {"101": 3}, "firstRewards": {"109": 2}
+    }
+  },
+  "challenge": {
+    "scheduleId": 1,
+    "title": "风前接力",
+    "difficulties": {
+      "1": {
+        "title": "灯塔轮值",
+        "rounds": [{"encounterId": 1}, {"encounterId": 2}],
+        "maxRetries": 3,
+        "firstRewards": {"110": 2}
+      },
+      "2": {
+        "title": "风车巡检",
+        "rounds": [{"encounterId": 2}, {"encounterId": 1}, {"encounterId": 2}],
+        "maxRetries": 1,
+        "firstRewards": {"108": 2, "110": 3}
+      }
+    }
+  },
+  "civic": {
+    "1": {
+      "name": "观测站修缮",
+      "itemId": 101,
+      "stages": {
+        "1": {"amount": 2, "exp": 10, "rewards": {"102": 1}},
+        "2": {"amount": 3, "exp": 15, "rewards": {"103": 2}},
+        "3": {"amount": 4, "exp": 25, "requiresQuest": 1, "rewards": {"105": 1}}
+      },
+      "levels": {
+        "1": {"threshold": 10, "rewards": {"109": 1}},
+        "2": {"threshold": 30, "rewards": {"110": 2}},
+        "3": {"threshold": 65, "rewards": {"108": 2}}
+      },
+      "quests": {
+        "1": {"exp": 10, "rewards": {"104": 1}},
+        "2": {"exp": 10, "rewards": {"102": 2}}
+      },
+      "explore": {
+        "1": {"percent": 50, "exp": 5, "rewards": {"103": 1}},
+        "2": {"percent": 100, "exp": 10, "rewards": {"104": 1}}
+      }
+    },
+    "2": {
+      "name": "瞭望台扩建",
+      "itemId": 102,
+      "stages": {
+        "1": {"amount": 2, "exp": 10, "rewards": {"109": 2}},
+        "2": {"amount": 4, "exp": 15, "rewards": {"110": 1}}
+      },
+      "levels": {
+        "1": {"threshold": 15, "rewards": {"108": 1}}
+      },
+      "explore": {
+        "1": {"percent": 100, "exp": 5, "rewards": {"105": 1}}
+      }
+    }
+  },
+  "scenarios": {
+    "4": {
+      "sceneId": 1,
+      "story": {
+        "title": "雨声校准",
+        "start": 1,
+        "stages": {
+          "1": {
+            "type": "objective", "text": "在潮汐观测站找到守塔员，领取检修钥匙。",
+            "signal": "scene.interact", "id": 31, "target": 1, "next": 2
+          },
+          "2": {
+            "type": "objective", "text": "打开检修台，把钟摆校准到雨滴落下的节拍。",
+            "signal": "scene.interact", "id": 32, "target": 1, "next": 3
+          },
+          "3": {
+            "type": "interlude", "text": "玻璃罩里的声音", "cutsceneId": 410,
+            "lines": [
+              {"speaker": "守塔员", "text": "我在这里值了三十年夜班，还是头一回听到这口钟慢下来。"},
+              {"speaker": "记录员", "text": "钟一直很准。是雨点落在裂开的玻璃上，多敲了一拍。"},
+              {"speaker": "守塔员", "text": "那就把裂缝也记进巡检簿。下次下雨，咱们一起换块玻璃。"}
+            ],
+            "minSeconds": 0, "next": 4
+          },
+          "4": {"type": "ending", "text": "你把新一页巡检记录夹进了航海日志。", "rewards": {"103": 2}}
+        }
+      },
+      "actors": {
+        "31": {
+          "stageId": 1,
+          "entity": {
+            "name": "守塔员", "kind": "npc", "position": [0,0,1], "range": 3,
+            "states": ["waiting", "ready"], "initialState": "waiting", "once": true,
+            "onInteract": [
+              {"op": "state", "entityId": 31, "state": "ready"},
+              {"op": "flag", "flagId": 4101}
+            ]
+          }
+        },
+        "32": {
+          "stageId": 2,
+          "entity": {
+            "name": "检修台", "kind": "switch", "position": [2,0,1], "range": 3,
+            "states": ["idle", "calibrated"], "initialState": "idle", "once": true,
+            "requiresFlags": [4101],
+            "onInteract": [
+              {"op": "state", "entityId": 32, "state": "calibrated"},
+              {"op": "flag", "flagId": 4102}
+            ]
+          }
+        }
+      }
+    }
+  },
+  "facilities": {
+    "chairs": {
+      "61": {"sceneId": 1, "name": "望潮长凳", "position": [0, 0, 0], "direction": 90, "range": 2}
+    },
+    "trees": {
+      "71": {"sceneId": 1, "name": "风岸榆", "position": [0, 0, 2], "range": 3, "cooldownSeconds": 30, "rewards": {"42": 2}}
+    },
+    "wood": {
+      "42": {"name": "榆木", "cost": {"101": 2}, "dailyLimit": 5}
+    },
+    "vehicles": {
+      "81": {
+        "sceneId": 1, "name": "巡堤轨车", "cooldownSeconds": 3,
+        "stations": [
+          {"name": "观测站", "position": [0, 0, 0]},
+          {"name": "货场", "position": [4, 0, 0]},
+          {"name": "升降梯", "position": [7, 0, 0]}
+        ]
+      },
+      "82": {
+        "sceneId": 1, "name": "栈桥支线", "cooldownSeconds": 3,
+        "stations": [
+          {"name": "货场", "position": [4, 0, 0]},
+          {"name": "栈桥", "position": [4, 0, 4]},
+          {"name": "远堤", "position": [4, 0, 8]}
+        ]
+      }
+    }
+  },
+  "residents": {
+    "storeLimit": 30,
+    "daily": {
+      "901": {"avatarId": 7, "name": "今天海面平静吗", "reply": "刚才看见一群小鱼追着浪花进了港。", "exp": 4}
+    },
+    "events": {
+      "91": {
+        "name": "长凳上的风向图",
+        "avatarId": 7, "furnitureId": 801, "seconds": 900,
+        "choices": {
+          "911": {"name": "一起画航线", "reply": "下一次退潮，我们沿着这条线去看看。", "cost": {"101": 1}, "exp": 6, "rewards": {"102": 2}},
+          "912": {"name": "修好凳边的木牌", "reply": "从码头过来的人不会再走错路了。", "cost": {"42": 1}, "exp": 6, "rewards": {"101": 3}}
+        }
+      },
+      "92": {
+        "name": "灯下的归港信号",
+        "avatarId": 7, "furnitureId": 802, "seconds": 900, "requiresEvent": 91, "minFriendship": 2,
+        "choices": {
+          "921": {"name": "用灯光指路", "reply": "船上的人看到了，正挥手向我们致意。", "cost": {"102": 1}, "exp": 8, "rewards": {"104": 1}}
+        }
+      }
+    }
+  },
+  "hazards": {
+    "water": {
+      "51": {
+        "sceneId": 1, "name": "回流浅滩",
+        "min": [-1, 0, -4], "max": [1, 0, -2],
+        "seconds": 8, "revive": [0, 0, -1], "reviveSeconds": 3
+      }
+    },
+    "jumps": {
+      "61": {"sceneId": 1, "entityId": 13}
+    },
+    "triggers": {
+      "intake": {"sceneId": 1, "entityId": 11}
+    }
+  },
+  "trials": {
+    "301": {
+      "activityId": 31, "pointId": 1, "name": "守桥练习", "avatarId": 951, "avatarName": "桥头守卫", "level": 2,
+      "encounterId": 1, "turnLimit": 3, "seconds": 180, "dailyLimit": 5,
+      "skills": ["basic", "guard"], "requiredSkill": "guard", "rewards": {"101": 2, "110": 1}
+    },
+    "302": {
+      "activityId": 31, "pointId": 2, "name": "风轮接战", "avatarId": 952, "avatarName": "巡灯人", "level": 4,
+      "requiresTrial": 301, "encounterId": 2, "turnLimit": 6, "seconds": 240, "dailyLimit": 5,
+      "skills": ["basic", "flare", "mend"], "requiredSkill": "flare", "rewards": {"103": 1, "110": 2}
+    }
+  },
+  "objectives": {
+    "3": [
+      {
+        "title": "码头补给",
+        "goals": {
+          "301": {"text": "购买两份商品 12", "type": 1, "signal": "shop.buy", "id": 12, "target": 2},
+          "302": {"text": "制作一份配方 22", "type": 2, "signal": "craft", "id": 22, "target": 1}
+        }
+      },
+      {
+        "title": "检验器械",
+        "goals": {
+          "303": {"text": "完成一次岸边演练", "type": 3, "signal": "field.clear", "id": 1, "target": 1},
+          "304": {"text": "通过晨雾练习场", "type": 4, "signal": "combat.win", "id": 1, "target": 1}
+        }
+      }
+    ]
+  },
+  "devices": {
+    "601": {
+      "sceneId": 1, "kind": "lamp", "name": "引航提灯", "position": [-1, 0, 1], "range": 2,
+      "seconds": 600, "cooldownSeconds": 2, "cost": {"101": 1}
+    },
+    "602": {
+      "sceneId": 1, "kind": "barrier", "name": "检修路障", "position": [-4, 0, 0], "range": 4,
+      "seconds": 180, "cooldownSeconds": 2, "cost": {"101": 1}, "requiresFlag": 101, "extents": [1, 1, 1]
+    },
+    "603": {
+      "sceneId": 1, "kind": "platform", "name": "夜航浮台", "position": [0, 0, 3], "range": 3,
+      "seconds": 600, "cooldownSeconds": 3, "cost": {"101": 1}, "requiresLamp": 601,
+      "route": [[-3, 0, 3], [-6, 0, 3]]
+    }
+  },
+  "bargains": {
+    "81": {
+      "name": "码头补给包", "merchant": "港口木匠",
+      "sceneId": 1, "position": [2, 0, 2], "range": 3,
+      "currencyId": 101, "ask": 7, "reserve": 4, "items": {"42": 3, "102": 2},
+      "attempts": 3, "seconds": 120, "cooldownSeconds": 15, "version": 1
+    },
+    "82": {
+      "name": "潮表修理包", "merchant": "西堤钟表匠",
+      "sceneId": 1, "position": [-6, 0, 0], "range": 4,
+      "requiresBargain": 81, "requiresFlag": 101,
+      "currencyId": 102, "ask": 4, "reserve": 2, "items": {"103": 1, "109": 2},
+      "attempts": 2, "seconds": 90, "cooldownSeconds": 20, "version": 1
+    }
+  },
+  "journal": {
+    "entries": {
+      "401": {
+        "typeId": 1, "title": "引水轮的刻度", "tutorialId": 1,
+        "sceneId": 1, "entityId": 11,
+        "text": "轮缘三道刻痕旁写着「先守，再攻两次」。读完观测站的补给教程，去守桥练习试试这串口令。"
+      },
+      "402": {
+        "typeId": 2, "title": "桥头的口令", "tutorialId": 2,
+        "requiresEntry": 401, "trialId": 301,
+        "text": "桥头守卫把口令交给了值班员。回去完成《航标试灯》，用自己的队伍到晨雾练习场校准灯光。"
+      },
+      "403": {
+        "typeId": 3, "title": "雾中的回信", "tutorialId": 2,
+        "requiresEntry": 402, "storyId": 1, "encounterId": 1,
+        "text": "观测站收到了海上的回信。纸上画着引水轮、石桥和一盏照亮归途的小灯。"
+      }
+    },
+    "rewards": {
+      "1": {"entryId": 401, "items": {"101": 2}},
+      "2": {"entryId": 403, "items": {"102": 1, "109": 1}}
+    },
+    "options": {
+      "9001": {"kind": "trialHints", "default": true},
+      "9002": {"kind": "hideRead", "default": false}
+    }
+  },
+  "resonance": {
+    "91": {"name": "熔芯灯台", "school": "ember", "sceneId": 1, "position": [0,0,-2], "range": 3},
+    "92": {"name": "凝霜灯台", "school": "frost", "sceneId": 1, "position": [2,0,-1], "range": 3},
+    "93": {"name": "岩心灯台", "school": "stone", "sceneId": 1, "position": [-2,0,-1], "range": 3}
+  },
+  "estates": {
+    "defaultModuleId": 1,
+    "modules": {
+      "1": {
+        "name": "漂木小院", "safe": [0,0,0], "door": [5,0,4],
+        "roomSceneId": 311, "roomSafe": [1,0,1],
+        "note": "窗外的栈桥通往晒网台。把漂木凳放进院里，历史舒适度达到 2 后，就能选用第二座庭院。"
+      },
+      "2": {
+        "name": "晒网台", "safe": [1,0,9], "door": [9,0,3],
+        "roomSceneId": 312, "roomSafe": [2,0,2],
+        "requiresComfort": 2, "requiresVisit": 1,
+        "note": "窗棂上刻着一盏灯和一张长凳。让它们在同一座庭院里相遇，历史舒适度达到 7 就能开辟观星台。"
+      },
+      "3": {
+        "name": "观星台", "safe": [10,0,1], "door": [4,0,8],
+        "roomSceneId": 313, "roomSafe": [3,0,1],
+        "requiresComfort": 7, "requiresVisit": 2,
+        "note": "窗台上摊着一张旧星图。北面三颗星的连线，恰好是从漂木小院到观星台的航线。"
+      }
+    }
+  },
+  "reclamation": {
+    "scheduleId": 91,
+    "offerItems": {"101": 3},
+    "offerCredit": 3,
+    "creditLimit": 30,
+    "dustCost": {"101": 1},
+    "daily": {"offer": 6, "purchase": 4, "dust": 4, "transfer": 8},
+    "threshold": 4,
+    "bonus": {"109": 1},
+    "recipes": {
+      "601": {"name": "铜叶潮扣", "credit": 3, "cost": {"101": 1}, "value": 2},
+      "602": {"name": "岬灯带饰", "credit": 3, "cost": {"101": 1}, "value": 1}
+    }
+  },
+  "transit": {
+    "stations": {
+      "811": {"name": "观测站"},
+      "812": {"name": "货场"},
+      "813": {"name": "升降梯"},
+      "814": {"name": "栈桥"},
+      "815": {"name": "远堤"}
+    },
+    "tracks": {
+      "81": {"layerId": 91, "stations": [811,812,813], "curves": [8101,8102]},
+      "82": {"layerId": 92, "stations": [812,814,815], "curves": [8201,8202]}
+    },
+    "layers": {
+      "91": {"sceneId": 1, "name": "巡堤主线"},
+      "92": {"sceneId": 1, "name": "栈桥支线", "requiresArrival": 812}
+    }
+  },
+  "exchange": {
+    "version": 1,
+    "energy": {"capacity": 6, "initial": 2, "seconds": 300, "pack": 4, "cost": {"101": 2}},
+    "shops": {
+      "91": {
+        "name": "潮堤集市",
+        "sheets": {
+          "901": {"name": "堤岸补给", "startsAt": 1, "endsAt": 4102444800},
+          "902": {"name": "夜巡备料", "startsAt": 1, "endsAt": 4102444800}
+        }
+      }
+    },
+    "goods": {
+      "911": {"shopType": 91, "sheetId": 901, "name": "巡堤木料", "energy": 1, "cost": {"101": 1}, "items": {"109": 1}, "dailyLimit": 3, "stock": 60},
+      "912": {"shopType": 91, "sheetId": 902, "name": "换班餐盒", "energy": 2, "cost": {"109": 1}, "items": {"106": 2}, "dailyLimit": 2, "stock": 30}
+    },
+    "returning": {"missionId": 91, "idleSeconds": 259200, "duration": 86400, "target": 2, "items": {"110": 1}}
+  },
+  "draws": {
+    "dailyLimit": 3,
+    "schedules": {
+      "931": {
+        "type": 93,
+        "name": "潮堤手印册",
+        "startsAt": 1,
+        "endsAt": 4102444800,
+        "dailyLimit": 3,
+        "guarantee": 3,
+        "discover": {"109": 2},
+        "duplicate": {"109": 1},
+        "cards": {
+          "9301": {"name": "回声浮标", "weight": 1},
+          "9302": {"name": "晚灯小艇", "weight": 2},
+          "9303": {"name": "星砂脚印", "weight": 3}
+        }
+      }
+    }
+  },
+  "fireworks": {
+    "schemes": {
+      "951": {
+        "name": "潮堤归航信号",
+        "version": 1,
+        "sceneId": 1,
+        "position": [-2, 0, 0],
+        "range": 4,
+        "requiresFlag": 101,
+        "cost": {"101": 1},
+        "maxRepeat": 2,
+        "intervals": [1, 2, 3],
+        "dailyLimit": 3,
+        "cooldownSeconds": 15,
+        "slots": [
+          {"effectId": 9511, "name": "近岸闪光", "colors": [1, 2], "heights": [1, 2], "sizes": [1, 2]},
+          {"effectId": 9512, "name": "远帆回音", "colors": [3, 2], "heights": [3, 2], "sizes": [1, 2]}
+        ]
+      }
+    }
+  },
+  "sculpture": {
+    "version": 1,
+    "dailyLimit": 6,
+    "cooldownSeconds": 3,
+    "models": {
+      "961": {"name": "棱镜小舟", "type": 96, "sceneId": 1, "requiresFlag": 101, "icons": [1, 2], "cost": {"101": 1}},
+      "962": {"name": "回湾月台", "type": 96, "sceneId": 1, "requiresFlag": 101, "requiresBuild": 961, "icons": [2, 3], "cost": {"101": 2}}
+    },
+    "sites": {
+      "9611": {"name": "东侧灯座", "sceneId": 1, "layerId": 91, "position": [2, 0, -1], "range": 3},
+      "9612": {"name": "西侧灯座", "sceneId": 1, "layerId": 91, "position": [-2, 0, 1], "range": 4}
+    }
+  },
+  "gallery": {
+    "slotCount": 3,
+    "templates": {
+      "981": {"name": "沿岸木廊", "sceneId": 9811},
+      "982": {"name": "灯匠阁楼", "sceneId": 9812},
+      "983": {"name": "船坞天台", "sceneId": 9813}
+    },
+    "pieces": {
+      "9801": {"name": "灰蓝围裙", "slot": 1},
+      "9802": {"name": "铜扣短披", "slot": 2},
+      "9803": {"name": "浮标背带", "slot": 1, "card": {"scheduleId": 931, "itemId": 9301}},
+      "9804": {"name": "小艇袖章", "slot": 3, "card": {"scheduleId": 931, "itemId": 9302}},
+      "9805": {"name": "潮纹帽", "slot": 4, "card": {"scheduleId": 931, "itemId": 9303}},
+      "9806": {"name": "帆布帽", "slot": 4}
+    }
+  },
+  "beacons": {
+    "scheduleId": 97,
+    "dailyLimit": 6,
+    "courses": {
+      "971": {
+        "name": "近岸识向",
+        "version": 1,
+        "window": 3,
+        "passHits": 2,
+        "points": [
+          {"offset": 2, "direction": "north"},
+          {"offset": 7, "direction": "west"},
+          {"offset": 13, "direction": "east"}
+        ],
+        "rewards": {"109": 1}
+      },
+      "972": {
+        "name": "岬角巡望",
+        "version": 1,
+        "requiresCourse": 971,
+        "window": 2,
+        "passHits": 3,
+        "points": [
+          {"offset": 3, "direction": "west"},
+          {"offset": 8, "direction": "south"},
+          {"offset": 12, "direction": "north"},
+          {"offset": 19, "direction": "east"}
+        ],
+        "rewards": {"110": 1}
+      }
+    }
+  }
+}

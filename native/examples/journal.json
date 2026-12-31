@@ -1,0 +1,29 @@
+{
+  "journal": {
+    "entries": {
+      "401": {
+        "typeId": 1, "title": "引水轮的刻度", "tutorialId": 1,
+        "sceneId": 1, "entityId": 11,
+        "text": "轮缘三道刻痕旁写着「先守，再攻两次」。读完观测站的补给教程，去守桥练习试试这串口令。"
+      },
+      "402": {
+        "typeId": 2, "title": "桥头的口令", "tutorialId": 2,
+        "requiresEntry": 401, "trialId": 301,
+        "text": "桥头守卫把口令交给了值班员。回去完成《航标试灯》，用自己的队伍到晨雾练习场校准灯光。"
+      },
+      "403": {
+        "typeId": 3, "title": "雾中的回信", "tutorialId": 2,
+        "requiresEntry": 402, "storyId": 1, "encounterId": 1,
+        "text": "观测站收到了海上的回信。纸上画着引水轮、石桥和一盏照亮归途的小灯。"
+      }
+    },
+    "rewards": {
+      "1": {"entryId": 401, "items": {"101": 2}},
+      "2": {"entryId": 403, "items": {"102": 1, "109": 1}}
+    },
+    "options": {
+      "9001": {"kind": "trialHints", "default": true},
+      "9002": {"kind": "hideRead", "default": false}
+    }
+  }
+}

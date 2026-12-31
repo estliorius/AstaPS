@@ -1,0 +1,37 @@
+{
+  "investigation": {
+    "chapters": {
+      "1": {
+        "title": "今日委托 · 备齐物资",
+        "reset": "daily",
+        "goals": {
+          "101": {"title": "向值班员报到", "signal": "daily.claim", "id": 1, "target": 1, "rewards": {"101": 1}},
+          "102": {"title": "报到后购入两份零件", "requires": [101], "signal": "shop.buy", "id": 11, "target": 2, "rewards": {"102": 1}}
+        },
+        "rewards": {"103": 1}
+      },
+      "2": {
+        "title": "航道调查 · 灯下的足迹",
+        "reset": "never",
+        "goals": {
+          "201": {"title": "收好航标试灯的回执", "signal": "story.claim", "id": 1, "target": 1, "rewards": {"104": 1}},
+          "202": {
+            "title": "近岸路线复查练习场，外海路线复查风车哨站",
+            "requires": [201], "target": 1, "rewards": {"105": 1},
+            "branch": {
+              "storyId": 1, "stageId": 3,
+              "choices": {"1": {"signal": "combat.win", "id": 1}, "2": {"signal": "combat.win", "id": 2}}
+            }
+          },
+          "203": {"title": "登上雾钟塔第一层", "requires": [202], "signal": "tower.clear", "id": 1, "target": 1, "rewards": {"108": 1}},
+          "204": {"title": "完成灯塔巡检", "requires": [202], "signal": "dungeon.clear", "id": 1, "target": 1, "rewards": {"109": 1}}
+        },
+        "rewards": {"110": 2}
+      }
+    },
+    "monsters": {
+      "1": {"encounterId": 1, "wave": 1, "slot": 1, "sceneId": 1, "entityId": 11},
+      "2": {"encounterId": 2, "wave": 2, "slot": 1, "sceneId": 1, "entityId": 11}
+    }
+  }
+}

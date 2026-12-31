@@ -1,0 +1,45 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "debian",
+      "displayName": "Debian 13 · Release with MongoDB export",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/native",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ASTAPS_WARNINGS_AS_ERRORS": "ON",
+        "ASTAPS_MONGO_EXPORT": "ON"
+      }
+    },
+    {
+      "name": "windows",
+      "displayName": "Windows x64 · Static Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
+        "VCPKG_MANIFEST_DIR": "${sourceDir}/native",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/native/cmake/triplets",
+        "VCPKG_TARGET_TRIPLET": "x64-astaps",
+        "VCPKG_HOST_TRIPLET": "x64-astaps"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "debian", "configurePreset": "debian", "jobs": 2 },
+    { "name": "windows", "configurePreset": "windows", "configuration": "Release", "jobs": 3 }
+  ],
+  "testPresets": [
+    {
+      "name": "debian", "configurePreset": "debian",
+      "output": { "outputOnFailure": true }, "execution": { "jobs": 2 }
+    },
+    {
+      "name": "windows", "configurePreset": "windows", "configuration": "Release",
+      "output": { "outputOnFailure": true }, "execution": { "jobs": 2 }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "bargains": {
+    "81": {
+      "name": "码头补给包", "merchant": "港口木匠",
+      "sceneId": 1, "position": [2, 0, 2], "range": 3,
+      "currencyId": 101, "ask": 7, "reserve": 4, "items": {"42": 3, "102": 2},
+      "attempts": 3, "seconds": 120, "cooldownSeconds": 15, "version": 1
+    },
+    "82": {
+      "name": "潮表修理包", "merchant": "西堤钟表匠",
+      "sceneId": 1, "position": [-6, 0, 0], "range": 4,
+      "requiresBargain": 81, "requiresFlag": 101,
+      "currencyId": 102, "ask": 4, "reserve": 2, "items": {"103": 1, "109": 2},
+      "attempts": 2, "seconds": 90, "cooldownSeconds": 20, "version": 1
+    }
+  }
+}

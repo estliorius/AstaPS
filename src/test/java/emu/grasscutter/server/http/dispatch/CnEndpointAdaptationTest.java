@@ -15,10 +15,12 @@ import emu.grasscutter.server.http.objects.LoginTokenRequestJson;
 import emu.grasscutter.server.http.objects.MaPassportJson;
 import emu.grasscutter.utils.JsonUtils;
 import io.javalin.Javalin;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -142,6 +144,9 @@ public final class CnEndpointAdaptationTest {
         Javalin app =
                 Javalin.create(
                         config -> {
+                            // Some CN handlers reply without reading the POST body. Keep the next
+                            // route off a socket Jetty may already be closing.
+                            config.routes.before(ctx -> ctx.header("Connection", "close"));
                             new AuthenticationHandler().applyRoutes(config.routes);
                             new GenericHandler().applyRoutes(config.routes);
                             new AnnouncementsHandler().applyRoutes(config.routes);
@@ -149,10 +154,13 @@ public final class CnEndpointAdaptationTest {
                             new UnhandledRequestRouter().applyRoutes(config.routes);
                         });
         app.start("127.0.0.1", 0);
-        try {
+        try (var client =
+                HttpClient.newBuilder()
+                        .proxy(ProxySelector.of(null))
+                        .version(HttpClient.Version.HTTP_1_1)
+                        .build()) {
             int port = app.port();
             String base = "http://127.0.0.1:" + port;
-            HttpClient client = HttpClient.newHttpClient();
 
             // 1. Agreement & protocol
             JsonObject agree = getJson(client, base + "/hk4e_cn/mdk/agreement/api/getAgreementInfos");
@@ -248,7 +256,8 @@ public final class CnEndpointAdaptationTest {
     }
 
     private static JsonObject getJson(HttpClient client, String url) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).GET().build();
+        HttpRequest req =
+                HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).GET().build();
         HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, resp.statusCode(), "Expected HTTP 200 for GET " + url);
         return JsonParser.parseString(resp.body()).getAsJsonObject();
@@ -257,6 +266,7 @@ public final class CnEndpointAdaptationTest {
     private static JsonObject postJson(HttpClient client, String url, String body) throws Exception {
         HttpRequest req =
                 HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(5))
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(body))
                         .build();

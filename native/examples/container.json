@@ -1,0 +1,19 @@
+{
+  "version": 18,
+  "native": {
+    "database": "astaps.sqlite3",
+    "metrics": false,
+    "playerConsole": true,
+    "allowRegistration": false,
+    "allowPlaintext": true
+  },
+  "server": {
+    "runMode": "HYBRID",
+    "http": {
+      "bindAddress": "0.0.0.0",
+      "bindPort": 8088,
+      "encryption": {"useEncryption": false}
+    },
+    "game": {"bindAddress": "0.0.0.0", "bindPort": 22101}
+  }
+}

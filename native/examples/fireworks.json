@@ -1,0 +1,23 @@
+{
+  "fireworks": {
+    "schemes": {
+      "951": {
+        "name": "潮堤归航信号",
+        "version": 1,
+        "sceneId": 1,
+        "position": [-2, 0, 0],
+        "range": 4,
+        "requiresFlag": 101,
+        "cost": {"101": 1},
+        "maxRepeat": 2,
+        "intervals": [1, 2, 3],
+        "dailyLimit": 3,
+        "cooldownSeconds": 15,
+        "slots": [
+          {"effectId": 9511, "name": "近岸闪光", "colors": [1, 2], "heights": [1, 2], "sizes": [1, 2]},
+          {"effectId": 9512, "name": "远帆回音", "colors": [3, 2], "heights": [3, 2], "sizes": [1, 2]}
+        ]
+      }
+    }
+  }
+}

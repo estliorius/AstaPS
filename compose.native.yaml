@@ -1,0 +1,30 @@
+services:
+  astaps:
+    build:
+      context: .
+      dockerfile: native/Dockerfile
+    image: astaps-native:local
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${ASTAPS_DISPATCH_PORT:-8088}:8088"
+      - "127.0.0.1:${ASTAPS_GAME_PORT:-22101}:22101"
+    volumes:
+      - state:/var/lib/astaps
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "2", "http://127.0.0.1:8088/health/ready"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    stop_grace_period: 30s
+
+volumes:
+  state:

@@ -1,0 +1,21 @@
+{
+  "name": "astaps-native",
+  "version-string": "0.2.0",
+  "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
+  "dependencies": [
+    {
+      "name": "cpp-httplib",
+      "default-features": false,
+      "features": [ "openssl" ]
+    },
+    {
+      "name": "libarchive",
+      "default-features": false
+    },
+    "nlohmann-json",
+    "openssl",
+    "protobuf",
+    "sqlite3",
+    "zlib"
+  ]
+}

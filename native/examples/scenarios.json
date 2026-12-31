@@ -1,0 +1,56 @@
+{
+  "scenarios": {
+    "4": {
+      "sceneId": 1,
+      "story": {
+        "title": "雨声校准",
+        "start": 1,
+        "stages": {
+          "1": {
+            "type": "objective", "text": "在潮汐观测站找到守塔员，领取检修钥匙。",
+            "signal": "scene.interact", "id": 31, "target": 1, "next": 2
+          },
+          "2": {
+            "type": "objective", "text": "打开检修台，把钟摆校准到雨滴落下的节拍。",
+            "signal": "scene.interact", "id": 32, "target": 1, "next": 3
+          },
+          "3": {
+            "type": "interlude", "text": "玻璃罩里的声音", "cutsceneId": 410,
+            "lines": [
+              {"speaker": "守塔员", "text": "我在这里值了三十年夜班，还是头一回听到这口钟慢下来。"},
+              {"speaker": "记录员", "text": "钟一直很准。是雨点落在裂开的玻璃上，多敲了一拍。"},
+              {"speaker": "守塔员", "text": "那就把裂缝也记进巡检簿。下次下雨，咱们一起换块玻璃。"}
+            ],
+            "minSeconds": 0, "next": 4
+          },
+          "4": {"type": "ending", "text": "你把新一页巡检记录夹进了航海日志。", "rewards": {"103": 2}}
+        }
+      },
+      "actors": {
+        "31": {
+          "stageId": 1,
+          "entity": {
+            "name": "守塔员", "kind": "npc", "position": [0,0,1], "range": 3,
+            "states": ["waiting", "ready"], "initialState": "waiting", "once": true,
+            "onInteract": [
+              {"op": "state", "entityId": 31, "state": "ready"},
+              {"op": "flag", "flagId": 4101}
+            ]
+          }
+        },
+        "32": {
+          "stageId": 2,
+          "entity": {
+            "name": "检修台", "kind": "switch", "position": [2,0,1], "range": 3,
+            "states": ["idle", "calibrated"], "initialState": "idle", "once": true,
+            "requiresFlags": [4101],
+            "onInteract": [
+              {"op": "state", "entityId": 32, "state": "calibrated"},
+              {"op": "flag", "flagId": 4102}
+            ]
+          }
+        }
+      }
+    }
+  }
+}
