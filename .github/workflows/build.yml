@@ -112,7 +112,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            git ca-certificates cmake ninja-build pkg-config g++ dpkg-dev python3 openssl \
+            git ca-certificates cmake ninja-build pkg-config g++ dpkg-dev file python3 openssl \
             libarchive-dev libssl-dev libsqlite3-dev libprotobuf-dev nlohmann-json3-dev \
             libcpp-httplib-dev zlib1g-dev libmongoc-dev
 
