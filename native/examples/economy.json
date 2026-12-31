@@ -1,0 +1,14 @@
+{
+  "economy": {
+    "slots": 8,
+    "stackLimit": 100,
+    "mailLimit": 20,
+    "daily": { "42": 6 },
+    "shop": {
+      "1": { "cost": { "42": 3 }, "items": { "43": 1 }, "limit": 2, "refresh": "daily" }
+    },
+    "recipes": {
+      "1": { "cost": { "43": 2 }, "items": { "44": 1 } }
+    }
+  }
+}

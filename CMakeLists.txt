@@ -67,3 +67,62 @@ target_include_directories(astaps_protocol PRIVATE native/src/protocol)
 target_link_libraries(astaps_protocol PUBLIC nlohmann_json::nlohmann_json
     PRIVATE protobuf::libprotobuf ZLIB::ZLIB)
 astaps_test(protocol Threads::Threads)
+
+find_package(OpenSSL 3 REQUIRED)
+find_package(SQLite3 3.37 REQUIRED)
+find_package(LibArchive REQUIRED)
+
+astaps_module(runtime native/src/runtime/runtime.cpp)
+target_link_libraries(astaps_runtime PUBLIC Threads::Threads)
+astaps_test(runtime)
+
+astaps_module(storage native/src/storage/storage.cpp)
+target_link_libraries(astaps_storage PUBLIC nlohmann_json::nlohmann_json
+    PRIVATE SQLite::SQLite3 OpenSSL::Crypto Threads::Threads)
+astaps_test(storage SQLite::SQLite3 Threads::Threads)
+
+astaps_module(configuration
+    native/src/configuration/configuration.cpp
+    native/src/configuration/defaults.cpp
+    native/src/configuration/inspector.cpp
+    native/src/configuration/endpoints.cpp
+    native/src/configuration/resources.cpp)
+target_link_libraries(astaps_configuration PUBLIC nlohmann_json::nlohmann_json
+    PRIVATE OpenSSL::Crypto LibArchive::LibArchive)
+if(WIN32)
+    target_link_libraries(astaps_configuration PRIVATE advapi32 ws2_32)
+endif()
+
+find_package(httplib 0.18 CONFIG QUIET)
+if(TARGET httplib::httplib)
+    set(ASTAPS_HTTP httplib::httplib)
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(HTTP REQUIRED IMPORTED_TARGET cpp-httplib>=0.18.0)
+    set(ASTAPS_HTTP PkgConfig::HTTP)
+endif()
+astaps_module(transport native/src/transport/listener.cpp)
+target_link_libraries(astaps_transport PUBLIC io::xiaohua::runtime ${ASTAPS_HTTP} OpenSSL::SSL)
+astaps_test(transport)
+astaps_test(configuration LibArchive::LibArchive Threads::Threads)
+
+astaps_module(support native/src/support/json.cpp)
+target_link_libraries(astaps_support PUBLIC nlohmann_json::nlohmann_json)
+astaps_test(support)
+astaps_module(settings native/src/server/settings.cpp)
+target_link_libraries(astaps_settings PUBLIC io::xiaohua::configuration io::xiaohua::transport io::xiaohua::support)
+
+astaps_module(economy native/src/domain/economy.cpp)
+target_link_libraries(astaps_economy PUBLIC nlohmann_json::nlohmann_json)
+astaps_module(world native/src/domain/world.cpp)
+target_link_libraries(astaps_world PUBLIC io::xiaohua::economy)
+astaps_module(players native/src/domain/players.cpp)
+target_link_libraries(astaps_players PUBLIC io::xiaohua::storage
+    PRIVATE io::xiaohua::world io::xiaohua::economy)
+astaps_test(economy)
+astaps_test(world)
+astaps_test(players Threads::Threads)
+
+astaps_module(cli native/src/cli/options.cpp)
+target_link_libraries(astaps_cli PUBLIC io::xiaohua::configuration)
+astaps_test(cli)

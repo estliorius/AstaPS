@@ -141,3 +141,19 @@ __pycache__/
 
 # Editable reward configuration, populated beside the server JAR on first launch.
 /rewards/
+
+# Native build trees, local settings, databases and private backups
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/compile_commands.json
+/CMakeUserPresets.json
+/*.sqlite
+/*.sqlite3
+/*.sqlite3-*
+/*.db
+/*.db-*
+/*.pem
+/*.key
+/native-run/
+/native-config.json

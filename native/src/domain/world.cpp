@@ -1,0 +1,331 @@
+#include <io/xiaohua/domain/world.hpp>
+#include <io/xiaohua/domain/economy.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <map>
+#include <set>
+#include <vector>
+
+namespace io::xiaohua::domain::world {
+namespace {
+
+constexpr std::size_t max_goals = 8192;
+constexpr std::size_t max_scenes = 128;
+constexpr std::size_t max_points = 4096;
+constexpr std::size_t max_world_points = 16384;
+constexpr std::size_t max_avatars = 1024;
+constexpr int max_teams = 20;
+constexpr int team_size = 4;
+using Keys = std::initializer_list<std::string_view>;
+
+void fields(const Json& object, Keys allowed) {
+    if (!object.is_object()) throw Error("INVALID_WORLD_RULES");
+    for (const auto& [field, value] : object.items()) {
+        if (std::find(allowed.begin(), allowed.end(), field) == allowed.end())
+            throw Error("UNKNOWN_WORLD_FIELD");
+    }
+}
+
+void arguments(const Json& args, Keys required) {
+    if (!args.is_object() || args.size() != required.size() ||
+        !std::all_of(required.begin(), required.end(), [&](auto key) { return args.contains(key); }))
+        throw Error("INVALID_ARGUMENTS");
+}
+
+const Json& section(const Json& object, std::string_view key) {
+    static const auto empty = Json::object();
+    auto it = object.find(key);
+    if (it == object.end()) return empty;
+    if (!it->is_object()) throw Error("INVALID_WORLD_RULES");
+    return *it;
+}
+
+Json& records(Json& parent, const std::string& key) {
+    if (!parent.is_object()) throw Error("INVALID_WORLD_STATE");
+    if (!parent.contains(key)) parent[key] = Json::object();
+    auto& result = parent.at(key);
+    if (!result.is_object()) throw Error("INVALID_WORLD_STATE");
+    return result;
+}
+
+void validate_rewards(const Json& definition, const Json& rules) {
+    if (!definition.contains("rewards")) return;
+    // Reuse inventory admission, including configured stack and slot limits.
+    Json scratch = {{"inventory", Json::object()}};
+    economy::grant(scratch, section(definition, "rewards"), rules);
+}
+
+std::set<std::string> prerequisites(const Json& definition, std::string_view key, const Json& goals) {
+    std::set<std::string> result;
+    if (!definition.contains(key)) return result;
+    const auto& list = definition.at(key);
+    if (!list.is_array() || list.size() > 16) throw Error("INVALID_PREREQUISITES");
+    for (const auto& value : list) {
+        auto id = std::to_string(positive(value));
+        if (!goals.contains(id) || !result.insert(id).second) throw Error("INVALID_PREREQUISITES");
+    }
+    return result;
+}
+
+void validate_goals(const Json& goals, const Json& rules, const Json* quests = nullptr) {
+    if (goals.size() > max_goals) throw Error("TOO_MANY_GOALS");
+    std::map<std::string, std::vector<std::string>> successors;
+    std::map<std::string, std::size_t> remaining;
+    std::vector<std::string> ready;
+    for (const auto& [id, goal] : goals.items()) {
+        identifier(id);
+        if (quests) {
+            fields(goal, {"target", "requires", "rewards", "requiresQuests"});
+            prerequisites(goal, "requiresQuests", *quests);
+        } else {
+            fields(goal, {"target", "requires", "rewards"});
+        }
+        if (!goal.contains("target")) throw Error("MISSING_TARGET");
+        positive(goal.at("target"));
+        validate_rewards(goal, rules);
+        const auto deps = prerequisites(goal, "requires", goals);
+        for (const auto& dep : deps) successors[dep].push_back(id);
+        remaining[id] = deps.size();
+        if (deps.empty()) ready.push_back(id);
+    }
+    // An iterative topological sort also handles long dependency chains.
+    for (std::size_t i = 0; i < ready.size(); ++i) {
+        for (const auto& child : successors[ready[i]]) {
+            if (--remaining.at(child) == 0) ready.push_back(child);
+        }
+    }
+    if (ready.size() != goals.size()) throw Error("CYCLIC_PREREQUISITES");
+}
+
+void check_completed(const Json& definition, std::string_view key, const Json& records) {
+    if (!definition.contains(key)) return;
+    for (const auto& required : definition.at(key)) {
+        const auto found = records.find(std::to_string(positive(required)));
+        if (found == records.end() || !found->contains("completedAt")) throw Error("PREREQUISITE_NOT_MET");
+    }
+}
+
+// Freeze rewards when earned. Retrying after an inventory failure must not
+// recreate a reward from a later version of the operator's rules.
+void claim(Json& state, Json& entry, const Json& rules, std::int64_t now) {
+    if (entry.contains("claimedAt")) throw Error("REWARD_ALREADY_CLAIMED");
+    if (!entry.contains("pendingRewards")) throw Error("REWARD_NOT_READY");
+    economy::grant(state, entry.at("pendingRewards"), rules);
+    entry.erase("pendingRewards");
+    entry["claimedAt"] = now;
+}
+
+void waypoint(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now) {
+    arguments(args, {"sceneId", "pointId"});
+    const auto scene_id = positive(args.at("sceneId"));
+    const auto point_id = positive(args.at("pointId"));
+    const auto scene_key = std::to_string(scene_id);
+    const auto point_key = std::to_string(point_id);
+    const auto& scenes = section(section(rules, "world"), "scenes");
+    if (!scenes.contains(scene_key)) throw Error("UNKNOWN_SCENE");
+    const auto& points = scenes.at(scene_key).at("points");
+    if (!points.contains(point_key)) throw Error("UNKNOWN_WAYPOINT");
+    const auto& point = points.at(point_key);
+
+    auto& world = records(state, "world");
+    auto& visited = records(world, "scenes");
+    if (!visited.contains(scene_key) && visited.size() >= max_scenes) throw Error("TOO_MANY_SCENES");
+    auto& scene = records(visited, scene_key);
+    auto& unlocked = records(scene, "points");
+    if (action == "waypoint.claim") {
+        if (!unlocked.contains(point_key)) throw Error("WAYPOINT_LOCKED");
+        claim(state, unlocked.at(point_key), rules, now);
+        return;
+    }
+    if (point.value("locked", false)) throw Error("WAYPOINT_LOCKED");
+    check_completed(point, "requiresQuests", section(world, "quests"));
+
+    if (action == "waypoint.teleport") {
+        if (!unlocked.contains(point_key)) throw Error("WAYPOINT_LOCKED");
+        world["location"] = {{"sceneId", scene_id}, {"pointId", point_id}, {"position", point.at("position")}};
+        return;
+    }
+    if (unlocked.contains(point_key)) return;
+    if (unlocked.size() >= max_points) throw Error("TOO_MANY_WAYPOINTS");
+    auto& entry = records(unlocked, point_key);
+    entry["unlockedAt"] = now;
+    // An operator may have retired points since the previous visit.
+    std::size_t count = 0;
+    for (const auto& [id, ignored] : unlocked.items()) count += points.contains(id);
+    scene["exploration"] = {{"unlocked", count}, {"total", points.size()},
+                            {"basisPoints", count * 10000 / points.size()}};
+    const auto& rewards = section(point, "rewards");
+    if (rewards.empty()) return;
+    entry["pendingRewards"] = rewards;
+    try {
+        claim(state, entry, rules, now);
+    } catch (const Error& error) {
+        // As in PlayerProgressManager, inventory pressure must not undo discovery.
+        const std::string_view code = error.what();
+        if (code != "INVENTORY_FULL" && code != "STACK_LIMIT") throw;
+    }
+}
+
+void goal(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now) {
+    const bool quest = action.starts_with("quest.");
+    const bool progress = action.ends_with(".progress");
+    const auto group = quest ? "quests" : "achievements";
+    const auto id_field = quest ? "questId" : "achievementId";
+    if (progress) arguments(args, {id_field, "progress"});
+    else arguments(args, {id_field});
+    const auto key = std::to_string(positive(args.at(id_field)));
+    const auto& goals = section(section(rules, "world"), group);
+    if (!goals.contains(key)) throw Error(quest ? "UNKNOWN_QUEST" : "UNKNOWN_ACHIEVEMENT");
+    const auto& definition = goals.at(key);
+    auto& world = records(state, "world");
+    auto& entries = records(world, group);
+    if (action.ends_with(".claim")) {
+        if (!entries.contains(key) || !entries.at(key).contains("completedAt")) throw Error("REWARD_NOT_READY");
+        claim(state, entries.at(key), rules, now);
+        return;
+    }
+
+    check_completed(definition, "requires", entries);
+    check_completed(definition, "requiresQuests", section(world, "quests"));
+    if (!entries.contains(key)) {
+        if (quest && progress) throw Error("QUEST_NOT_ACCEPTED");
+        if (entries.size() >= max_goals) throw Error("TOO_MANY_GOALS");
+        entries[key] = {{"progress", 0}, {"target", definition.at("target")}, {"startedAt", now}};
+    }
+    if (!progress) return; // Accepting a quest again never resets it.
+    auto& entry = entries.at(key);
+    const auto target = positive(entry.at("target"));
+    const auto current = std::min(positive(args.at("progress")), target);
+    // Absolute counters make duplicates and delayed deliveries harmless.
+    if (entry.contains("completedAt") || current <= number(entry.at("progress"))) return;
+    entry["progress"] = current;
+    if (current == target) {
+        entry["completedAt"] = now;
+        entry["pendingRewards"] = section(definition, "rewards");
+    }
+}
+
+bool contains_avatar(const Json& members, const Json& avatar) {
+    return std::find(members.begin(), members.end(), avatar) != members.end();
+}
+
+void team(Json& state, std::string_view action, const Json& args, std::int64_t now) {
+    auto& world = records(state, "world");
+    auto& avatars = records(world, "avatars");
+    auto& teams = records(world, "teams");
+    if (action == "avatar.grant") {
+        arguments(args, {"avatarId"});
+        const auto avatar = positive(args.at("avatarId"));
+        const auto key = std::to_string(avatar);
+        if (avatars.contains(key)) return;
+        if (avatars.size() >= max_avatars) throw Error("ROSTER_FULL");
+        avatars[key] = {{"obtainedAt", now}};
+        if (avatars.size() == 1) {
+            teams["1"] = {{"avatarIds", Json::array({avatar})}};
+            world["activeTeamId"] = 1;
+            world["activeAvatarId"] = avatar;
+        }
+        return;
+    }
+    if (avatars.empty()) throw Error("EMPTY_ROSTER");
+    if (action == "team.switch") {
+        arguments(args, {"avatarId"});
+        const auto avatar = positive(args.at("avatarId"));
+        const auto key = std::to_string(positive(world.at("activeTeamId")));
+        if (!contains_avatar(teams.at(key).at("avatarIds"), avatar)) throw Error("NOT_IN_ACTIVE_TEAM");
+        world["activeAvatarId"] = avatar;
+        return;
+    }
+
+    if (action == "team.set") arguments(args, {"teamId", "avatarIds"});
+    else if (action == "team.rename") arguments(args, {"teamId", "name"});
+    else arguments(args, {"teamId"});
+    const auto team_id = number(args.at("teamId"), 1, max_teams);
+    const auto key = std::to_string(team_id);
+    if (action == "team.set") {
+        const auto& members = args.at("avatarIds");
+        if (!members.is_array() || members.empty() || members.size() > team_size)
+            throw Error("INVALID_TEAM_SIZE");
+        std::set<std::int32_t> unique;
+        for (const auto& member : members) {
+            const auto avatar = positive(member);
+            if (!avatars.contains(std::to_string(avatar))) throw Error("AVATAR_NOT_OWNED");
+            if (!unique.insert(avatar).second) throw Error("DUPLICATE_AVATAR");
+        }
+        records(teams, key)["avatarIds"] = members;
+    } else {
+        if (!teams.contains(key)) throw Error("UNKNOWN_TEAM");
+        if (action == "team.rename") {
+            teams.at(key)["name"] = text(args.at("name"), 16);
+            return;
+        }
+        world["activeTeamId"] = team_id;
+    }
+    // Keep the current member through reorderings and switches where possible.
+    const auto& members = teams.at(key).at("avatarIds");
+    if (world.at("activeTeamId") == team_id && !contains_avatar(members, world.at("activeAvatarId")))
+        world["activeAvatarId"] = members.front();
+}
+
+} // namespace
+
+void validate(const Json& rules) {
+    if (!rules.is_object()) throw Error("INVALID_RULES");
+    const auto& world = section(rules, "world");
+    fields(world, {"scenes", "quests", "achievements"});
+    const auto& quests = section(world, "quests");
+    validate_goals(quests, rules);
+    validate_goals(section(world, "achievements"), rules, &quests);
+    const auto& scenes = section(world, "scenes");
+    if (scenes.size() > max_scenes) throw Error("TOO_MANY_SCENES");
+    std::size_t total_points = 0;
+    for (const auto& [scene_id, scene] : scenes.items()) {
+        identifier(scene_id);
+        fields(scene, {"points"});
+        const auto& points = section(scene, "points");
+        if (points.empty() || points.size() > max_points) throw Error("INVALID_WAYPOINT_COUNT");
+        total_points += points.size();
+        if (total_points > max_world_points) throw Error("TOO_MANY_WAYPOINTS");
+        for (const auto& [id, point] : points.items()) {
+            identifier(id);
+            fields(point, {"position", "locked", "requiresQuests", "rewards"});
+            if (point.contains("locked") && !point.at("locked").is_boolean()) throw Error("INVALID_LOCK");
+            if (!point.contains("position")) throw Error("INVALID_POSITION");
+            const auto& position = point.at("position");
+            if (!position.is_array() || position.size() != 3) throw Error("INVALID_POSITION");
+            for (const auto& value : position) {
+                if (!value.is_number() || !std::isfinite(value.get<double>()) || std::abs(value.get<double>()) > 1e6)
+                    throw Error("INVALID_POSITION");
+            }
+            prerequisites(point, "requiresQuests", quests);
+            validate_rewards(point, rules);
+        }
+    }
+}
+
+Json catalog(const Json& rules) {
+    return section(rules, "world");
+}
+
+bool apply(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now, bool admin) {
+    if (now < 0 || now > 253402300799) throw Error("INVALID_TIME");
+    if (!admin && (action == "waypoint.unlock" || action == "quest.progress" ||
+                   action == "achievement.progress" || action == "avatar.grant"))
+        throw Error("ADMIN_REQUIRED");
+
+    if (action == "waypoint.unlock" || action == "waypoint.teleport" || action == "waypoint.claim")
+        waypoint(state, action, args, rules, now);
+    else if (action == "quest.accept" || action == "quest.progress" || action == "quest.claim" ||
+             action == "achievement.progress" || action == "achievement.claim")
+        goal(state, action, args, rules, now);
+    else if (action == "avatar.grant" || action == "team.set" || action == "team.select" ||
+             action == "team.rename" || action == "team.switch")
+        team(state, action, args, now);
+    else
+        return false;
+    return true;
+}
+
+} // namespace io::xiaohua::domain::world

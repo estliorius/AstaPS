@@ -1,0 +1,27 @@
+#include <io/xiaohua/cli/command.hpp>
+#include <stdexcept>
+
+using namespace io::xiaohua::cli;
+int main() {
+    using Mode = io::xiaohua::configuration::Mode;
+    auto check = [](bool ok) { if (!ok) throw std::runtime_error("command parsing failed"); };
+    check(parse({}).action == Action::serve);
+    check(parse({"serve","--metrics"}).metrics);
+    check(parse({"-dispatch","-noconsole"}).mode == Mode::DISPATCH_ONLY);
+    check(parse({"--mode=game_only","--init-config"}).mode == Mode::GAME_ONLY);
+    auto custom = parse({"--doctor","--config","用户名.json","--root=/srv/asta","--json"});
+    check(custom.json && custom.config == "用户名.json" && custom.root == "/srv/asta");
+    auto convert = parse({"--import-config=old.json","--config=new.json"});
+    check(convert.source == "old.json" && convert.action == Action::convert);
+    auto cmd = parse({"--root","some path","account","create","student","7000","--json"});
+    check(cmd.words.size() == 4 && cmd.words[1] == "create" && cmd.json);
+    for (const auto& bad : std::vector<std::vector<std::string>>{
+            {"--init-config","--plan"},{"--doctr"},{"--config"},{"--mode=console"},{"-game","-dispatch"},
+            {"--root=first","--root=second"},{"--json"},{"--doctor","--metrics"},{"--help","serve"},
+            {"--mode=HYBRID","--mode=DISPATCH_ONLY"},{"--root","--doctor"},{"--config="},
+            {"--doctor=help"},{"--init-config","--version"},{"account","create"},{"protocol","verify","ignored"},
+            {"player","apply","1"},{"backup"},{"migrate"},{"account","show","1","2"},{"serve","more"}}) {
+        try { parse(bad); } catch (const UsageError&) { continue; }
+        throw std::runtime_error("accepted malformed command");
+    }
+}

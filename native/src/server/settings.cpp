@@ -1,0 +1,72 @@
+#include <io/xiaohua/server/settings.hpp>
+#include <io/xiaohua/support/json.hpp>
+#include <io/xiaohua/domain/values.hpp>
+
+namespace io::xiaohua::server {
+using configuration::Mode;
+using nlohmann::json;
+namespace {
+int field(const json& section, const char* name, int fallback, int min, int max) {
+    if (!section.contains(name)) return fallback;
+    return static_cast<int>(domain::number(section.at(name), min, max));
+}
+
+std::filesystem::path local_file(const std::filesystem::path& root, const std::string& name) {
+    if (name.empty() || name.find('\0') != name.npos) throw std::invalid_argument("invalid file path");
+    return root / std::filesystem::path(std::u8string(name.begin(), name.end()));
+}
+} // namespace
+
+Settings settings(const std::filesystem::path& root, const json& config) {
+    if (!config.contains("native") || !config.at("native").is_object()) {
+        throw domain::Error("NATIVE_CONFIG_REQUIRED");
+    }
+    const auto& native = config.at("native");
+    const auto& server = config.at("server");
+    const auto& http = server.at("http");
+    const auto& game = server.at("game");
+    const auto& watchdog = game.at("watchdog");
+    auto mode = configuration::parse_mode(server.at("runMode").get<std::string>());
+    if (!mode) throw domain::Error("MODE_INVALID");
+    const bool tls = http.at("encryption").at("useEncryption").get<bool>();
+    auto endpoint = [&](const json& input, bool active) -> transport::Endpoint {
+        const auto address = input.at("bindAddress").get<std::string>();
+        if (active && !tls && !native.value("allowPlaintext", false) &&
+            address != "127.0.0.1" && address != "::1" && address != "localhost") {
+            throw domain::Error("TLS_REQUIRED");
+        }
+        return {address, field(input, "bindPort", 0, 1, 65535),
+            static_cast<unsigned>(field(native, "workers", 4, 1, 64)),
+            static_cast<unsigned>(field(native, "queueSize", 64, 1, 1024)),
+            tls ? local_file(root, native.at("tlsCertificate").get<std::string>()) : std::filesystem::path{},
+            tls ? local_file(root, native.at("tlsPrivateKey").get<std::string>()) : std::filesystem::path{}};
+    };
+    auto regions = json::array();
+    for (const auto& item : server.at("dispatch").at("regions")) {
+        // Whitelist public properties. Extensions may contain internal node credentials.
+        regions.push_back({{"name", item.at("Name")}, {"title", item.value("Title", item.at("Name"))},
+                           {"address", item.at("Ip")}, {"port", field(item, "Port", 22101, 1, 65535)}});
+    }
+    if (regions.empty()) {
+        int port = field(game, "accessPort", 0, 0, 65535);
+        if (port == 0) port = field(game, "bindPort", 22101, 1, 65535);
+        regions.push_back({{"name", "local"}, {"title", "AstaPS"}, {"address", game.at("accessAddress")}, {"port", port}});
+    }
+    return {
+        *mode, local_file(root, native.value("database", "astaps.sqlite3")),
+        native.contains("rules") ? std::optional(local_file(root, native.at("rules").get<std::string>())) : std::nullopt,
+        endpoint(http, *mode != Mode::GAME_ONLY), endpoint(game, *mode != Mode::DISPATCH_ONLY),
+        std::chrono::milliseconds(field(game, "tickRateMs", 200, 1, 60000)),
+        std::chrono::seconds(field(watchdog, "databaseCheckIntervalSeconds", 10, 1, 86400)),
+        std::chrono::hours(field(native, "sessionHours", 24, 1, 720)),
+        std::chrono::hours(watchdog.value("enableAutoRestart", false) ?
+            field(watchdog, "autoRestartIntervalHours", 24, 1, 8760) : 0),
+        field(config.at("account"), "maxPlayer", -1, -1, INT32_MAX),
+        native.value("metrics", false), native.value("allowRegistration", false), std::move(regions)
+    };
+}
+
+json load_rules(const Settings& settings) {
+    return settings.rules ? support::read_file(*settings.rules) : json::object();
+}
+} // namespace io::xiaohua::server

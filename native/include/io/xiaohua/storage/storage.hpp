@@ -1,0 +1,94 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace io::xiaohua::storage {
+
+struct Account {
+    std::int64_t id;
+    std::int32_t uid;
+    std::string username;
+    bool disabled;
+};
+
+struct Session {
+    Account account;
+    std::string token;
+    std::int64_t expires_at; // Unix seconds, exclusive.
+};
+
+struct Player {
+    std::int32_t uid;
+    std::int64_t version;
+    nlohmann::json state;
+};
+
+class Conflict : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+class CapacityReached : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// A thread-safe repository. Multiple processes may use the same local SQLite file.
+// Bad inputs throw invalid_argument, mutations of unknown UIDs throw out_of_range,
+// and database errors throw runtime_error. Callers must enforce access to admin methods.
+class Repository {
+public:
+    explicit Repository(const std::filesystem::path& path);
+    ~Repository();
+
+    Repository(const Repository&) = delete;
+    Repository& operator=(const Repository&) = delete;
+
+    // A positive requested UID is preferred. If occupied, reserve the next free UID.
+    // Usernames are case sensitive. Duplicate usernames throw Conflict.
+    Account create_account(std::string_view username, std::string_view password, std::int32_t requested_uid = 0);
+    std::optional<Account> find_account(std::string_view username) const;
+    std::optional<Account> find_by_uid(std::int32_t uid) const;
+    std::vector<Account> list_accounts(std::size_t limit = 100, std::int32_t after_uid = 0) const;
+    void set_disabled(std::int32_t uid, bool disabled);
+    void reset_password(std::int32_t uid, std::string_view password);
+
+    // One current session per account. Login, password reset and disable revoke prior sessions.
+    std::optional<Session> login(std::string_view username, std::string_view password,
+                                 std::chrono::seconds ttl = std::chrono::hours(24), int max_sessions = -1);
+    std::optional<Account> validate(std::string_view token) const;
+    bool revoke(std::string_view token);
+    std::size_t active_sessions() const;
+    std::size_t purge_expired();
+
+    // Version 0 means insert only. A stale version throws Conflict.
+    std::optional<Player> load_player(std::int32_t uid) const;
+    Player save_player(std::int32_t uid, std::int64_t expected_version, const nlohmann::json& state);
+
+    // Starts with {} for a new player. A concurrent save may cause the edit to run again.
+    // Avoid external side effects in edit. If it throws, no state is saved.
+    Player update_player(std::int32_t uid, const std::function<void(nlohmann::json&)>& edit);
+
+    // Destination must not exist. The backup includes credentials and session digests.
+    void backup(const std::filesystem::path& destination) const;
+    // available() is the inexpensive periodic check. healthy() also scans all data.
+    bool available() const noexcept;
+    bool healthy() const noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace io::xiaohua::storage
