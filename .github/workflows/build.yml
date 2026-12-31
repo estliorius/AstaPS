@@ -135,6 +135,9 @@ jobs:
           python3 -B native/tools/benchmark.py build/native/astaps --clients 2 --requests 12 --journal delete
           python3 -B native/tools/benchmark.py build/native/astaps --clients 2 --requests 12 --journal wal
 
+      - name: Verify a fresh import of 1000 synthetic accounts
+        run: python3 -B native/tools/benchmark_migration.py build/native/astaps --accounts 1000
+
       - name: Exercise the embedded UI in an isolated browser
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
