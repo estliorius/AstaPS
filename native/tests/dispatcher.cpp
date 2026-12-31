@@ -82,7 +82,7 @@ struct Fixture {
         require(header.size() == 2 && header.at("client_sequence_id") == UINT32_MAX && header.at("sent_ms") != "1");
         std::string response(name);
         if (name == "GetAllMailNotify") response = "GetAllMailResultNotify";
-        else if (name == "ReadMailNotify") response = "MailChangeNotify";
+        else if (name == "ReadMailNotify" || name == "ChangeMailStarNotify") response = "MailChangeNotify";
         else response.replace(response.size() - 3, 3, "Rsp");
         require(registry.name(result.opcode) == response);
         if (name == "PingReq") require(!reply.revision);
@@ -157,6 +157,10 @@ void mail(Fixture& f) {
     auto entries = f.send("GetAllMailReq", Json::object(), false).at("mail_list");
     require(entries == inbox.at("mail_list") && entries.at(0).at("mail_text_content").at("title") == "A");
     require(entries.at(1).at("item_list").at(0).at("equip_param").at("item_num") == 3);
+    const Json star{{"mail_id_list", {1, 2}}, {"is_star", true}};
+    const auto starred = f.send("ChangeMailStarNotify", star);
+    require(starred.at("mail_list").at(0).at("importance") == 1 && !starred.at("mail_list").at(0).contains("is_read"));
+    require(!f.send("ChangeMailStarNotify", ids).at("mail_list")[0].contains("importance"));
     f.error("ReadMailNotify", {{"mail_id_list", {1, 1}}}, "DUPLICATE_ID");
     f.error("ReadMailNotify", Json::object(), "INVALID_BATCH");
     f.error("ReadMailNotify", {{"mail_id_list", std::vector<int>(33, 1)}}, "INVALID_BATCH");
@@ -247,6 +251,38 @@ void packet_projection_rollback(Fixture& f) {
     rejects<std::invalid_argument>([&] { f.dispatcher.dispatch(f.uid, packet, before.version); });
     auto after = f.players.get(f.uid);
     require(after.version == before.version && after.state == before.state);
+}
+
+void preferences(Fixture& f) {
+    f.error("SetNameCardReq", {{"name_card_id", 51}}, "NAME_CARD_LOCKED");
+    f.error("SetPlayerHeadImageReq", {{"profile_picture_id", 52}}, "PICTURE_LOCKED");
+    f.error("SetPlayerProfileFrameReq", {{"profile_frame_id", 53}}, "FRAME_LOCKED");
+    f.admin("profile.unlock", {{"type", "nameCard"}, {"id", 51}});
+    f.admin("profile.unlock", {{"type", "picture"}, {"id", 52}});
+    f.admin("profile.unlock", {{"type", "frame"}, {"id", 53}});
+    require(f.send("GetAllUnlockNameCardReq", Json::object(), false).at("name_card_list") == Json::array({51}));
+    require(f.send("GetProfilePictureDataReq", Json::object(), false) ==
+        Json::parse(R"({"special_profile_picture_list":[52],"unlocked_profile_frame_list":[53]})"));
+    require(f.send("SetNameCardReq", {{"name_card_id", 51}}).at("name_card_id") == 51);
+    require(f.send("SetPlayerHeadImageReq", {{"profile_picture_id", 52}}).at("profile_picture").at("_profile_picture_id") == 52);
+    require(f.send("SetPlayerProfileFrameReq", {{"profile_frame_id", 53}}).at("profile_picture").at("_profile_frame_id") == 53);
+    f.send("SetPlayerProfileFrameReq");
+    const auto picture = f.send("SetPlayerHeadImageReq", {{"profile_picture_id", 7}}).at("profile_picture");
+    require(picture == Json({{"avatar_id", 7}}));
+    const Json display{{"show_avatar_id_list", {8, 7}}, {"is_show_avatar", true}};
+    require(f.send("UpdatePlayerShowAvatarListReq", display) == display);
+    f.error("UpdatePlayerShowAvatarListReq", {{"show_avatar_id_list", {7, 7}}}, "DUPLICATE_ID");
+    f.error("UpdatePlayerShowAvatarListReq", {{"show_avatar_id_list", {99}}}, "AVATAR_NOT_OWNED");
+    const Json cards{{"show_name_card_id_list", {51}}};
+    require(f.send("UpdatePlayerShowNameCardListReq", cards) == cards);
+    f.error("UpdatePlayerShowNameCardListReq", {{"show_name_card_id_list", {52}}}, "NAME_CARD_LOCKED");
+    auto detail = f.send("GetPlayerSocialDetailReq", Json::object(), false).at("detail_data");
+    require(detail.at("show_avatar_info_list").at(0).at("avatar_id") == 8);
+    require(detail.at("show_name_card_id_list") == Json::array({51}));
+    const auto emoji = Json::parse(R"({"chat_emoji_collection_data":{"emoji_id_list":[33,22],"_emoji_set_id_list":[101]}})");
+    f.send("SetChatEmojiCollectionReq", emoji);
+    require(f.send("GetChatEmojiCollectionReq", Json::object(), false) == emoji);
+    f.error("SetChatEmojiCollectionReq", {{"chat_emoji_collection_data", {{"emoji_id_list", {2,2}}}}}, "DUPLICATE_ID");
 }
 
 void crafting(Fixture& f) {
@@ -353,6 +389,7 @@ int main() {
     world(fixture);
     concurrent_purchase(fixture);
     frozen_rewards(fixture);
+    preferences(fixture);
     packet_projection_rollback(fixture);
     crafting(fixture);
     progression(fixture);

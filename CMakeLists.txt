@@ -73,7 +73,7 @@ target_link_libraries(astaps_protocol PUBLIC nlohmann_json::nlohmann_json
 astaps_test(protocol Threads::Threads)
 
 find_package(OpenSSL 3 REQUIRED)
-find_package(SQLite3 3.37 REQUIRED)
+find_package(SQLite3 3.38 REQUIRED)
 find_package(LibArchive REQUIRED)
 
 astaps_module(runtime native/src/runtime/runtime.cpp)
@@ -116,6 +116,8 @@ astaps_test(support)
 astaps_module(settings native/src/server/settings.cpp)
 target_link_libraries(astaps_settings PUBLIC io::xiaohua::configuration io::xiaohua::transport io::xiaohua::support)
 
+astaps_module(profile native/src/domain/profile.cpp)
+target_link_libraries(astaps_profile PUBLIC nlohmann_json::nlohmann_json)
 astaps_module(economy native/src/domain/economy.cpp)
 target_link_libraries(astaps_economy PUBLIC nlohmann_json::nlohmann_json)
 astaps_module(world native/src/domain/world.cpp)
@@ -132,7 +134,7 @@ endforeach()
 astaps_module(players native/src/domain/players.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
     PRIVATE io::xiaohua::world io::xiaohua::economy io::xiaohua::production
-            io::xiaohua::equipment io::xiaohua::progression)
+            io::xiaohua::equipment io::xiaohua::progression io::xiaohua::profile)
 astaps_test(economy)
 astaps_test(world)
 astaps_test(production)
@@ -156,7 +158,8 @@ if(WIN32)
     target_link_libraries(astaps_kcp PRIVATE ws2_32)
 endif()
 astaps_module(social native/src/social/service.cpp)
-target_link_libraries(astaps_social PUBLIC nlohmann_json::nlohmann_json PRIVATE SQLite::SQLite3 Threads::Threads)
+target_link_libraries(astaps_social PUBLIC nlohmann_json::nlohmann_json PRIVATE SQLite::SQLite3
+    Threads::Threads io::xiaohua::profile io::xiaohua::support)
 
 astaps_module(server native/src/server/application.cpp native/src/server/status.cpp native/src/server/routes.cpp)
 target_link_libraries(astaps_server PUBLIC io::xiaohua::settings io::xiaohua::protocol io::xiaohua::players)
@@ -168,7 +171,7 @@ astaps_module(migration native/src/migration/migration.cpp)
 target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::xiaohua::support
     io::xiaohua::equipment OpenSSL::Crypto)
 astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/social.cpp
-    native/src/protocol/forge.cpp native/src/protocol/roster.cpp)
+    native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp)
 target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social)
 target_link_libraries(astaps_server PRIVATE io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 

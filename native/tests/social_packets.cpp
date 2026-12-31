@@ -86,10 +86,10 @@ struct Fixture {
 void availability(Fixture& f) {
     const protocol::Dispatcher base(f.registry, f.players);
     auto expected = base.supported();
-    require(expected.size() == 38);
+    require(expected.size() == 48);
     for (auto name : {"GetPlayerFriendListReq", "GetPlayerAskFriendListReq", "GetPlayerBlacklistReq",
                       "AskAddFriendReq", "DealAddFriendReq", "DeleteFriendReq", "PrivateChatReq",
-                      "PullPrivateChatReq", "PullRecentChatReq", "ReadPrivateChatReq"}) {
+                      "PullPrivateChatReq", "PullRecentChatReq", "ReadPrivateChatReq", "GetFriendShowAvatarInfoReq"}) {
         expected.push_back(name);
         rejects([&] { base.dispatch(1, f.frame(name, Json::object()), {}); }, "UNSUPPORTED_PACKET");
     }
@@ -212,6 +212,25 @@ void large_sequence(Fixture& f) {
     f.send(2, "ReadPrivateChatReq", one);
     require(f.service.view(2).at("friends").front().at("readThrough") == 4294967296LL);
 }
+void display(Fixture& f) {
+    const Json request{{"uid", 1}};
+    f.players.administer(1, "avatar.grant", {{"avatarId", 7}});
+    f.players.administer(1, "profile.unlock", {{"type", "nameCard"}, {"id", 12}});
+    f.players.execute(1, "profile.showCards", {{"nameCardIds", {12}}});
+    f.players.execute(1, "profile.showAvatars", {{"avatarIds", {7}}, {"visible", false}});
+    f.error(2, "GetFriendShowAvatarInfoReq", request, "NOT_FRIENDS");
+    f.send(1, "AskAddFriendReq", two);
+    f.error(2, "GetFriendShowAvatarInfoReq", request, "NOT_FRIENDS");
+    f.send(2, "DealAddFriendReq", accept);
+    require(f.send(2, "GetFriendShowAvatarInfoReq", request) == request);
+    const Json peer{{"targetUid", 1}};
+    require(f.service.execute(2, "friend.showcase", peer) == Json::parse(R"({"avatarIds":[],"nameCardIds":[12]})"));
+    f.players.execute(1, "profile.showAvatars", {{"avatarIds", {7}}, {"visible", true}});
+    require(f.send(2, "GetFriendShowAvatarInfoReq", request) ==
+        Json::parse(R"({"uid":1,"show_avatar_info_list":[{"avatar_id":7}]})"));
+    f.service.execute(1, "friend.block", {{"targetUid", 2}});
+    f.error(2, "GetFriendShowAvatarInfoReq", request, "ACCOUNT_UNAVAILABLE");
+}
 } // namespace
 
 int main() {
@@ -225,5 +244,7 @@ int main() {
     const auto after = fixture.players.get(1);
     require(after.version == before.version && after.state == before.state);
     require(!fixture.db.load_player(2) && !fixture.db.load_player(3));
-    std::cout << "10 social packet handlers verified\n";
+    Fixture other;
+    display(other);
+    std::cout << "11 social packet handlers verified\n";
 }

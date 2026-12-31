@@ -27,40 +27,6 @@ Json ping(Context& ctx) {
     return {{"client_time", ctx.in.value("client_time", 0U)}, {"seq", ctx.in.value("seq", 0U)}};
 }
 
-Json profile(Context& ctx) {
-    const bool social = ctx.request == "GetPlayerSocialDetailReq";
-    if (!social && (ctx.in.contains("online_id") || ctx.in.contains("psn_id") ||
-                    ctx.in.contains("xbox_user_id") || ctx.in.value("is_online_id", false)))
-        throw Error("UNSUPPORTED_TARGET");
-    ctx.self(social ? "uid" : "target_uid");
-    const auto& state = ctx.read();
-    const auto& p = state.at("profile");
-    Json detail{{"uid", ctx.uid}, {"nickname", p.at("nickname")}, {"signature", p.at("signature")},
-                {"avatar_id", p.at("avatarId")}, {"name_card_id", p.at("nameCard")},
-                {social ? "level" : "player_level", p.at("level")}};
-    if (p.at("avatarId") != 0) detail["profile_picture"] = {{"avatar_id", p.at("avatarId")}};
-    if (!social) return {{"target_uid", ctx.uid}, {"target_player_info", std::move(detail)}};
-
-    if (p.contains("birthday")) detail["birthday"] = p.at("birthday");
-    detail["online_state"] = "FriendOnlineState_FRIEND_ONLINE";
-    const auto& achievements = section(section(state, "world"), "achievements");
-    detail["finish_achievement_num"] = std::count_if(achievements.begin(), achievements.end(),
-        [](const Json& goal) { return goal.contains("completedAt"); });
-    return {{"detail_data", std::move(detail)}, {"param", ctx.in.value("param", 0U)}};
-}
-
-Json edit_profile(Context& ctx) {
-    if (ctx.request == "SetPlayerBirthdayReq") {
-        auto state = ctx.change("profile.birthday", ctx.in.at("birthday"));
-        return {{"birthday", state.at("profile").at("birthday")}};
-    }
-    const bool name = ctx.request == "SetPlayerNameReq";
-    const auto field = name ? "nick_name" : "signature";
-    const auto property = name ? "nickname" : "signature";
-    auto state = ctx.change("profile.update", {{property, ctx.in.value(field, "")}});
-    return {{field, state.at("profile").at(property)}};
-}
-
 Json mail_data(const Json& mail) {
     Json attachments = Json::array();
     for (auto& item : item_list(mail.at("items"), 1, "item_num"))
@@ -70,6 +36,7 @@ Json mail_data(const Json& mail) {
                                    {"sender", mail.at("sender")}}},
             {"item_list", std::move(attachments)}, {"send_time", mail.at("sentAt")},
             {"expire_time", mail.at("expiresAt")}, {"is_read", mail.at("read")},
+            {"importance", mail.value("starred", false) ? 1 : 0},
             {"is_attachment_got", mail.at("claimed")}, {"collect_state", "MailCollectState_MAIL_NOT_COLLECTIBLE"}};
 }
 
@@ -90,13 +57,15 @@ Json inbox(Context& ctx) {
 
 Json update_mail(Context& ctx) {
     const auto& ids = batch(ctx.in, "mail_id_list");
-    const auto args = ids_to_args(ids, "id");
+    auto args = ids_to_args(ids, "id");
     if (ctx.request == "DelMailReq") {
         ctx.change("mail.delete", args);
         return {{"mail_id_list", ids}};
     }
     const bool claim = ctx.request == "GetMailItemReq";
-    const auto& state = ctx.change(claim ? "mail.claim" : "mail.read", args);
+    const bool star = ctx.request == "ChangeMailStarNotify";
+    if (star) for (auto& arg : args) arg["starred"] = ctx.in.value("is_star", false);
+    const auto& state = ctx.change(star ? "mail.star" : claim ? "mail.claim" : "mail.read", args);
     Json out = Json::object();
     if (claim) out["mail_id_list"] = ids;
     const auto& mailbox = state.at("mail");
@@ -334,6 +303,16 @@ constexpr Route routes[] = {
     {"SetPlayerNameReq", "SetPlayerNameRsp", edit_profile, true},
     {"SetPlayerSignatureReq", "SetPlayerSignatureRsp", edit_profile, true},
     {"SetPlayerBirthdayReq", "SetPlayerBirthdayRsp", edit_profile, true},
+    {"GetAllUnlockNameCardReq", "GetAllUnlockNameCardRsp", cosmetics, false},
+    {"GetProfilePictureDataReq", "GetProfilePictureDataRsp", cosmetics, false},
+    {"SetNameCardReq", "SetNameCardRsp", select_cosmetic, true},
+    {"SetPlayerHeadImageReq", "SetPlayerHeadImageRsp", select_cosmetic, true},
+    {"SetPlayerProfileFrameReq", "SetPlayerProfileFrameRsp", select_cosmetic, true},
+    {"UpdatePlayerShowAvatarListReq", "UpdatePlayerShowAvatarListRsp", showcase, true},
+    {"UpdatePlayerShowNameCardListReq", "UpdatePlayerShowNameCardListRsp", showcase, true},
+    {"GetChatEmojiCollectionReq", "GetChatEmojiCollectionRsp", get_emoji, false},
+    {"SetChatEmojiCollectionReq", "SetChatEmojiCollectionRsp", set_emoji, true},
+    {"ChangeMailStarNotify", "MailChangeNotify", update_mail, true},
     {"GetAllMailReq", "GetAllMailRsp", inbox, false},
     {"GetAllMailNotify", "GetAllMailResultNotify", inbox, false},
     {"ReadMailNotify", "MailChangeNotify", update_mail, true},

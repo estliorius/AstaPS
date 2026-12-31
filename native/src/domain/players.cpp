@@ -1,4 +1,5 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/profile.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/world.hpp>
 #include <io/xiaohua/domain/production.hpp>
@@ -24,31 +25,6 @@ void check_record(const Json& state) {
     }
 }
 
-bool profile(Json& state, std::string_view action, const Json& args, bool admin) {
-    auto& fields = state.at("profile");
-    if (action == "profile.update" && !args.empty()) {
-        for (const auto& [key, value] : args.items()) {
-            if (key == "nickname") fields[key] = text(value, 16);
-            else if (key == "signature") fields[key] = text(value, 140, true);
-            else if (key == "level" && admin) fields[key] = number(value, 1, 255);
-            else if ((key == "avatarId" || key == "nameCard") && admin) fields[key] = positive(value);
-            else throw Error("UNSUPPORTED_PROFILE_FIELD");
-        }
-        return true;
-    }
-    if (action == "profile.birthday") {
-        if (fields.contains("birthday") && !admin) throw Error("BIRTHDAY_ALREADY_SET");
-        const auto m = static_cast<unsigned>(number(args.at("month"), 1, 12));
-        const auto d = static_cast<unsigned>(number(args.at("day"), 1, 31));
-        if (!std::chrono::month_day(std::chrono::month(m), std::chrono::day(d)).ok()) {
-            throw Error("INVALID_BIRTHDAY");
-        }
-        fields["birthday"] = {{"month", m}, {"day", d}};
-        return true;
-    }
-    return false;
-}
-
 std::int64_t timestamp() {
     return std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
@@ -70,7 +46,7 @@ Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
 
 void Rules::apply(Json& state, std::string_view action, const Json& args, std::int64_t now, bool admin) const {
     if (!args.is_object() || action.empty() || action.size() > 64) throw Error("INVALID_ACTION");
-    if (!profile(state, action, args, admin) && !economy::apply(state, action, args, data_, now, admin)
+    if (!profile::apply(state, action, args, admin) && !economy::apply(state, action, args, data_, now, admin)
         && !world::apply(state, action, args, data_, now, admin)
         && !production::apply(state, action, args, data_, now, admin)
         && !equipment::apply(state, action, args, data_, now, admin)

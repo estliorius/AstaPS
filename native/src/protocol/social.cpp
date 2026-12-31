@@ -127,6 +127,15 @@ Json read(Service& service, Uid uid, const Json& in) {
     return Json::object();
 }
 
+Json show_avatars(Service& service, Uid uid, const Json& in) {
+    const auto peer = domain::positive(in.value("uid", Json(0)));
+    const auto view = service.execute(uid, "friend.showcase", {{"targetUid", peer}});
+    Json result{{"uid", peer}};
+    for (const auto& avatar : view.at("avatarIds"))
+        result["show_avatar_info_list"].push_back({{"avatar_id", avatar}});
+    return result;
+}
+
 constexpr SocialRoute routes[] = {
     {"GetPlayerFriendListReq", "GetPlayerFriendListRsp", friends},
     {"GetPlayerAskFriendListReq", "GetPlayerAskFriendListRsp", applications},
@@ -138,6 +147,7 @@ constexpr SocialRoute routes[] = {
     {"PullPrivateChatReq", "PullPrivateChatRsp", history},
     {"PullRecentChatReq", "PullRecentChatRsp", recent},
     {"ReadPrivateChatReq", "ReadPrivateChatRsp", read},
+    {"GetFriendShowAvatarInfoReq", "GetFriendShowAvatarInfoRsp", show_avatars},
 };
 } // namespace
 

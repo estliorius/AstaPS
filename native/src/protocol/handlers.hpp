@@ -76,6 +76,13 @@ inline Json item_list(const Json& items, std::int64_t multiplier = 1, const char
     return result;
 }
 
+Json profile(Context& ctx);
+Json edit_profile(Context& ctx);
+Json cosmetics(Context& ctx);
+Json select_cosmetic(Context& ctx);
+Json showcase(Context& ctx);
+Json get_emoji(Context& ctx);
+Json set_emoji(Context& ctx);
 Json start_forge(Context& ctx);
 Json forge_queue(Context& ctx);
 Json settle_forge(Context& ctx);

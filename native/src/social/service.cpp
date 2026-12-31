@@ -1,5 +1,7 @@
 #include <io/xiaohua/social/service.hpp>
 #include <io/xiaohua/domain/values.hpp>
+#include <io/xiaohua/domain/profile.hpp>
+#include <io/xiaohua/support/json.hpp>
 
 #include <sqlite3.h>
 
@@ -368,10 +370,20 @@ Json apply(sqlite3* db, const Pair& p, std::string_view action, const Json& args
     if (action == "friend.block" || action == "friend.unblock")
         return change_block(db, p, action == "friend.block");
     if (blocked(db, p.uid, p.peer) || blocked(db, p.peer, p.uid)) throw Error("ACCOUNT_UNAVAILABLE");
-    if (action.starts_with("friend.")) return friendship(db, p, action);
-    if (action != "chat.send" && action != "chat.history" && action != "chat.read") throw Error("UNKNOWN_ACTION");
+    const bool showcase = action == "friend.showcase";
+    if (!showcase && action.starts_with("friend.")) return friendship(db, p, action);
+    if (!showcase && action != "chat.send" && action != "chat.history" && action != "chat.read")
+        throw Error("UNKNOWN_ACTION");
     if (!Statement(db, "SELECT 1 FROM social_links WHERE lo=? AND hi=? AND requester IS NULL", p.lo, p.hi).row())
         throw Error("NOT_FRIENDS");
+    if (showcase) {
+        // Both participants and the relationship were checked in this read
+        // transaction. Do not fetch a friend's profile, inventory or messages.
+        Statement display(db, "SELECT coalesce(json_extract(state,'$.profile.showcase'),'{}')"
+                              " FROM players WHERE uid=?", p.peer);
+        const Json selection = display.row() ? support::document(display.text(0)) : Json::object();
+        return domain::profile::showcase(selection);
+    }
     if (action == "chat.send") return send(db, p, args.at("text"));
     if (action == "chat.read") return mark_read(db, p, args.at("messageId"));
     return history(db, p, args);
@@ -406,7 +418,7 @@ Json Service::execute(std::int32_t uid, std::string_view action, const Json& arg
     auto* db = impl_->db.get();
     // Writers acquire the database lock before checking blocks, permissions,
     // and quotas. Multiple server processes therefore observe the same rules.
-    Transaction tx(db, action != "chat.history");
+    Transaction tx(db, action != "chat.history" && action != "friend.showcase");
     auto result = apply(db, {uid, peer}, action, args);
     tx.commit();
     return result;

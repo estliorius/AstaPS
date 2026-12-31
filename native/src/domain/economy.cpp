@@ -194,7 +194,8 @@ void send(Json& state, const Json& args, const Json& config, std::int64_t now) {
 }
 
 void update_mail(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now) {
-    fields(args, {"id"});
+    if (action == "mail.star") fields(args, {"id", "starred"});
+    else fields(args, {"id"});
     const auto id = positive(args.at("id"));
     auto& mailbox = checked_mailbox(state);
     auto it = std::find_if(mailbox.begin(), mailbox.end(), [id](const Json& mail) {
@@ -213,6 +214,11 @@ void update_mail(Json& state, std::string_view action, const Json& args, const J
     }
     if (expired) throw Error("MAIL_EXPIRED");
     if (now < number(message.at("sentAt"), 0, max_time)) throw Error("CLOCK_ROLLBACK");
+    if (action == "mail.star") {
+        if (!args.at("starred").is_boolean()) throw Error("INVALID_STAR");
+        message["starred"] = args.at("starred");
+        return;
+    }
     if (action == "mail.claim") {
         if (claimed) throw Error("MAIL_ALREADY_CLAIMED");
         if (items.empty()) throw Error("MAIL_NO_ATTACHMENTS");
@@ -284,7 +290,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
     if (action == "mail.send") {
         if (!admin) throw Error("ADMIN_REQUIRED");
         send(state, args, config, now);
-    } else if (action == "mail.read" || action == "mail.delete" || action == "mail.claim") {
+    } else if (action == "mail.read" || action == "mail.star" || action == "mail.delete" || action == "mail.claim") {
         update_mail(state, action, args, rules, now);
     } else if (action == "shop.buy" || action == "craft") {
         trade(state, args, config, now, action == "shop.buy" ? "shop" : "recipes");
