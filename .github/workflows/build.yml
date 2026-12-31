@@ -131,7 +131,9 @@ jobs:
         run: ctest --test-dir build/native --output-on-failure --parallel 2
 
       - name: Archive the standalone native sources
-        run: native/tools/source-archive.sh build/native
+        run: |
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \
+            native/tools/source-archive.sh build/native
 
       - name: Package and verify the installed CLI
         working-directory: build/native
