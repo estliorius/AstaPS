@@ -1,4 +1,5 @@
 #include <io/xiaohua/domain/signals.hpp>
+#include "scene_hooks.hpp"
 
 namespace io::xiaohua::domain {
 SignalSources::SignalSources(const Json& rules) {
@@ -15,6 +16,15 @@ SignalSources::SignalSources(const Json& rules) {
     add("bargain.complete", section(rules, "bargains"));
     add("device.activate", section(rules, "devices"));
     add("field.clear", section(rules, "field"));
+    const auto& lamps = section(rules, "resonance");
+    auto has = [&](const char* school) {
+        return std::ranges::any_of(lamps, [&](const auto& item) { return item.value("school", "") == school; });
+    };
+    const bool pair = has("ember") && has("frost");
+    for (const auto* signal : {"field.react", "field.chain"}) {
+        if (pair) add(signal, section(rules, "field"));
+        else ids_.try_emplace(signal);
+    }
     add("combat.win", section(section(rules, "combat"), "encounters"));
     add("dungeon.clear", section(rules, "dungeons"));
     auto& cooperative = ids_["dungeon.coop"];
@@ -41,8 +51,8 @@ SignalSources::SignalSources(const Json& rules) {
                     if (zone.contains(hook)) flags(zone.at(hook));
         }
         for (const auto& timer : section(scene, "timers")) if (timer.contains("steps")) flags(timer.at("steps"));
-        for (auto event : {"onWin", "onClear", "onFieldClear"}) {
-            for (const auto& steps : section(scene, event)) flags(steps);
+        for (const auto& event : io::xiaohua::domain::scenes::hooks) {
+            for (const auto& steps : section(scene, event.name)) flags(steps);
         }
     }
 }

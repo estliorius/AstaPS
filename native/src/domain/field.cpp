@@ -2,6 +2,7 @@
 #include <io/xiaohua/domain/combat.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include "tactics.hpp"
+#include "field_party.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -101,7 +102,8 @@ void check_enemies(const Json& enemies, const Grid& grid) {
 }
 
 void start(Json& state, const Json& args, const Json& rules, std::int64_t now) {
-    fields(args, {"fieldId", "avatarId"});
+    fields(args, {"fieldId", "avatarId"}, {"party"});
+    if (args.contains("party") && !args.at("party").is_boolean()) throw Error("INVALID_FIELD_PARTY");
     const auto id = positive(args.at("fieldId"));
     const auto key = std::to_string(id);
     const auto& definitions = section(rules, "field");
@@ -130,6 +132,7 @@ void start(Json& state, const Json& args, const Json& rules, std::int64_t now) {
     run["deadline"] = now + positive(def.at("durationSeconds"));
     run["position"] = Point{};
     run["member"] = combat::party_member(state, avatar, avatar);
+    party::prepare(state, run, rules, args.value("party", false));
     run["skillAt"] = now;
     run["moveAt"] = now;
     run["guardUntil"] = 0;
@@ -149,7 +152,12 @@ void finish(Json& state, const Json& rules, string_view result, std::int64_t now
     const auto key = std::to_string(id);
     Json last{{"id", id}, {"name", run.at("name")}, {"result", result}, {"endedAt", now},
               {"seconds", now - number(run.at("startedAt"), 0, now)}};
-    if (run.contains("lastProjectile")) last["lastProjectile"] = run.at("lastProjectile");
+    for (const auto* field : {"lastProjectile", "lastPulse", "reactions"})
+        if (run.contains(field)) last[field] = run.at(field);
+    if (run.contains("party")) {
+        last["members"] = run.at("party").at("order");
+        last["finisher"] = run.at("member").at("avatarId");
+    }
     if (result != "retreat") {
         Json record = section(section(data, "records"), key);
         auto wins = number(record.value("wins", Json(0)));
@@ -167,6 +175,7 @@ void finish(Json& state, const Json& rules, string_view result, std::int64_t now
             ++wins;
             record["availableAt"] = now + number(run.value("cooldownSeconds", Json(0)), 0, 604800);
             signals.push_back({"field.clear", id});
+            if (run.value("reactions", 0) > 0) signals.push_back({"field.chain", id});
         } else ++losses;
         record["wins"] = std::min<std::int64_t>(wins, INT32_MAX);
         record["defeats"] = std::min<std::int64_t>(losses, INT32_MAX);
@@ -192,6 +201,7 @@ void advance_enemy(Json& run, Json& enemy, const Grid& grid, const Point& pos, s
         if (point(enemy.at("aim")) == pos) {
             auto amount = std::max<std::int64_t>(1, number(enemy.at("attack")) - number(hero.at("defense")));
             if (tick < number(run.at("guardUntil"), 0, 253402300799)) amount /= 4;
+            amount = party::absorb(run, amount, tick);
             hero.at("hp") = std::max<std::int64_t>(0, number(hero.at("hp")) - amount);
         }
         enemy.erase("strikeAt");
@@ -252,7 +262,7 @@ bool advance(Json& state, const Json& rules, std::int64_t now, Signals& signals,
             if (number(enemy.at("hp")) == 0) continue;
             advance_enemy(run, enemy, grid, pos, tick);
             tactics::contact(run, tick);
-            if (run.at("member").at("hp") == 0) {
+            if (run.at("member").at("hp") == 0 && !party::substitute(run, tick)) {
                 finish(state, rules, "defeat", tick, signals);
                 return false;
             }
@@ -292,6 +302,9 @@ void validate_command(string_view action, const Json& args) {
     if (action == "field.move") {
         fields(args, {"position"});
         point(args.at("position"));
+    } else if (action == "field.switch") {
+        fields(args, {"avatarId"});
+        positive(args.at("avatarId"));
     } else if (action == "field.skill") {
         fields(args, {"skill"}, {"target"});
         const auto name = text(args.at("skill"), 12);
@@ -502,7 +515,7 @@ bool apply(Json& state, string_view action, const Json& args, const Json& rules,
         action != "field.skill" && action != "field.retreat" && action != "field.claim" &&
         action != "field.focus" && action != "field.lock" && action != "field.observe" &&
         action != "field.prepare" && action != "field.change" && action != "field.invoke" &&
-        action != "field.report") return false;
+        action != "field.switch" && action != "field.pulse" && action != "field.report") return false;
     if (now < 0 || now > latest) throw Error("INVALID_TIME");
     if (action == "field.start") {
         start(state, args, rules, now);
@@ -525,11 +538,19 @@ bool apply(Json& state, string_view action, const Json& args, const Json& rules,
     auto& run = state.at("field").at("active");
     validate_command(action, args);
     const Grid grid(run, point(run.at("position")));
+    const auto actor = positive(run.at("member").at("avatarId"));
     if (!advance(state, rules, now, signals, grid)) {
         if (action == "field.report") tactics::report(state.at("field"), args);
         return true;
     }
-    if (action == "field.move") move(run, args, now, grid);
+    // A late input intended for a fallen actor must not spend the
+    // replacement's cooldown. Keep the completed catch-up and drop it.
+    if (run.at("member").at("avatarId") != actor) return true;
+    if (action == "field.switch") party::switch_member(run, positive(args.at("avatarId")), now);
+    else if (action == "field.pulse") {
+        if (party::pulse(run, now, signals)) finish(state, rules, "win", now, signals);
+    }
+    else if (action == "field.move") move(run, args, now, grid);
     else if (action == "field.focus") focus(run, args);
     else if (action == "field.lock" || action == "field.observe")
         track(run, args, grid, now, action == "field.lock");

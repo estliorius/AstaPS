@@ -95,7 +95,8 @@ public:
 
     std::string request(const char* method, const char* path, const std::string& token,
                         std::string body, const char* type, std::size_t limit,
-                        std::int64_t* returned = nullptr, std::optional<std::int64_t> expected = {}) {
+                        std::int64_t* returned = nullptr, std::optional<std::int64_t> expected = {},
+                        std::string* room_tag = nullptr) {
         httplib::Request req;
         req.method = method;
         req.path = std::string("/api/v1/") + path;
@@ -116,8 +117,9 @@ public:
         };
         const auto result = client_.send(req);
         require(bool(result), "TRANSPORT_FAILED");
-        if (returned && result->status != 200 &&
-            (req.method == "POST" || std::string_view(path) == "connect/scene")) {
+        if (result->status != 200 && (room_tag ||
+            (returned && (req.method == "POST" || std::string_view(path) == "connect/scene")))) {
+            if (room_tag && result->status == 409) throw detail::Rejected{"ROOM_CONFLICT"};
             std::string code;
             if (result->status == 422 && bytes.size() <= 4096) {
                 auto problem = support::document(bytes, 4096);
@@ -129,6 +131,14 @@ public:
         const auto media = result->get_header_value("Content-Type");
         require(result->get_header_value_count("Content-Type") == 1 &&
                 media.substr(0, media.find(';')) == type && !result->has_header("Content-Encoding"));
+        if (room_tag) {
+            const auto count = result->get_header_value_count("ETag");
+            require(count <= 1, "INVALID_ROOM_TAG");
+            if (count) {
+                *room_tag = result->get_header_value("ETag");
+                require(!room_tag->empty() && room_tag->size() <= 1024, "INVALID_ROOM_TAG");
+            }
+        }
         if (returned) {
             const auto tag = result->get_header_value("ETag");
             require(result->get_header_value_count("ETag") == 1 && tag.size() >= 3 && tag.front() == '"' &&
@@ -388,8 +398,24 @@ Json session(std::string_view edition, std::string_view region, std::string_view
                     throw detail::Rejected{problem.code};
                 }
             };
+            auto request_room = [&](std::int64_t after, const Json& command) {
+                // Rooms use their own CAS fields in the body. Never substitute
+                // a player's revision or send an arbitrary URL from the console.
+                std::string path = "dungeons";
+                if (after > 0) path += "?after=" + std::to_string(after);
+                detail::RoomReply reply;
+                const bool read = command.is_null();
+                auto bytes = game->request(read ? "GET" : "POST", path.c_str(), token,
+                                           read ? std::string{} : command.dump(), json_type,
+                                           protocol::max_body_bytes, nullptr, {}, &reply.tag);
+                auto doc = support::document(bytes, protocol::max_body_bytes);
+                require(doc.at("retcode").is_number_integer() && doc.at("retcode") == 0 &&
+                        doc.at("data").is_object());
+                reply.data = std::move(doc.at("data"));
+                return reply;
+            };
             console->run(handshake.schema, handshake.uid, token, local_kcp ? game_port : 0, revision,
-                         post, read_scene, check_connection, result);
+                         post, read_scene, request_room, check_connection, result);
         }
     } catch (const Failure& failure) {
         error = failure.code;

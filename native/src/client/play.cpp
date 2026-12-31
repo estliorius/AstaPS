@@ -1,4 +1,4 @@
-#include "play_commands.hpp"
+#include "play_rooms.hpp"
 #include <io/xiaohua/protocol/frame.hpp>
 #include <io/xiaohua/support/json.hpp>
 
@@ -71,7 +71,46 @@ void project_tasks(Json& event, const Json& state, const Command& cmd) {
     }
 }
 
+const char* school(const Json& value) {
+    for (const auto* label : {"ember", "frost", "stone"})
+        if (value == label) return label;
+    throw Failure{"INVALID_RESPONSE"};
+}
+
+std::int64_t seconds(const Json& value) {
+    require(value.is_number_unsigned() && value <= 253402300799LL);
+    return value.get<std::int64_t>();
+}
+
+void project_pulse(Json& details, const Json& run) {
+    if (run.contains("reactions")) details["reactions"] = number(run, "reactions", true);
+    if (!run.contains("lastPulse")) return;
+    const auto& last = run.at("lastPulse");
+    details["lastPulse"] = {{"avatarId", number(last, "avatarId")}, {"school", school(last.at("school"))},
+                            {"at", seconds(last.at("at"))}, {"hits", number(last, "hits", true)},
+                            {"damage", number(last, "damage", true)}, {"reactions", number(last, "reactions", true)}};
+}
+
 void project_field(Json& details, const Json& active) {
+    project_pulse(details, active);
+    const auto avatar = number(active.at("member"), "avatarId");
+    details["avatarId"] = avatar;
+    if (active.contains("party")) {
+        const auto& party = active.at("party");
+        const auto& bench = party.at("bench");
+        require(bench.is_object() && !bench.empty() && bench.size() <= 3);
+        for (const auto& [key, member] : bench.items()) {
+            require(std::to_string(number(member, "avatarId")) == key && std::to_string(avatar) != key);
+            details["bench"][key] = number(member, "hp", true);
+        }
+        details["nextSwitchAt"] = seconds(party.at("nextSwitchAt"));
+    }
+    const auto key = std::to_string(avatar);
+    if (active.contains("attunements") && active.at("attunements").contains(key)) {
+        const auto& active_school = active.at("attunements").at(key);
+        details["school"] = school(active_school.at("school"));
+        details["pulseReadyAt"] = seconds(active_school.at("readyAt"));
+    }
     details["hp"] = number(active.at("member"), "hp", true);
     details["position"] = position(active.at("position"));
     if (active.contains("focus")) details["focus"] = position(active.at("focus"));
@@ -93,6 +132,43 @@ void project_field(Json& details, const Json& active) {
 // the console boundary. Only validated numbers and local labels are emitted.
 void project_state(Json& event, const Json& state, const Command& cmd) {
     project_tasks(event, state, cmd);
+    if (cmd.name == "team.switch" || cmd.name == "resonance.attune") {
+        const auto avatar = number(state.at("world"), "activeAvatarId");
+        event["avatarId"] = avatar;
+        if (cmd.name == "resonance.attune") {
+            const auto& effect = state.at("resonance").at("attuned").at(std::to_string(avatar));
+            event["school"] = school(effect.at("school"));
+            event["areaId"] = number(effect, "areaId");
+        }
+    }
+    if (cmd.name == "bargains.offer") {
+        const auto id = cmd.args.at("bargainId").get<std::int32_t>();
+        const auto& record = state.at("bargains").at("records").at(std::to_string(id));
+        require(record.at("bargainId") == id && record.at("version") == cmd.args.at("version") &&
+                record.at("lastOffer") == cmd.args.at("price"));
+        auto& deal = event["bargain"] = {{"id", id}, {"version", number(record, "version")},
+                                         {"round", number(record, "round")}};
+        for (const auto* label : {"counter", "cooldown", "complete"})
+            if (record.at("status") == label) deal["status"] = label;
+        require(deal.contains("status"));
+        if (deal.at("status") == "complete") {
+            deal["paid"] = number(record, "paid");
+            deal["currencyId"] = number(record, "currencyId");
+        } else {
+            deal["readyAt"] = seconds(record.at("readyAt"));
+            if (deal.at("status") == "counter") {
+                deal["quote"] = number(record, "quote");
+                deal["expiresAt"] = seconds(record.at("expiresAt"));
+            }
+        }
+    }
+    if (cmd.name == "dungeon.claim") {
+        const auto id = cmd.args.at("dungeonId").get<std::int32_t>();
+        const auto& run = state.at("dungeons").at(std::to_string(id));
+        require(!run.contains("pendingRewards"));
+        event["dungeon"] = {{"id", id}, {"clears", number(run, "clears")},
+                            {"coopClears", number(run, "coopClears", true)}, {"pending", false}};
+    }
     if (state.contains("scene") && state.at("scene").contains("sceneId")) {
         event["scene"] = number(state.at("scene"), "sceneId");
         if (state.at("scene").contains("position")) event["position"] = position(state.at("scene").at("position"));
@@ -141,6 +217,7 @@ void project_state(Json& event, const Json& state, const Command& cmd) {
             for (const auto* label : {"win", "defeat", "retreat", "timeout", "objective"}) {
                 if (outcome == label) event[section] = {{"id", number(last, key)}, {"result", label}};
             }
+            if (field && event.contains(section)) project_pulse(event[section], last);
             if (trial && event.contains(section)) {
                 const auto id = number(last, key);
                 event[section]["rewardReady"] = battle.at("records").at(std::to_string(id)).contains("pending");
@@ -259,6 +336,23 @@ struct Packets {
                                    "SCENE_STEP_TOO_LARGE", "SCENE_OBSTRUCTED", "NOT_AN_INTERLUDE", "INTERLUDE_NOT_READY",
                                    "NOT_STORY_DELIVERY", "STORY_REGION_REQUIRED", "STORY_COST_MISMATCH",
                                    "INVENTORY_FULL", "INSUFFICIENT_ITEMS", "STACK_LIMIT", "DAILY_ALREADY_CLAIMED",
+                                   "ACCOUNT_UNAVAILABLE", "ALREADY_INVITED", "ALREADY_IN_ROOM", "APPLICATION_COOLDOWN",
+                                   "APPLICATION_LIMIT", "APPLICATION_NOT_FOUND", "APPLICATION_PENDING", "APPROVAL_REQUIRED",
+                                   "COOP_ALREADY_STARTED", "COOP_NOT_STARTED", "COOP_POINT_MISMATCH", "COOP_UNAVAILABLE",
+                                   "DUNGEON_CLAIM_REQUIRED", "DUNGEON_COOLDOWN", "DUNGEON_FULL", "DUNGEON_PARTY_SIZE",
+                                   "HANDOFF_PENDING", "HANDOFF_USED", "HOST_REQUIRED", "INVALID_ROOM_PHASE",
+                                   "INVITATION_LIMIT", "INVITATION_REQUIRED", "NOT_ALL_READY", "NOT_INVITED", "NOT_IN_ROOM",
+                                   "PLAYER_DOWN", "PLAYER_NOT_DOWN", "PLAYER_OCCUPIED", "RELAY_ALREADY_ACTIVE",
+                                   "RELAY_POINT_MISMATCH", "RELAY_REQUIRED", "RESCUE_EXHAUSTED", "RESCUE_EXPIRED",
+                                   "REVIVE_ALREADY_BOUND", "REVIVE_EXHAUSTED", "REVIVE_NOT_BOUND", "REVIVE_POINT_MISMATCH",
+                                   "REVIVE_UNAVAILABLE", "ROOM_EXPIRED", "ROOM_BATTLE_ACTIVE", "SELF_TARGET", "STORY_REQUIRED", "TARGET_DOWN",
+                                   "TARGET_NOT_DOWN", "TARGET_NOT_IN_ROOM", "TURN_EXPIRED", "TURN_NOT_EXPIRED",
+                                   "TURN_REQUIRED", "UNKNOWN_DUNGEON", "UNSUPPORTED_ROOM_VERSION",
+                                   "BARGAIN_COMPLETED", "BARGAIN_LOCKED", "BARGAIN_COOLDOWN", "BARGAIN_TERMS_CHANGED",
+                                   "BARGAIN_LIMIT", "BARGAIN_RAISE_REQUIRED", "UNKNOWN_BARGAIN", "UNKNOWN_STATION",
+                                   "WRONG_SCENE", "FACILITY_OCCUPIED", "WATER_ACTIVE", "RESONANCE_UNCHANGED",
+                                   "NOT_IN_ACTIVE_TEAM", "FIELD_PARTY_SIZE", "NO_FIELD_PARTY", "SWITCH_COOLDOWN",
+                                   "ALREADY_ON_FIELD", "NOT_IN_FIELD_PARTY", "MEMBER_DEFEATED", "ATTUNEMENT_REQUIRED",
                                    "UNKNOWN_OFFER", "LIMIT_REACHED", "DAILY_DISABLED",
                                    "NO_ACTIVE_SCENE", "SCENE_NOT_READY", "CONNECTION_REQUIRED", "SNAPSHOT_TOO_LARGE"}) {
             if (reason == code) throw Rejected{reason};
@@ -269,12 +363,13 @@ struct Packets {
 }
 
 void Console::run(const Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
-                  std::int64_t revision, const Post& post, const SceneRead& read_scene,
+                  std::int64_t revision, const Post& post, const SceneRead& read_scene, const RoomRequest& request_room,
                   const std::function<void()>& check_connection,
                   Json& report) const {
     Packets packets{schema, token, kcp_port, post};
     std::size_t commands = 0, errors = 0;
     bool stale = false;
+    RoomConsole rooms;
     emit({{"event", "ready"}, {"version", revision}, {"edition", report.at("edition")},
           {"transport", report.at("transport")}, {"snapshotFrames", report.at("snapshotFrames")},
           {"hint", "help | status | quit"}});
@@ -304,7 +399,10 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
             event["command"] = cmd.name;
             if (stale && cmd.write) throw Rejected{"SYNC_REQUIRED"};
             check_connection();
-            if (cmd.name == "scene") {
+            if (cmd.name.starts_with("room.")) {
+                rooms.execute(cmd, request_room, uid, event, stale);
+                event["selfUid"] = uid;
+            } else if (cmd.name == "scene") {
                 // Publish only a complete snapshot. A read never acknowledges a
                 // changed revision or clears an outstanding sync requirement.
                 event.update(scene_view(schema, uid, read_scene(), revision));
@@ -332,6 +430,8 @@ void Console::run(const Registry& schema, std::uint32_t uid, const std::string& 
         }
         event["version"] = revision;
         event["syncRequired"] = stale;
+        if (event.contains("command") && words.front().starts_with("room."))
+            event["roomSyncRequired"] = rooms.stale();
         emit(event);
     }
     report["commands"] = commands;

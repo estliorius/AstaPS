@@ -31,6 +31,7 @@ def exercise(test, browser, guest_password):
     def login(name, password, width):
         page = browser.new_page(viewport={"width": width, "height": 840}, locale="zh-CN", service_workers="block")
         page.set_default_timeout(10000)
+        page.set_default_navigation_timeout(30000)
         page.on("pageerror", lambda error: failures.append(str(error)))
         page.route("**/*", local_only)
         page.goto(origin + "/console/")
@@ -254,6 +255,79 @@ def exercise(test, browser, guest_password):
     record = test.cli("player", "show", "7001")["state"]
     test.assertIn("claimedAt", record["stories"]["5"])
     test.assertEqual(record["inventory"]["110"], before["7001"] + 3)
+    # Visit a friend's actual arrangement without initializing the guest's home.
+    click(host, "家园")
+    click(host, "进入家园")
+    click(host, "制作漂木凳")
+    click(host, "领取漂木凳")
+    click(host, "编辑庭院")
+    click(host, "方格 1 / 1")
+    click(host, "放置家具")
+    click(host, "结束编辑")
+    original = test.cli("player", "show", "7001")["state"]["housing"]
+    click(host, "好友")
+    host.get_by_label("输入玩家 UID", exact=True).fill("7002")
+    click(host, "发出申请")
+    click(guest, "好友")
+    click(guest, "接受")
+    click(host, "刷新")
+    for page in (host, guest):
+        click(page, "查看庭院来访")
+        expect(page.get_by_label("我的庭院访问权限")).to_have_value("closed")
+
+    def permission(value, accept=True):
+        host.get_by_label("我的庭院访问权限").select_option(value)
+        host.once("dialog", lambda dialog: dialog.accept() if accept else dialog.dismiss())
+        click(host, "保存访问权限")
+
+    expect(guest.get_by_label("我的庭院访问权限").locator('[value="friends"]')).to_have_js_property("disabled", True)
+    permission("approval")
+    click(guest, "申请参观")
+    click(guest, "撤回来访申请")
+    click(guest, "申请参观")
+    click(host, "同步来访")
+    click(host, "拒绝来访 7002")
+    click(guest, "同步来访")
+    expect(guest.get_by_role("button", name="查看好友布局")).to_have_count(0)
+    click(guest, "申请参观")
+    click(host, "同步来访")
+    click(host, "允许来访 7002")
+    click(guest, "同步来访")
+    expect(guest.locator("#guest-layout")).to_have_count(0)
+    click(guest, "查看好友布局")
+    layout = guest.locator("#guest-layout")
+    expect(layout).to_contain_text("只读")
+    expect(layout).to_contain_text("漂木凳")
+    expect(layout.locator("svg.chart g")).to_have_count(1)
+    expect(layout.locator("input, button, select, textarea, [contenteditable]")).to_have_count(0)
+    for width in [320, 390, 768, 960, 1366]:
+        guest.set_viewport_size({"width": width, "height": 840})
+        check_controls(test, guest)
+        test.assertTrue(layout.evaluate("""el => {
+            const heading = el.querySelector("h3").getBoundingClientRect();
+            const chart = el.querySelector("svg").getBoundingClientRect();
+            return heading.width >= 200 && chart.width >= 200 && heading.bottom <= chart.top;
+        }"""))
+    guest.set_viewport_size({"width": 320, "height": 840})
+    check_page(guest, "visit-mobile")
+    check_page(host, "visit-host")
+    click(host, "请离访客 7002")
+    click(guest, "同步来访")
+    expect(layout).to_have_count(0)
+    permission("friends", accept=False)
+    click(host, "同步来访")
+    expect(host.get_by_label("我的庭院访问权限")).to_have_value("approval")
+    permission("friends")
+    click(guest, "申请参观")
+    click(guest, "离开好友庭院")
+    click(guest, "申请参观")
+    click(guest, "查看好友布局")
+    permission("closed")
+    click(guest, "同步来访")
+    expect(layout).to_have_count(0)
+    expect(guest.get_by_role("button", name="查看好友布局")).to_have_count(0)
+    test.assertEqual(test.cli("player", "show", "7001")["state"]["housing"], original)
+    test.assertNotIn("housing", test.cli("player", "show", "7002")["state"])
     for page in [host, guest]:
         click(page, "退出登录")
         expect(page.locator("#content")).to_be_empty()
@@ -284,6 +358,7 @@ def main():
         test.cli("account", "create", "guest", "7002", stdin=password)
         test.cli("player", "apply", "7002", "avatar.grant", stdin='{"avatarId":7}')
         test.cli("give", "7002", "110", "2147483647")
+        test.cli("give", "7001", "42", "1")
         with test.running(), sync_playwright() as pw:
             executable = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
             browser = pw.chromium.launch(executable_path=executable, headless=True)
@@ -293,7 +368,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified private and approved rooms, version conflicts, polling, turns, relays, revival, handoffs, rescue, participation rewards and story settlement.")
+    print("Verified private and approved rooms, version conflicts, polling, turns, relays, revival, handoffs, rescue, participation rewards, story settlement and private courtyard visits.")
 
 
 if __name__ == "__main__":

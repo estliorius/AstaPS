@@ -19,10 +19,17 @@ inline constexpr auto help =
     "quest.accept QUEST | quest.claim QUEST | objective.submit WATCHER COUNT [STAGE] | objective.cancel QUEST | "
     "fight ENCOUNTER AVATAR | turn basic/flare/guard/mend [TARGET] | "
     "trials.enter TRIAL | trials.turn basic/flare/guard/mend [TARGET] | trials.exit | trials.claim TRIAL | "
-    "field.start FIELD AVATAR | field.move X Z | field.focus enter/update X Z | field.focus exit | "
+    "team.switch AVATAR | resonance.attune SCENE AREA | bargains.offer ID PRICE TERMS_VERSION | "
+    "field.start FIELD AVATAR [party] | field.switch AVATAR | field.pulse | field.move X Z | field.focus enter/update X Z | field.focus exit | "
     "field.lock TARGET_OR_0 | field.tick | field.retreat | field.claim FIELD | "
     "field.skill strike/burst/guard/mend/bolt/dash [TARGET] | field.prepare SKILL [SKILL ...] | "
     "field.change SKILL [SKILL ...] | field.invoke SKILL SEQUENCE [TARGET] | "
+    "room.sync [AFTER] | room.create DUNGEON AVATAR [private/public/approval] | room.match DUNGEON AVATAR | "
+    "room.join ROOM AVATAR | room.apply ROOM | room.withdraw ROOM | room.respond UID accept/reject | "
+    "room.invite UID | room.cancelInvite UID | room.kick UID | room.leave | room.ready on/off [AVATAR] | "
+    "room.start | room.turn basic/flare/guard/mend [TARGET] | room.skip | room.restart | "
+    "room.relay POINT | room.bindRevive POINT | room.revive | room.startCoop POINT | "
+    "room.handoff UID | room.rescue UID | dungeon.claim DUNGEON | "
     "field skill numbers 1=strike 2=burst 3=guard 4=mend 5=bolt 6=dash";
 
 struct Command {
@@ -53,8 +60,13 @@ inline std::int32_t ability(const std::string& text) {
 inline Command field(const std::vector<std::string>& words) {
     const auto& name = words.front();
     const auto n = words.size();
-    if (n == 3 && name == "field.start")
-        return {name, "field.start", {{"fieldId", integer(words[1])}, {"avatarId", integer(words[2])}}};
+    if (name == "field.start" && (n == 3 || (n == 4 && words[3] == "party"))) {
+        Json args{{"fieldId", integer(words[1])}, {"avatarId", integer(words[2])}};
+        if (n == 4) args["party"] = true;
+        return {name, "field.start", std::move(args)};
+    }
+    if (n == 2 && name == "field.switch") return {name, "field.switch", {{"avatarId", integer(words[1])}}};
+    if (n == 1 && name == "field.pulse") return {name, "field.pulse", Json::object()};
     if (n == 1 && name == "field.tick") return {name, "field.tick", Json::object()};
     if (n == 1 && name == "field.retreat") return {name, "field.retreat", Json::object()};
     if (n == 2 && name == "field.claim") return {name, "field.claim", {{"fieldId", integer(words[1])}}};
@@ -95,10 +107,19 @@ inline Command field(const std::vector<std::string>& words) {
     invalid();
 }
 
+Command room(const std::vector<std::string>& words);
+
 inline Command parse(const std::vector<std::string>& words) {
     const auto& name = words.front();
     const auto n = words.size();
     auto id = [&](std::size_t index) { return integer(words.at(index)); };
+    if (n == 2 && name == "team.switch") return {name, "team.switch", {{"avatarId", id(1)}}};
+    if (n == 3 && name == "resonance.attune")
+        return {name, "resonance.attune", {{"sceneId", id(1)}, {"areaId", id(2)}}};
+    if (n == 4 && name == "bargains.offer")
+        return {name, "bargains.offer", {{"bargainId", id(1)}, {"price", id(2)}, {"version", id(3)}}};
+    if (name.starts_with("room.")) return room(words);
+    if (n == 2 && name == "dungeon.claim") return {name, "dungeon.claim", {{"dungeonId", id(1)}}};
     if (name.starts_with("field.")) return field(words);
     if (n == 1 && name == "scene") return {name, "connect/scene", Json::object(), false, false};
     if (n == 1 && (name == "sync" || name == "status"))

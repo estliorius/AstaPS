@@ -183,6 +183,7 @@ target_link_libraries(astaps_onboarding PUBLIC io::xiaohua::world io::xiaohua::p
 astaps_module(supplies native/src/domain/supplies.cpp)
 target_link_libraries(astaps_supplies PUBLIC io::xiaohua::economy)
 astaps_module(field native/src/domain/field.cpp native/src/domain/tactics.cpp)
+target_sources(astaps_field PRIVATE native/src/domain/resonance.cpp native/src/domain/field_party.cpp)
 target_link_libraries(astaps_field PUBLIC io::xiaohua::combat)
 astaps_module(challenge native/src/domain/challenge.cpp)
 target_link_libraries(astaps_challenge PUBLIC io::xiaohua::combat)
@@ -204,6 +205,10 @@ astaps_module(devices native/src/domain/devices.cpp)
 target_link_libraries(astaps_devices PUBLIC io::xiaohua::scenes io::xiaohua::economy)
 astaps_module(bargains native/src/domain/bargains.cpp)
 target_link_libraries(astaps_bargains PUBLIC io::xiaohua::devices io::xiaohua::economy)
+astaps_module(journal native/src/domain/journal.cpp)
+target_link_libraries(astaps_journal PUBLIC io::xiaohua::economy io::xiaohua::signals)
+astaps_module(estates native/src/domain/estates.cpp)
+target_link_libraries(astaps_estates PUBLIC io::xiaohua::housing)
 astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
     native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
@@ -227,6 +232,8 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::objectives
             io::xiaohua::devices
             io::xiaohua::bargains
+            io::xiaohua::journal
+            io::xiaohua::estates
             io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
@@ -252,7 +259,7 @@ target_link_libraries(astaps_kcp PRIVATE astaps_ikcp Threads::Threads OpenSSL::C
 if(WIN32)
     target_link_libraries(astaps_kcp PRIVATE ws2_32)
 endif()
-astaps_module(social native/src/social/service.cpp)
+astaps_module(social native/src/social/service.cpp native/src/social/visits.cpp)
 target_link_libraries(astaps_social PUBLIC nlohmann_json::nlohmann_json PRIVATE SQLite::SQLite3
     Threads::Threads io::xiaohua::profile io::xiaohua::support)
 
@@ -267,6 +274,7 @@ astaps_module(migration native/src/migration/migration.cpp native/src/migration/
 target_link_libraries(astaps_migration PUBLIC io::xiaohua::storage PRIVATE io::xiaohua::support io::xiaohua::world
     io::xiaohua::equipment io::xiaohua::markers io::xiaohua::profile io::xiaohua::economy)
 astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/social.cpp
+    native/src/protocol/visits.cpp
     native/src/protocol/navigation.cpp
     native/src/protocol/seasons.cpp
     native/src/protocol/housing.cpp
@@ -291,6 +299,9 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/perception.cpp
     native/src/protocol/devices.cpp
     native/src/protocol/bargains.cpp
+    native/src/protocol/journal.cpp
+    native/src/protocol/resonance.cpp
+    native/src/protocol/estates.cpp
     native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
@@ -298,7 +309,8 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
 target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social OpenSSL::Crypto)
 target_link_libraries(astaps_server PRIVATE io::xiaohua::assets io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
-astaps_module(client native/src/client/session.cpp native/src/client/play.cpp native/src/client/play_scene.cpp)
+astaps_module(client native/src/client/session.cpp native/src/client/play.cpp
+    native/src/client/play_scene.cpp native/src/client/play_rooms.cpp)
 target_link_libraries(astaps_client PUBLIC io::xiaohua::protocol
     PRIVATE io::xiaohua::kcp io::xiaohua::support io::xiaohua::transport)
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
@@ -362,6 +374,12 @@ astaps_suite(devices io::xiaohua::devices io::xiaohua::navigation)
 astaps_suite(devices_packets io::xiaohua::dispatcher)
 astaps_suite(bargains io::xiaohua::bargains)
 astaps_suite(bargains_packets io::xiaohua::dispatcher)
+astaps_suite(journal io::xiaohua::journal)
+astaps_suite(journal_packets io::xiaohua::dispatcher)
+astaps_suite(resonance io::xiaohua::players)
+astaps_suite(resonance_packets io::xiaohua::dispatcher)
+astaps_suite(estates io::xiaohua::estates)
+astaps_suite(estates_packets io::xiaohua::dispatcher)
 astaps_suite(areas io::xiaohua::dispatcher)
 astaps_suite(investigation_packets io::xiaohua::dispatcher)
 astaps_suite(coop io::xiaohua::dispatcher)
@@ -382,7 +400,10 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/native/tests/dungeons.py" $<TARGET_FILE:astaps>)
     add_test(NAME probe COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/probe.py" $<TARGET_FILE:astaps>)
-    set_tests_properties(system connect dungeons probe PROPERTIES TIMEOUT 180)
+    add_test(NAME play_rooms COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/native/tests/play_rooms.py" $<TARGET_FILE:astaps>)
+    set_tests_properties(system connect dungeons PROPERTIES TIMEOUT 180)
+    set_tests_properties(probe play_rooms PROPERTIES TIMEOUT 300)
     add_test(NAME examples COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/native/tests/examples.py" $<TARGET_FILE:astaps>)
     set_tests_properties(examples PROPERTIES TIMEOUT 120)
@@ -392,6 +413,7 @@ endif()
 
 astaps_test(kcp Threads::Threads)
 astaps_test(social io::xiaohua::storage SQLite::SQLite3 Threads::Threads)
+astaps_suite(visits io::xiaohua::dispatcher io::xiaohua::social SQLite::SQLite3 Threads::Threads)
 astaps_suite(social_packets io::xiaohua::dispatcher io::xiaohua::social SQLite::SQLite3 Threads::Threads)
 
 option(ASTAPS_MONGO_EXPORT "Build the read-only legacy export utility (Linux, libmongoc)" OFF)

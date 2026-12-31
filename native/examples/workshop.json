@@ -444,6 +444,21 @@
         "4": {"type": "ending", "text": "你画好草图，学徒按图挑了两只合适的环。", "rewards": {"101": 1}},
         "5": {"type": "ending", "text": "你把铜环交给修理工。船刚靠岸，摇铃就响了。", "rewards": {"109": 3}}
       }
+    },
+    "8": {
+      "title": "两盏灯的距离",
+      "start": 1,
+      "stages": {
+        "1": {
+          "type": "objective",
+          "text": "用两名角色分别点亮熔芯与凝霜灯台。小队进入「雾桥增援」，在首次脉冲后 1 至 5 秒内换人施放另一属性，触发连锁并获胜。",
+          "signal": "field.chain", "id": 3, "target": 1, "next": 2
+        },
+        "2": {
+          "type": "ending", "text": "桥面上擦出了火星，冰雾旋即落下。在两盏灯照亮的狭窄通道里，运货车平稳驶过。",
+          "rewards": {"102": 2, "109": 1}
+        }
+      }
     }
   },
   "navigation": {
@@ -636,6 +651,20 @@
          "attackEvery": 2, "moveEvery": 2, "windup": 2}
       ],
       "rewards": {"101": 3, "102": 2}, "firstRewards": {"109": 1}
+    },
+    "3": {
+      "name": "雾桥增援", "sceneId": 1, "anchor": [0,0,0], "enterRange": 6, "radius": 5,
+      "durationSeconds": 120, "cooldownSeconds": 10,
+      "obstacles": [{"min": [3,0,3], "max": [4,0,4]}],
+      "enemies": [
+        {"entityId": 131, "name": "木轮左卫", "position": [2,0,1], "hp": 68, "attack": 7, "reach": 3,
+         "attackEvery": 5, "moveEvery": 2, "windup": 5},
+        {"entityId": 132, "name": "木轮右卫", "position": [-2,0,1], "hp": 68, "attack": 7, "reach": 3,
+         "attackEvery": 5, "moveEvery": 2, "windup": 5},
+        {"entityId": 133, "name": "摆锤", "position": [0,0,-2], "hp": 72, "attack": 9, "reach": 3,
+         "attackEvery": 4, "moveEvery": 2, "windup": 4}
+      ],
+      "rewards": {"101": 3}, "firstRewards": {"109": 2}
     }
   },
   "challenge": {
@@ -865,6 +894,60 @@
       "requiresBargain": 81, "requiresFlag": 101,
       "currencyId": 102, "ask": 4, "reserve": 2, "items": {"103": 1, "109": 2},
       "attempts": 2, "seconds": 90, "cooldownSeconds": 20, "version": 1
+    }
+  },
+  "journal": {
+    "entries": {
+      "401": {
+        "typeId": 1, "title": "引水轮的刻度", "tutorialId": 1,
+        "sceneId": 1, "entityId": 11,
+        "text": "轮缘三道刻痕旁写着「先守，再攻两次」。读完观测站的补给教程，去守桥练习试试这串口令。"
+      },
+      "402": {
+        "typeId": 2, "title": "桥头的口令", "tutorialId": 2,
+        "requiresEntry": 401, "trialId": 301,
+        "text": "桥头守卫把口令交给了值班员。回去完成《航标试灯》，用自己的队伍到晨雾练习场校准灯光。"
+      },
+      "403": {
+        "typeId": 3, "title": "雾中的回信", "tutorialId": 2,
+        "requiresEntry": 402, "storyId": 1, "encounterId": 1,
+        "text": "观测站收到了海上的回信。纸上画着引水轮、石桥和一盏照亮归途的小灯。"
+      }
+    },
+    "rewards": {
+      "1": {"entryId": 401, "items": {"101": 2}},
+      "2": {"entryId": 403, "items": {"102": 1, "109": 1}}
+    },
+    "options": {
+      "9001": {"kind": "trialHints", "default": true},
+      "9002": {"kind": "hideRead", "default": false}
+    }
+  },
+  "resonance": {
+    "91": {"name": "熔芯灯台", "school": "ember", "sceneId": 1, "position": [0,0,-2], "range": 3},
+    "92": {"name": "凝霜灯台", "school": "frost", "sceneId": 1, "position": [2,0,-1], "range": 3},
+    "93": {"name": "岩心灯台", "school": "stone", "sceneId": 1, "position": [-2,0,-1], "range": 3}
+  },
+  "estates": {
+    "defaultModuleId": 1,
+    "modules": {
+      "1": {
+        "name": "漂木小院", "safe": [0,0,0], "door": [5,0,4],
+        "roomSceneId": 311, "roomSafe": [1,0,1],
+        "note": "窗外的栈桥通往晒网台。把漂木凳放进院里，历史舒适度达到 2 后，就能选用第二座庭院。"
+      },
+      "2": {
+        "name": "晒网台", "safe": [1,0,9], "door": [9,0,3],
+        "roomSceneId": 312, "roomSafe": [2,0,2],
+        "requiresComfort": 2, "requiresVisit": 1,
+        "note": "窗棂上刻着一盏灯和一张长凳。让它们在同一座庭院里相遇，历史舒适度达到 7 就能开辟观星台。"
+      },
+      "3": {
+        "name": "观星台", "safe": [10,0,1], "door": [4,0,8],
+        "roomSceneId": 313, "roomSafe": [3,0,1],
+        "requiresComfort": 7, "requiresVisit": 2,
+        "note": "窗台上摊着一张旧星图。北面三颗星的连线，恰好是从漂木小院到观星台的航线。"
+      }
     }
   }
 }

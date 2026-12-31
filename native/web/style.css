@@ -227,7 +227,8 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
 .field-layout .formation {grid-area: targets}
 .field-layout .skill-bar {grid-area: skills}
 .field-warning {color: #a33920; font-size: .9rem}
-.field-chart {grid-area: map; width: 100%; max-width: 26rem; margin: auto; text-align: center; container-type: inline-size}
+.field-layout > .field-chart {grid-area: map}
+.field-chart {width: 100%; max-width: 26rem; margin: auto; text-align: center; container-type: inline-size}
 .field-map {table-layout: fixed; border-spacing: 2px; width: 100%; margin: 0 auto .5rem; background: #dae9e2; border-radius: 8px}
 .field-map td {padding: 0; background: #f3faf6; border-radius: 4px}
 .field-map span {display: grid; place-items: center; aspect-ratio: 1; font: 650 .8rem/1 sans-serif}
@@ -298,6 +299,8 @@ progress {display: block; width: min(100%,260px); height: 8px; accent-color: var
 .route-planner summary {font-weight: 600; color: var(--teal); cursor: pointer}
 .route-planner > .stack {margin-top: 1rem}
 .route-planner .row small {display: block}
+#bargains .tools label {width: min(100%,10rem)}
+#devices .row,#bargains .row {scroll-margin-block: 1rem 6.5rem}
 .time-face,.season-stats {
   display: grid; align-content: center; gap: .5rem; padding: 1.4rem; border-radius: 15px;
   background: radial-gradient(circle at 83% 30%,#ffe3ad 0 1.9rem,transparent 2rem),linear-gradient(145deg,#def4eb,#eff7e9);

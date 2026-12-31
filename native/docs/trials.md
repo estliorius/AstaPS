@@ -42,7 +42,7 @@
 | 请求 | 本服行为 |
 | --- | --- |
 | `EnterTrialAvatarActivityDungeonReq` | 写入。核对 `activity_id`、`trial_avatar_index_id` 和可选的 `enter_point_id`，入场或恢复当前战斗 |
-| `GetAllSceneGalleryInfoReq` | 只读。返回当前账号仍在时限内的试炼，包含起止时间、回合数、已过波次与指定技能进度 |
+| `GetAllSceneGalleryInfoReq` | 只读。进行中的[实时遭遇](resonance.md)共享这条查询。试炼期间返回当前账号仍在时限内的试炼，包含起止时间、回合数、已过波次与指定技能进度 |
 | `ReceivedTrialAvatarActivityRewardReq` | 写入。按 `trial_avatar_index_id` 领取已结算奖励，活动编号取自奖励快照 |
 
 写入请求均须当前版本。回合指令与主动退出通过 JSON 动作提交。独立训练步骤和快速开启副本不在本服试炼规则内。

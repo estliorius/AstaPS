@@ -130,7 +130,7 @@ class Probe(unittest.TestCase):
             events = self.script(
                 "status\ntrials.enter 301\ntrials.exit\ntrials.enter 301\ntrials.turn flare\n"
                 "trials.turn guard\ntrials.turn basic\ntrials.turn basic\ntrials.claim 301\n"
-                "trials.claim 301\nquit\n", region="east", transport="https", ca=app.root / "server.pem")
+                "trials.claim 301\nroom.create 1 7\nroom.sync\nroom.leave\nquit\n", region="east", transport="https", ca=app.root / "server.pem")
             self.assertEqual(events[0]["transport"], "https")
             self.assertEqual(events[2]["trials"]["requiredSkill"], "guard")
             self.assertEqual(events[3]["trials"]["result"], "retreat")
@@ -140,6 +140,9 @@ class Probe(unittest.TestCase):
             self.assertTrue(events[8]["trials"]["rewardReady"])
             self.assertFalse(events[9]["trials"]["rewardReady"])
             self.assertEqual(events[10]["error"], "REWARD_ALREADY_CLAIMED")
+            self.assertEqual(events[11]["room"]["phase"], "lobby")
+            self.assertEqual(events[12]["room"], events[11]["room"])
+            self.assertIsNone(events[13]["room"])
             self.assertEqual(events[-1]["rejected"], 2)
             self.assertTrue(events[-1]["sessionRevoked"])
         self.assert_no_sessions()
@@ -389,6 +392,44 @@ class Probe(unittest.TestCase):
             self.assertEqual(app.cli("player", "show", "7001"), before)
         self.assert_no_sessions()
 
+    def test_play_party_pulses(self):
+        app = self.app
+        app.seed_demo()
+        # Exercise each school in a fresh encounter. The domain test verifies
+        # the six-second reaction window with a controlled clock.
+        with app.running():
+            events = self.script(
+                "enter 1\nstart 8\nteam.switch 7\nresonance.attune 1 91\nteam.switch 8\n"
+                "resonance.attune 1 92\nfield.start 3 7 party\nfield.pulse\nfield.switch 8\nfield.retreat\n"
+                "field.start 3 7 party\nfield.switch 8\nfield.pulse\nfield.retreat\nquit\n")
+        self.assertEqual(events[-1]["rejected"], 0, events)
+        self.assertEqual((events[3]["avatarId"], events[4]["school"], events[6]["school"]), (7, "ember", "frost"))
+        active = events[7]["field"]
+        self.assertEqual((active["avatarId"], list(active["bench"])), (7, ["8"]))
+        self.assertEqual(events[8]["field"]["lastPulse"]["hits"], 3)
+        self.assertEqual(events[9]["field"]["school"], "frost")
+        self.assertEqual(events[10]["field"]["lastPulse"]["school"], "ember")
+        self.assertEqual(events[12]["field"]["avatarId"], 8)
+        self.assertEqual(events[13]["field"]["lastPulse"]["school"], "frost")
+        self.assertEqual(events[14]["field"]["result"], "retreat")
+        self.assert_no_sessions()
+
+    def test_bargain_terms_and_receipt(self):
+        app = self.app
+        app.seed_demo()
+        with app.running():
+            events = self.script("enter 1\nbargains.offer 81 1 2\nbargains.offer 81 1 1\n"
+                                 "bargains.offer 81 1 1\nbargains.offer 81 5 1\nbargains.offer 81 6 1\nquit\n")
+        self.assertEqual(events[2]["error"], "BARGAIN_TERMS_CHANGED")
+        self.assertEqual(events[3]["bargain"]["status"], "counter")
+        self.assertEqual(events[3]["bargain"]["quote"], 6)
+        self.assertEqual(events[4]["error"], "BARGAIN_RAISE_REQUIRED")
+        self.assertEqual(events[5]["bargain"], {"id": 81, "status": "complete", "paid": 5, "round": 2,
+                                                "version": 1, "currencyId": 101})
+        self.assertEqual(events[6]["error"], "BARGAIN_COMPLETED")
+        self.assertEqual(events[5]["version"], events[6]["version"])
+        self.assert_no_sessions()
+
     def test_play_conflict_sync_and_rotation(self):
         app = self.app
         app.seed_demo()
@@ -450,7 +491,9 @@ class Probe(unittest.TestCase):
                       "field.focus update 0 0", "field.lock -1", "field.move -0 1", "field.move 1.0 0",
                       "field.invoke 6 1 111", "field.prepare 1 strike", "field.change 1 2 3 4 5",
                       "field.skill 7", "field.report 1 hit", "scene.move 1000001 0 0",
-                      "daily.claim 1", "shop.buy 1 -1", "craft 22 2147483648", "account list"]
+                      "bargains.offer 81 1", "bargains.offer 81 0 1", "bargains.offer 81 5 1 9",
+                      "field.start 3 7 true", "field.switch 0", "field.pulse 7", "resonance.attune 1 91 frost",
+                      "team.switch 7 8", "daily.claim 1", "shop.buy 1 -1", "craft 22 2147483648", "account list"]
             events = self.script("\n".join(denied))
             self.assertEqual([event["error"] for event in events[1:-1]], ["INVALID_COMMAND"] * len(denied))
             self.assertEqual(events[-1]["version"], before["version"])

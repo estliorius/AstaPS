@@ -25,6 +25,20 @@
          "attackEvery": 2, "moveEvery": 2, "windup": 2}
       ],
       "rewards": {"101": 3, "102": 2}, "firstRewards": {"109": 1}
+    },
+    "3": {
+      "name": "雾桥增援", "sceneId": 1, "anchor": [0,0,0], "enterRange": 6, "radius": 5,
+      "durationSeconds": 120, "cooldownSeconds": 10,
+      "obstacles": [{"min": [3,0,3], "max": [4,0,4]}],
+      "enemies": [
+        {"entityId": 131, "name": "木轮左卫", "position": [2,0,1], "hp": 68, "attack": 7, "reach": 3,
+         "attackEvery": 5, "moveEvery": 2, "windup": 5},
+        {"entityId": 132, "name": "木轮右卫", "position": [-2,0,1], "hp": 68, "attack": 7, "reach": 3,
+         "attackEvery": 5, "moveEvery": 2, "windup": 5},
+        {"entityId": 133, "name": "摆锤", "position": [0,0,-2], "hp": 72, "attack": 9, "reach": 3,
+         "attackEvery": 4, "moveEvery": 2, "windup": 4}
+      ],
+      "rewards": {"101": 3}, "firstRewards": {"109": 2}
     }
   }
 }

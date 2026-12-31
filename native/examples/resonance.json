@@ -1,0 +1,7 @@
+{
+  "resonance": {
+    "91": {"name": "熔芯灯台", "school": "ember", "sceneId": 1, "position": [0,0,-2], "range": 3},
+    "92": {"name": "凝霜灯台", "school": "frost", "sceneId": 1, "position": [2,0,-1], "range": 3},
+    "93": {"name": "岩心灯台", "school": "stone", "sceneId": 1, "position": [-2,0,-1], "range": 3}
+  }
+}

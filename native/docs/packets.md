@@ -165,7 +165,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 | 请求 | 写存档 | 行为 |
 | --- | --- | --- |
-| `TryEnterHomeReq` | 是 | 进入自己的家园 |
+| `TryEnterHomeReq` | 条件 | 进入自己的家园需要存档版本。指定好友的 `target_uid` 发起[家园参观](visits.md)，由社交服务单独处理 |
 | `HomeChangeEditModeReq` | 是 | 请求切换编辑模式 |
 | `HomeEnterEditModeFinishReq` | 是 | 确认进入编辑模式 |
 | `HomeUpdateArrangementInfoReq` | 是 | 校验家具库存与坐标并保存布置 |
@@ -445,7 +445,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | --- | --- | --- |
 | `EnterTrialAvatarActivityDungeonReq` | 是 | 选择当前开放的试炼，进入或恢复服务器配置的临时队伍 |
 | `ReceivedTrialAvatarActivityRewardReq` | 是 | 领取试炼首胜奖励快照 |
-| `GetAllSceneGalleryInfoReq` | 否 | 查询本人进行中的试炼、回合与目标进度 |
+| `GetAllSceneGalleryInfoReq` | 否 | 查询当前试炼的回合与目标进度，或实时战斗的时限、击败数、存活队员数和连锁次数 |
 
 ## 分阶段组合任务
 
@@ -491,6 +491,40 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `GetBargainDataReq` | 否 | 读取指定交易的报价与剩余耐心 |
 | `BargainOfferPriceReq` | 是 | 独立提交报价。成交时按实际价格扣费发货，未成交时记录还价和冷却 |
 
+## 图鉴与线索
+
+[规则与示例](journal.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `GetPushTipsRewardReq` | 是 | 逐项核对教程与图鉴条件，整批领取一次性奖励 |
+| `SetCodexPushtipsReadReq` | 是 | 在满足前置图鉴和行动条件后记录阅读 |
+| `GetMapMarkTipsReq` | 否 | 读取可用试炼的地图提示，遵循个人提示开关 |
+| `SetOpenStateReq` | 是 | 仅修改配置准许的个人显示开关 |
+
+## 实时换人和属性脉冲
+
+[规则与示例](resonance.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `AvatarChangeElementTypeReq` | 是 | 在当前灯台切换出场角色的属性。应答使用 AvatarSkillDepotChangeNotify |
+| `MassiveEntityElementOpBatchNotify` | 是 | 以本人当前格为中心施放范围脉冲，确认受理。命中与伤害由服务端结算 |
+
+## 庭院方案与室内参观
+
+[规则与示例](estates.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `HomeChooseModuleReq` | 是 | 检查舒适度和来访条件，解锁庭院方案 |
+| `HomeChangeModuleReq` | 是 | 结算生产并切换庭院，保存当前布置 |
+| `HomeModuleSeenReq` | 是 | 记录已经查看的已解锁庭院 |
+| `HomeSaveArrangementNoChangeReq` | 是 | 核验未改动的布局并退出编辑 |
+| `HomeSceneInitFinishReq` | 是 | 完成入户并返回可用传送点 |
+| `HomeTransferReq` | 是 | 传送至当前庭院解锁的目标 |
+| `HomeSceneJumpReq` | 是 | 往返庭院与对应观景室 |
+
 ## 已认证连接与进场
 
 以下 6 种请求仅在游戏节点接入连接服务时生效。请求无需存档版本，不能变更账号或绕过认证。
@@ -506,9 +540,9 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `PostEnterSceneReq` | 标记本次连接就绪 |
 | `PlayerSetPauseReq` | 更新已就绪连接的暂停标记，不能暂停服务端时钟 |
 
-## 好友、屏蔽与私聊（11 种）
+## 好友、屏蔽、私聊和家园参观（14 种）
 
-游戏节点接入 `social::Service` 后增加以下 11 个社交请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
+游戏节点接入 `social::Service` 后增加以下 14 个社交请求。直接构造 `Dispatcher` 时若省略第三个参数，以下请求不会列入 `data.handlers`，调用会返回 `UNSUPPORTED_PACKET`。社交操作与 [JSON 社交接口](social.md) 共用数据库和权限规则，无需创建玩家存档。凡有 `target_uid` 的社交请求都必须指定对方的 UID，范围为 1 至 2147483647。操作者和消息发送人只取自已认证会话。
 
 | 请求 | 行为 |
 | --- | --- |
@@ -522,9 +556,12 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `PullPrivateChatReq` | 查询一位好友的历史记录，`pull_num` 为 1 至 50，默认 20。用 `from_sequence` 获取严格早于该编号的消息 |
 | `PullRecentChatReq` | 每位可私聊的好友只取最新一条消息，再按 `begin_sequence` 筛出编号更小的条目。取最近的 `pull_num` 条，范围 1 至 60，默认 60 |
 | `GetFriendShowAvatarInfoReq` | 使用 `uid` 指定好友，返回其选择公开的角色编号。未公开时列表为空 |
+| `SetFriendEnterHomeOptionReq` | 设置好友访问策略，返回 `PlayerHomeCompInfoNotify` |
+| `PlayerApplyEnterHomeResultReq` | 审批当前 `apply_uid` 的请求，`is_agreed` 省略表示拒绝 |
+| `HomeKickPlayerReq` | 指定 `target_uid` 请离一人，或只传 `is_kick_all:true` 取消全部访问和申请 |
 | `ReadPrivateChatReq` | 请求没有消息编号。标记至服务端查询时该对话的最新一条，之后到达的消息仍未读。空对话无需更新 |
 
-除 `PrivateChatReq` 外，回复为同名前缀的 `Rsp`。列表中的 `FriendBrief` 仅填充 `uid`，不读取对方的存档、在线状态或已读位置。当前命令表没有添加和移除屏蔽的请求。屏蔽、解除屏蔽和撤回已发申请请使用 `POST /api/v1/social` 的 `friend.block`、`friend.unblock` 和 `friend.cancel`。
+除 `PrivateChatReq`、`SetFriendEnterHomeOptionReq` 外，回复为同名前缀的 `Rsp`。列表中的 `FriendBrief` 仅填充 `uid`，不读取对方的存档、在线状态或已读位置。当前命令表没有添加和移除屏蔽的请求。屏蔽、解除屏蔽和撤回已发申请请使用 `POST /api/v1/social` 的 `friend.block`、`friend.unblock` 和 `friend.cancel`。
 
 只有双方账号可用、互为好友且没有屏蔽时才可私聊。接收方主动拉取消息，支持离线保存。文本中的命令前缀没有特殊含义，图标和分享内容返回 `UNSUPPORTED_CHAT_CONTENT`。两个拉取请求都返回按编号升序排列的 `chat_info`，不会自动标为已读。分页参数为 0 等同省略。翻到上一页时传入当前页首条的 `sequence`。
 

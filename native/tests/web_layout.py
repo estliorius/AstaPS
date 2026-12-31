@@ -14,10 +14,11 @@ def check_controls(test, page):
             const name = node.localName + "[" + index + "]";
             if (rect.left < -1 || rect.right > innerWidth + 1) issues.push(name + " outside viewport");
             const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-            // A status toast should never intercept the center of a control.
+            // Chromium may round a fractional center past the last visible
+            // pixel. Hit-test the containing pixel, including edge controls.
             if (x >= 0 && x < innerWidth && y >= 0 && y < innerHeight &&
                 !node.disabled && getComputedStyle(node).pointerEvents !== "none" &&
-                !node.contains(document.elementFromPoint(x, y))) issues.push(name + " obscured");
+                !node.contains(document.elementFromPoint(Math.floor(x), Math.floor(y)))) issues.push(name + " obscured");
             for (const [other, bounds] of controls) {
                 const overlap = (a, b, c, d) => Math.min(b, d) - Math.max(a, c);
                 if (overlap(rect.left, rect.right, bounds.left, bounds.right) > 1 &&

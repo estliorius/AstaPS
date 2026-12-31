@@ -18,6 +18,7 @@ inline bool starts_battle(std::string_view action) {
 // the avatar. Recheck the room inside the same database write transaction.
 inline bool needs_free_room(std::string_view action) {
     return starts_battle(action) || action.starts_with("hazards.") || action.starts_with("devices.") ||
+           action == "resonance.attune" || action.starts_with("estates.") ||
            action == "bargains.offer" || action == "scene.move" ||
            action == "scene.tick" || action == "facilities.reserve" || action == "facilities.create" ||
            action == "facilities.sit" || action == "facilities.board";

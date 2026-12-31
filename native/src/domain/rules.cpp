@@ -1,4 +1,7 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/estates.hpp>
+#include <io/xiaohua/domain/resonance.hpp>
+#include <io/xiaohua/domain/journal.hpp>
 #include <io/xiaohua/domain/bargains.hpp>
 #include <io/xiaohua/domain/devices.hpp>
 #include <io/xiaohua/domain/objectives.hpp>
@@ -59,6 +62,7 @@ constexpr Section sections[] = {
     {"scenes", scenes::validate, scenes::catalog},
     {"facilities", facilities::validate, facilities::catalog},
     {"field", field::validate, field::catalog},
+    {"resonance", resonance::validate, resonance::catalog},
     {"dungeons", dungeons::validate, dungeons::catalog},
     {"stories", stories::validate, stories::catalog},
     {"tower", tower::validate, tower::catalog},
@@ -72,6 +76,8 @@ constexpr Section sections[] = {
     {"objectives", objectives::validate, objectives::catalog},
     {"devices", devices::validate, devices::catalog},
     {"bargains", bargains::validate, bargains::catalog},
+    {"journal", journal::validate, journal::catalog},
+    {"estates", estates::validate, estates::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -129,6 +135,7 @@ constexpr Route routes[] = {
     {"devices", emit<devices::apply>},
     {"dungeon", [](const Action& a) { return dungeons::apply(a.state, a.name, a.args, a.rules); }},
     {"equipment", apply<equipment::apply>},
+    {"estates", apply<estates::apply>},
     {"expedition", [](const Action& a) { return expeditions::apply(a.state, a.name, a.args, a.rules, a.now); }},
     {"facilities", emit<facilities::apply>},
     {"field", emit<field::apply>},
@@ -139,6 +146,7 @@ constexpr Route routes[] = {
     {"inventory", apply<economy::apply>},
     {"investigation", apply<investigation::apply>},
     {"item", apply<economy::apply>},
+    {"journal", apply<journal::apply>},
     {"mail", apply<economy::apply>},
     {"map", [](const Action& a) { return markers::apply(a.state, a.name, a.args); }},
     {"objective", apply<objectives::apply>},
@@ -148,6 +156,7 @@ constexpr Route routes[] = {
     {"profile", profile_action},
     {"quest", apply<world::apply>},
     {"residents", apply<residents::apply>},
+    {"resonance", apply<resonance::apply>},
     {"scene", emit<scenes::apply>},
     {"season", apply<seasons::apply>},
     {"shop", apply<economy::apply>},
@@ -183,11 +192,10 @@ void progress(Json& state, std::string_view action, const Json& args, const Json
 
     const auto original = signals.size();
     for (std::size_t i = 0; i < original; ++i) {
-        if (signals[i].type == "combat.win" || signals[i].type == "dungeon.clear" || signals[i].type == "field.clear") {
-            // The interpreter may append a flag event and reallocate the array.
-            const auto trigger = signals[i];
-            scenes::react(state, trigger, rules, now, signals);
-        }
+        // The interpreter may append a flag event and reallocate the array.
+        // Only the original domain events can invoke hooks in this action.
+        const auto trigger = signals[i];
+        scenes::react(state, trigger, rules, now, signals);
     }
     if (!signals.empty()) {
         objectives::after(state, signals, now);
@@ -232,7 +240,7 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
          action == "tower.select" || action == "tower.enter") &&
         rule_data::section(state, "challenge").contains("active"))
         throw Error("CHALLENGE_IN_PROGRESS");
-    if ((prefix == "scene" || prefix == "waypoint" || action == "combat.start" ||
+    if ((prefix == "scene" || prefix == "waypoint" || prefix == "team" || action == "combat.start" ||
          action == "tower.select" || action == "tower.enter" || action == "story.deliver") &&
         rule_data::section(state, "field").contains("active"))
         throw Error("FIELD_IN_PROGRESS");
@@ -241,7 +249,7 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
     // Restrict a temporary obstacle projection to actions that consume scene
     // geometry. Never mutate the shared configuration or another player's map.
     const bool needs_geometry = prefix == "scene" || prefix == "facilities" || prefix == "hazards" ||
-                                prefix == "field" || prefix == "waypoint";
+                                prefix == "field" || prefix == "waypoint" || prefix == "resonance";
     const auto adjusted = needs_geometry ? devices::overlay(state, data_, now) : std::nullopt;
     if (route == std::end(routes) || route->prefix != prefix ||
         !route->run({state, action, args, adjusted ? *adjusted : data_, now, admin, signals}))
@@ -249,6 +257,7 @@ void Rules::apply(Json& state, std::string_view action, const Json& args, std::i
     if (action == "quest.accept") objectives::accept(state, args.at("questId"), data_, now);
     hazards::after(state, action, args, data_, now);
     facilities::after(state, action, signals);
+    estates::after(state, action, data_, now);
     if (!admin) {
         events_.after(state, action, args, data_, now);
         progress(state, action, args, data_, now, signals);

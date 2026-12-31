@@ -1,0 +1,24 @@
+{
+  "estates": {
+    "defaultModuleId": 1,
+    "modules": {
+      "1": {
+        "name": "漂木小院", "safe": [0,0,0], "door": [5,0,4],
+        "roomSceneId": 311, "roomSafe": [1,0,1],
+        "note": "窗外的栈桥通往晒网台。把漂木凳放进院里，历史舒适度达到 2 后，就能选用第二座庭院。"
+      },
+      "2": {
+        "name": "晒网台", "safe": [1,0,9], "door": [9,0,3],
+        "roomSceneId": 312, "roomSafe": [2,0,2],
+        "requiresComfort": 2, "requiresVisit": 1,
+        "note": "窗棂上刻着一盏灯和一张长凳。让它们在同一座庭院里相遇，历史舒适度达到 7 就能开辟观星台。"
+      },
+      "3": {
+        "name": "观星台", "safe": [10,0,1], "door": [4,0,8],
+        "roomSceneId": 313, "roomSafe": [3,0,1],
+        "requiresComfort": 7, "requiresVisit": 2,
+        "note": "窗台上摊着一张旧星图。北面三颗星的连线，恰好是从漂木小院到观星台的航线。"
+      }
+    }
+  }
+}

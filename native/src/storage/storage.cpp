@@ -198,6 +198,12 @@ bool check_integrity(sqlite3* db) {
             LEFT JOIN social_messages m USING(lo,hi) LIMIT 0
         )");
     }
+    if (scalar(db, "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'social_home_*'") != 0) {
+        Statement homes(db, R"(
+            SELECT l.id,l.guest,l.host,l.approved,l.until_at,l.guest_until,l.host_until,p.policy,p.revision
+            FROM social_home_live l JOIN social_home_access p ON p.owner=l.host LIMIT 0
+        )");
+    }
     if (!internal::verify_rooms(db)) return false;
     Statement records(db, "SELECT state FROM players");
     while (records.row()) (void)parse_player(records.text(0, max_player_bytes));

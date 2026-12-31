@@ -5,7 +5,8 @@
 
 namespace io::xiaohua::protocol {
 
-// Social transactions never read or modify a player save or its revision.
+// Social transactions may project opted-in public data, but never
+// write a player's save or change its revision.
 struct SocialRoute {
     std::string_view request;
     std::string_view response;

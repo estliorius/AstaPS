@@ -70,6 +70,7 @@
 | --- | --- |
 | `scene.enter`、`scene.interact`、`scene.flag` | 场景、交互实体、脚本标记。标记须有对应的场景脚本设置步骤 |
 | `dungeon.coop` | 开启合作点、达到贡献人数且最终通关的实际贡献者，编号使用副本号 |
+| `field.react`、`field.chain` | [小队战斗](resonance.md)中的属性连锁命中数、触发过连锁并获胜的场次，编号均为实时遭遇编号 |
 | `combat.win`、`field.clear`、`dungeon.clear` | 回合战斗、[实时遭遇](field.md)、多人副本 |
 | `quest.claim`、`achievement.claim` | `world` 中的任务、成就 |
 | `device.activate` | [装置](devices.md)模板编号，仅首次启用产生事件，支持回查放置或启用的历史 |

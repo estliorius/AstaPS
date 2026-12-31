@@ -1,6 +1,6 @@
 # 私人家园
 
-[家园示例](../examples/housing.json) 在顶层 `housing` 中定义一座 12 × 12 方格的私人庭院。每名玩家独立保存制作队列、家具、布局、模板与收益。只有本人能进入，模板仅在本人的存档内使用。
+[家园示例](../examples/housing.json) 在顶层 `housing` 中定义一座 12 × 12 方格的私人庭院。每名玩家独立保存制作队列、家具、布局、模板与收益。只有本人能管理家园，模板仅在本人的存档内使用。也可主动开放[好友来访](visits.md)。
 
 ## 从制作到领取收益
 
@@ -47,7 +47,7 @@
 
 | 请求 | 对应操作 |
 | --- | --- |
-| `TryEnterHomeReq` | 进入本人家园，可选 `target_uid` 必须为本人 |
+| `TryEnterHomeReq` | 进入本人家园。指定好友的 `target_uid` 会发起独立的[参观请求](visits.md) |
 | `FurnitureMakeReq` | 查询工位、当前制作订单和累计持有数量 |
 | `FurnitureMakeStartReq`、`FurnitureMakeCancelReq`、`TakeFurnitureMakeReq` | 以 `make_id` 表示家具编号，开工可指定 `avatar_id`，取消与领取还需工位 `index`。不支持立即完成 |
 | `HomeChangeEditModeReq`、`HomeEnterEditModeFinishReq` | 通过 `is_enter_edit_mode` 开始或结束编辑，后者确认编辑已准备就绪 |

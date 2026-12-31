@@ -1,11 +1,15 @@
 #include <io/xiaohua/protocol/dispatcher.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include "social.hpp"
+#include "visits.hpp"
 #include <io/xiaohua/protocol/connection.hpp>
 #include "handlers.hpp"
 #include "binary.hpp"
 #include <io/xiaohua/domain/rule_data.hpp>
 #include "areas.hpp"
+#include "estates.hpp"
+#include "resonance.hpp"
+#include "journal.hpp"
 #include "bargains.hpp"
 #include "devices.hpp"
 #include "perception.hpp"
@@ -353,6 +357,13 @@ Json backup_team(Context& ctx) {
 Json switch_avatar(Context& ctx) {
     if (ctx.in.contains("move_pos") || ctx.in.contains("skill_id")) throw Error("UNSUPPORTED_AVATAR_ACTION");
     const auto member = identifier(ctx.in.value("guid", ""));
+    if (section(ctx.read(), "field").contains("active")) {
+        domain::rule_data::fields(ctx.in, {"guid"});
+        const auto& updated = ctx.change("field.switch", {{"avatarId", member}});
+        const auto& run = section(section(updated, "field"), "active");
+        if (!run.empty()) return {{"cur_guid", run.at("member").at("avatarId")}};
+        return {{"cur_guid", updated.at("world").at("activeAvatarId")}};
+    }
     const auto& state = ctx.change("team.switch", {{"avatarId", member}});
     return {{"cur_guid", state.at("world").at("activeAvatarId")}};
 }
@@ -364,6 +375,13 @@ struct Route {
     bool mutates;
     bool (*read_only)(const Json&) = nullptr;
 };
+
+Json active_gallery(Context& ctx) {
+    // A trial and a field encounter are mutually exclusive. They share the
+    // same query opcode, including when the query runs inside a bundle.
+    if (section(ctx.read(), "field").contains("active")) return resonance_packet(ctx);
+    return trials_packet(ctx);
+}
 
 Json bundle(Context& ctx);
 
@@ -549,7 +567,7 @@ constexpr Route routes[] = {
     {"ExecuteGroupTriggerReq", "GadgetStateNotify", hazards_packet, true},
     {"EnterTrialAvatarActivityDungeonReq", "EnterTrialAvatarActivityDungeonRsp", trials_packet, true},
     {"ReceivedTrialAvatarActivityRewardReq", "ReceivedTrialAvatarActivityRewardRsp", trials_packet, true},
-    {"GetAllSceneGalleryInfoReq", "GetAllSceneGalleryInfoRsp", trials_packet, false},
+    {"GetAllSceneGalleryInfoReq", "GetAllSceneGalleryInfoRsp", active_gallery, false},
     {"AddQuestContentProgressReq", "AddQuestContentProgressRsp", objectives_packet, true},
     {"_AddQuestContentProgressBatchReq", "_AddQuestContentProgressBatchRsp", objectives_packet, true},
     {"WatcherEventNotify", "WatcherEventNotify", objectives_packet, true},
@@ -566,6 +584,19 @@ constexpr Route routes[] = {
     {"GetAllActivatedBargainDataReq", "GetAllActivatedBargainDataRsp", bargains_packet, false},
     {"GetBargainDataReq", "GetBargainDataRsp", bargains_packet, false},
     {"BargainOfferPriceReq", "BargainOfferPriceRsp", bargains_packet, true},
+    {"GetPushTipsRewardReq", "GetPushTipsRewardRsp", journal_packet, true},
+    {"SetCodexPushtipsReadReq", "SetCodexPushtipsReadRsp", journal_packet, true},
+    {"GetMapMarkTipsReq", "GetMapMarkTipsRsp", journal_packet, false},
+    {"SetOpenStateReq", "SetOpenStateRsp", journal_packet, true},
+    {"AvatarChangeElementTypeReq", "AvatarSkillDepotChangeNotify", resonance_packet, true},
+    {"MassiveEntityElementOpBatchNotify", "MassiveEntityElementOpBatchNotify", resonance_packet, true},
+    {"HomeChooseModuleReq", "HomeChooseModuleRsp", estates_packet, true},
+    {"HomeChangeModuleReq", "HomeChangeModuleRsp", estates_packet, true},
+    {"HomeModuleSeenReq", "HomeModuleSeenRsp", estates_packet, true},
+    {"HomeSaveArrangementNoChangeReq", "HomeSaveArrangementNoChangeRsp", estates_packet, true},
+    {"HomeSceneInitFinishReq", "HomeMarkPointNotify", estates_packet, true},
+    {"HomeTransferReq", "ScenePlayerLocationNotify", estates_packet, true},
+    {"HomeSceneJumpReq", "ScenePlayerLocationNotify", estates_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},
@@ -658,7 +689,8 @@ nlohmann::json Dispatcher::catalog(const Registry& registry, bool include_social
                           {"scope", category}, {"ifMatch", match}});
     };
     for (const auto& route : routes) {
-        const auto* match = route.read_only ? "conditional" : route.mutates ? "required" : "none";
+        const auto* match = route.read_only || (include_social && route.request == "TryEnterHomeReq")
+            ? "conditional" : route.mutates ? "required" : "none";
         append(route.request, route.response, route.handler == ping ? "heartbeat" : "player", match);
     }
     if (include_rooms)
@@ -710,6 +742,14 @@ Reply Dispatcher::dispatch(std::int32_t uid, const Frame& request, std::optional
     if (step != opening.end()) {
         if (!access || access->uid != uid) throw Error("SESSION_REQUIRED");
         return {connections_->answer(registry_, *access, *step, input, std::move(header), social_), {}};
+    }
+    // A request to visit a friend is a social operation. The personal
+    // handler still requires a revision for entering one's own home.
+    // Nested commands go through that personal handler and cannot visit.
+    if (social_ && name == "TryEnterHomeReq" && input.contains("target_uid") && input.at("target_uid") != uid) {
+        const auto response = visits::request(*social_, uid, input);
+        return {Frame{registry_.id(route->response).value(), std::move(header),
+                      registry_.encode(route->response, response)}, {}};
     }
     const bool write = !is_social && route->mutates && (!route->read_only || !route->read_only(input));
     if (write && !revision) throw Error("REVISION_REQUIRED");

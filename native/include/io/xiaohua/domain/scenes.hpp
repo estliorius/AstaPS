@@ -14,7 +14,7 @@ Json visible(const Json& state, const Json& catalog);
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules,
            std::int64_t now, bool admin, Signals& signals);
 
-// Only pass signals produced by the authoritative combat and dungeon domains.
+// Only pass signals produced by authoritative domain transitions.
 // Scene scripts cannot invoke this hook recursively.
 void react(Json& state, const Signal& event, const Json& rules, std::int64_t now, Signals& signals);
 } // namespace io::xiaohua::domain::scenes

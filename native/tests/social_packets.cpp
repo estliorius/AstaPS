@@ -90,7 +90,8 @@ void availability(Fixture& f) {
     require(expected.size() == protocol::Dispatcher::catalog(f.registry, false, false, false).size());
     for (auto name : {"GetPlayerFriendListReq", "GetPlayerAskFriendListReq", "GetPlayerBlacklistReq",
                       "AskAddFriendReq", "DealAddFriendReq", "DeleteFriendReq", "PrivateChatReq",
-                      "PullPrivateChatReq", "PullRecentChatReq", "ReadPrivateChatReq", "GetFriendShowAvatarInfoReq"}) {
+                      "PullPrivateChatReq", "PullRecentChatReq", "ReadPrivateChatReq", "GetFriendShowAvatarInfoReq",
+                      "SetFriendEnterHomeOptionReq", "PlayerApplyEnterHomeResultReq", "HomeKickPlayerReq"}) {
         expected.push_back(name);
         rejects([&] { base.dispatch(1, f.frame(name, Json::object()), {}); }, "UNSUPPORTED_PACKET");
     }
@@ -247,5 +248,5 @@ int main() {
     require(!fixture.db.load_player(2) && !fixture.db.load_player(3));
     Fixture other;
     display(other);
-    std::cout << "11 social packet handlers verified\n";
+    std::cout << "14 social packet handlers verified\n";
 }

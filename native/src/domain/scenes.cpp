@@ -1,5 +1,6 @@
 #include <io/xiaohua/domain/scenes.hpp>
 #include "collision.hpp"
+#include "scene_hooks.hpp"
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/rule_data.hpp>
 
@@ -183,7 +184,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     const auto& scene = scenes.at(id);
     fields(scene, {"name", "spawn", "radius", "maxStep", "entities"},
            {"requiresFlags", "gateOnly", "zones", "timers", "onEnter", "onWin", "onClear", "onFieldClear",
-            "obstacles", "navVersion"});
+            "onReaction", "onCoop", "onDeal", "onDevice", "obstacles", "navVersion"});
     text(scene.at("name"), 64);
     const collision::Obstacles obstacles(scene);
     obstacles.require_free(scene.at("spawn"));
@@ -240,20 +241,22 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
         number(timer.at("delaySeconds"), 1, 86400);
         refs.script(scene, timer.at("steps"), true);
     }
-    for (const auto& [source, steps] : section(scene, "onWin").items()) {
-        identifier(source);
-        if (!section(section(rules, "combat"), "encounters").contains(source)) throw Error("UNKNOWN_EVENT_SOURCE");
-        refs.script(scene, steps);
-    }
-    for (const auto& [source, steps] : section(scene, "onFieldClear").items()) {
-        identifier(source);
-        if (!section(rules, "field").contains(source)) throw Error("UNKNOWN_EVENT_SOURCE");
-        refs.script(scene, steps);
-    }
-    for (const auto& [source, steps] : section(scene, "onClear").items()) {
-        identifier(source);
-        if (!section(rules, "dungeons").contains(source)) throw Error("UNKNOWN_EVENT_SOURCE");
-        refs.script(scene, steps);
+    for (const auto& hook : hooks) {
+        const auto& handlers = section(scene, hook.name);
+        if (handlers.empty()) continue;
+        const auto& source_table = section(rules, hook.section);
+        const auto& sources = hook.table ? section(source_table, hook.table) : source_table;
+        for (const auto& [source, steps] : handlers.items()) {
+            identifier(source);
+            if (!sources.contains(source)) throw Error("UNKNOWN_EVENT_SOURCE");
+            const auto& spec = sources.at(source);
+            if (hook.signal == "dungeon.coop" && !spec.contains("coop")) throw Error("UNKNOWN_EVENT_SOURCE");
+            const bool local = hook.signal == "field.react" || hook.signal == "bargain.complete" ||
+                               hook.signal == "device.activate";
+            if (local && (!spec.contains("sceneId") || key(spec.at("sceneId")) != id))
+                throw Error("WRONG_EVENT_SCENE");
+            refs.script(scene, steps);
+        }
     }
 }
 
@@ -630,7 +633,8 @@ Json visible(const Json& state, const Json& catalog) {
 Json catalog(const Json& rules) {
     auto scenes = section(rules, "scenes");
     for (auto& scene : scenes) {
-        for (const auto* field : {"onEnter", "onWin", "onClear", "onFieldClear", "timers"}) scene.erase(field);
+        for (const auto* field : {"onEnter", "timers"}) scene.erase(field);
+        for (const auto& hook : hooks) scene.erase(hook.name);
         if (scene.contains("zones")) {
             for (auto& zone : scene.at("zones")) {
                 for (const auto* event : {"onEnter", "onLeave", "onComplete"}) zone.erase(event);
@@ -679,13 +683,12 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
 
 void react(Json& state, const Signal& event, const Json& rules, std::int64_t now, Signals& signals) {
     if (!state.contains("scene")) return;
-    const auto hook = event.type == "combat.win" ? "onWin" : event.type == "dungeon.clear" ? "onClear" :
-                      event.type == "field.clear" ? "onFieldClear" : nullptr;
-    if (!hook) return;
+    const auto hook = std::ranges::find(hooks, event.type, &Hook::signal);
+    if (hook == std::end(hooks)) return;
     const auto& record = section(state, "scene");
     if (!record.contains("sceneId")) throw Error("INVALID_SCENE_STATE");
     const auto& scene = section(section(rules, "scenes"), key(record.at("sceneId")));
-    const auto& handlers = section(scene, hook);
+    const auto& handlers = section(scene, hook->name);
     const auto it = handlers.find(std::to_string(event.id));
     if (it == handlers.end()) return;
     Engine engine(state, rules, now);

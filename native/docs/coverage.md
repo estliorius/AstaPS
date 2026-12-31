@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **280** 个请求处理器，其中 256 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **296** 个请求处理器，其中 272 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（256）
+## 原生版已注册同名处理器（272）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -29,6 +29,7 @@
 | `AddQuestContentProgressReq` | 20658 | `HandlerAddQuestContentProgressReq` | `AddQuestContentProgressRsp` |
 | `AskAddFriendReq` | 27856 | `HandlerAskAddFriendReq` | `AskAddFriendRsp` |
 | `AvatarChangeCostumeReq` | 20507 | `HandlerAvatarChangeCostumeReq` | `AvatarChangeCostumeRsp` |
+| `AvatarChangeElementTypeReq` | 27568 | `HandlerAvatarChangeElementTypeReq` | `AvatarSkillDepotChangeNotify` |
 | `AvatarDieAnimationEndReq` | 2527 | `HandlerAvatarDieAnimationEndReq` | `AvatarDieAnimationEndRsp` |
 | `AvatarExpeditionAllDataReq` | 26542 | `HandlerAvatarExpeditionAllDataReq` | `AvatarExpeditionAllDataRsp` |
 | `AvatarExpeditionCallBackReq` | 20438 | `HandlerAvatarExpeditionCallBackReq` | `AvatarExpeditionCallBackRsp` |
@@ -122,6 +123,7 @@
 | `GetInvestigationMonsterReq` | 2563 | `HandlerGetInvestigationMonsterReq` | `GetInvestigationMonsterRsp` |
 | `GetMailItemReq` | 23728 | `HandlerGetMailItemReq` | `GetMailItemRsp` |
 | `GetMapAreaReq` | 26974 | `HandlerGetMapAreaReq` | `GetMapAreaRsp` |
+| `GetMapMarkTipsReq` | 9526 | `HandlerGetMapMarkTipsReq` | `GetMapMarkTipsRsp` |
 | `GetOnlinePlayerListReq` | 7431 | `HandlerGetOnlinePlayerListReq` | `GetOnlinePlayerListRsp` |
 | `GetPlayerAskFriendListReq` | 28417 | `HandlerGetPlayerAskFriendListReq` | `GetPlayerAskFriendListRsp` |
 | `GetPlayerBlacklistReq` | 29248 | `HandlerGetPlayerBlacklistReq` | `GetPlayerBlacklistRsp` |
@@ -129,6 +131,7 @@
 | `GetPlayerSocialDetailReq` | 9386 | `HandlerGetPlayerSocialDetailReq` | `GetPlayerSocialDetailRsp` |
 | `GetPlayerTokenReq` | 9973 | `HandlerGetPlayerTokenReq` | `GetPlayerTokenRsp` |
 | `GetProfilePictureDataReq` | 3943 | `HandlerGetProfilePictureDataReq` | `GetProfilePictureDataRsp` |
+| `GetPushTipsRewardReq` | 1112 | `HandlerGetPushTipsRewardReq` | `GetPushTipsRewardRsp` |
 | `GetQuestLackingResourceReq` | 4815 | `HandlerGetQuestLackingResourceReq` | `GetQuestLackingResourceRsp` |
 | `GetRegionSearchReq` | 9861 | `HandlerGetRegionSearchReq` | `RegionSearchNotify` |
 | `GetReliquaryLockGeneralOptionReq` | 26978 | `HandlerReliquaryRequests` | `GetReliquaryLockGeneralOptionRsp` |
@@ -145,10 +148,18 @@
 | `HomeAvatarSummonFinishReq` | 4723 | `HandlerHomeAvatarSummonFinishReq` | `HomeAvatarRewardEventNotify` |
 | `HomeAvatarTalkReq` | 7849 | `HandlerHomeAvatarTalkReq` | `HomeAvatarTalkRsp` |
 | `HomeChangeEditModeReq` | 26645 | `HandlerHomeChangeEditModeReq` | `HomeChangeEditModeRsp` |
+| `HomeChangeModuleReq` | 24314 | `HandlerHomeChangeModuleReq` | `HomeChangeModuleRsp` |
+| `HomeChooseModuleReq` | 3170 | `HandlerHomeChooseModuleReq` | `HomeChooseModuleRsp` |
 | `HomeEnterEditModeFinishReq` | 5785 | `HandlerHomeEnterEditModeFinishReq` | `HomeEnterEditModeFinishRsp` |
 | `HomeGetArrangementInfoReq` | 8779 | `HandlerHomeGetArrangementInfoReq` | `HomeGetArrangementInfoRsp` |
+| `HomeKickPlayerReq` | 8588 | `HandlerHomeKickPlayerReq` | `HomeKickPlayerRsp` |
+| `HomeModuleSeenReq` | 28358 | `HandlerHomeModuleSeenReq` | `HomeModuleSeenRsp` |
 | `HomeResourceTakeFetterExpReq` | 5307 | `HandlerHomeResourceTakeFetterExpReq` | `HomeResourceTakeFetterExpRsp` |
 | `HomeResourceTakeHomeCoinReq` | 2613 | `HandlerHomeResourceTakeHomeCoinReq` | `HomeResourceTakeHomeCoinRsp` |
+| `HomeSaveArrangementNoChangeReq` | 27151 | `HandlerHomeSaveArrangementNoChangeReq` | `HomeSaveArrangementNoChangeRsp` |
+| `HomeSceneInitFinishReq` | 4701 | `HandlerHomeSceneInitFinishReq` | `HomeMarkPointNotify` |
+| `HomeSceneJumpReq` | 1686 | `HandlerHomeSceneJumpReq` | `ScenePlayerLocationNotify` |
+| `HomeTransferReq` | 3587 | `HandlerHomeTransferReq` | `ScenePlayerLocationNotify` |
 | `HomeUpdateArrangementInfoReq` | 26204 | `HandlerHomeUpdateArrangementInfoReq` | `HomeUpdateArrangementInfoRsp` |
 | `ItemGivingReq` | 28329 | `HandlerItemGivingReq` | `ItemGivingRsp` |
 | `LevelupCityReq` | 3066 | `HandlerLevelupCityReq` | `LevelupCityRsp` |
@@ -160,6 +171,7 @@
 | `LeyLineChallengeStartReq` | 24017 | `HandlerStygianStartBattleReq` | `LeyLineChallengeStartRsp` |
 | `LeyLineChallengeTerminateReq` | 27135 | `HandlerStygianTerminateReq` | `LeyLineChallengeTerminateRsp` |
 | `MarkMapReq` | 28887 | `HandlerMarkMapReq` | `MarkMapRsp` |
+| `MassiveEntityElementOpBatchNotify` | 5415 | `HandlerMassiveEntityElementOpBatchNotify` | `MassiveEntityElementOpBatchNotify` |
 | `MonsterAlertChangeNotify` | 23730 | `HandlerMonsterAlertChangeNotify` | `MonsterAlertChangeNotify` |
 | `MoveTeamReq` | 21709 | `HandlerMoveTeamReq` | `MoveTeamRsp` |
 | `NpcTalkReq` | 26297 | `HandlerNpcTalkReq` | `NpcTalkRsp` |
@@ -168,6 +180,7 @@
 | `PersonalLineAllDataReq` | 7545 | `HandlerPersonalLineAllDataReq` | `PersonalLineAllDataRsp` |
 | `PersonalSceneJumpReq` | 9407 | `HandlerPersonalSceneJumpReq` | `PersonalSceneJumpRsp` |
 | `PingReq` | 7921 | `HandlerPingReq` | `PingRsp` |
+| `PlayerApplyEnterHomeResultReq` | 2451 | `HandlerPlayerApplyEnterHomeResultReq` | `PlayerApplyEnterHomeResultRsp` |
 | `PlayerApplyEnterMpReq` | 25091 | `HandlerPlayerApplyEnterMpReq` | `PlayerApplyEnterMpRsp` |
 | `PlayerApplyEnterMpResultReq` | 27007 | `HandlerPlayerApplyEnterMpResultReq` | `PlayerApplyEnterMpResultRsp` |
 | `PlayerCancelMatchReq` | 26522 | `HandlerPlayerCancelMatchReq` | `PlayerCancelMatchRsp` |
@@ -213,11 +226,14 @@
 | `SelectWorktopOptionReq` | 29298 | `HandlerSelectWorktopOptionReq` | `SelectWorktopOptionRsp` |
 | `SetBattlePassViewedReq` | 20654 | `HandlerSetBattlePassViewedReq` | `SetBattlePassViewedRsp` |
 | `SetChatEmojiCollectionReq` | 22022 | `HandlerSetChatEmojiCollectionReq` | `SetChatEmojiCollectionRsp` |
+| `SetCodexPushtipsReadReq` | 574 | `HandlerSetCodexPushtipsReadReq` | `SetCodexPushtipsReadRsp` |
 | `SetEquipAvatarPreviewReq` | 1613 | `HandlerReliquaryRequests` | `SetEquipAvatarPreviewRsp` |
 | `SetEquipBatchReq` | 737 | `HandlerReliquaryRequests` | `SetEquipBatchRsp` |
 | `SetEquipLockStateBatchReq` | 29390 | `HandlerReliquaryRequests` | `SetEquipLockStateBatchRsp` |
 | `SetEquipLockStateReq` | 29103 | `HandlerSetEquipLockStateReq` | `SetEquipLockStateRsp` |
+| `SetFriendEnterHomeOptionReq` | 23655 | `HandlerSetFriendEnterHomeOptionReq` | `PlayerHomeCompInfoNotify` |
 | `SetNameCardReq` | 23687 | `HandlerSetNameCardReq` | `SetNameCardRsp` |
+| `SetOpenStateReq` | 1019 | `HandlerSetOpenStateReq` | `SetOpenStateRsp` |
 | `SetPlayerBirthdayReq` | 4816 | `HandlerSetPlayerBirthdayReq` | `SetPlayerBirthdayRsp` |
 | `SetPlayerBornDataReq` | 22141 | `HandlerSetPlayerBornDataReq` | `SetPlayerBornDataRsp` |
 | `SetPlayerHeadImageReq` | 6541 | `HandlerSetPlayerHeadImageReq` | `SetPlayerHeadImageRsp` |
@@ -297,7 +313,7 @@
 | `TakeCityReputationParentQuestReq` | 9816 | — | `TakeCityReputationParentQuestRsp` |
 | `ToTheMoonQueryPathReq` | 6114 | — | `ToTheMoonQueryPathRsp` |
 
-## 原生版仅有编解码（72）
+## 原生版仅有编解码（56）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -308,7 +324,6 @@
 | `_GetBeyondPlayerInfoReq` | 21567 | `HandlerGetBeyondPlayerInfoReq` | — |
 | `_GetBeyondPlayerSocialInfoReq` | 25554 | `HandlerGetBeyondPlayerSocialInfoReq` | — |
 | `_MusicGameBookSettleReq` | 21847 | `HandlerMusicGameSettleReq` | — |
-| `AvatarChangeElementTypeReq` | 27568 | `HandlerAvatarChangeElementTypeReq` | — |
 | `BeyondChangeHallAvatarReq` | 23651 | `HandlerBeyondSelectAvatarReq` | — |
 | `BeyondEnterDefaultHallReq` | 21802 | `HandlerBeyondEnterDefaultHallReq` | — |
 | `BeyondHallSwitchSceneTemplateReq` | 26166 | `HandlerBeyondHallTemplateReq` | — |
@@ -328,9 +343,7 @@
 | `GetBeyondGachaInfoReq` | 26042 | `HandlerGetBeyondGachaInfoReq` | — |
 | `GetGachaInfoReq` | 27996 | `HandlerGetGachaInfoReq` | — |
 | `GetGameplayRecommendationReq` | 20404 | `HandlerReliquaryRequests` | — |
-| `GetMapMarkTipsReq` | 9526 | `HandlerGetMapMarkTipsReq` | — |
 | `GetParentQuestVideoKeyReq` | 24281 | `HandlerGetParentQuestVideoKeyReq` | — |
-| `GetPushTipsRewardReq` | 1112 | `HandlerGetPushTipsRewardReq` | — |
 | `GetReliquaryDustReq` | 27753 | `HandlerReliquaryRequests` | — |
 | `GetReliquaryDustSelectReq` | 28859 | `HandlerReliquaryRequests` | — |
 | `GetReliquaryOfferingReq` | 27350 | `HandlerReliquaryRequests` | — |
@@ -341,33 +354,20 @@
 | `GetUgcBriefInfoReq` | 25620 | `HandlerGetUgcBriefInfoReq` | — |
 | `GetUgcReq` | 22262 | `HandlerGetUgcReq` | — |
 | `HomeChangeBgmReq` | 21916 | `HandlerHomeChangeBgmReq` | — |
-| `HomeChangeModuleReq` | 24314 | `HandlerHomeChangeModuleReq` | — |
-| `HomeChooseModuleReq` | 3170 | `HandlerHomeChooseModuleReq` | — |
-| `HomeKickPlayerReq` | 8588 | `HandlerHomeKickPlayerReq` | — |
-| `HomeModuleSeenReq` | 28358 | `HandlerHomeModuleSeenReq` | — |
-| `HomeSaveArrangementNoChangeReq` | 27151 | `HandlerHomeSaveArrangementNoChangeReq` | — |
-| `HomeSceneInitFinishReq` | 4701 | `HandlerHomeSceneInitFinishReq` | — |
-| `HomeSceneJumpReq` | 1686 | `HandlerHomeSceneJumpReq` | — |
-| `HomeTransferReq` | 3587 | `HandlerHomeTransferReq` | — |
 | `IceCreatureBuildReq` | 26840 | `HandlerIceCreatureBuildReq` | — |
 | `IceCreatureGadgetRemoveReq` | 8221 | `HandlerIceCreatureGadgetRemoveReq` | — |
 | `IceCreatureLikeReq` | 27442 | `HandlerIceCreatureLikeReq` | — |
 | `IceCreatureSetTypeGadgetReq` | 29930 | `HandlerIceCreatureSetTypeGadgetReq` | — |
 | `LaunchFireworksReq` | 28398 | `HandlerLaunchFireworksReq` | — |
-| `MassiveEntityElementOpBatchNotify` | 5415 | `HandlerMassiveEntityElementOpBatchNotify` | — |
 | `McoinExchangeHcoinReq` | 25128 | `HandlerMcoinExchangeHcoinReq` | — |
 | `MonsterAIConfigHashNotify` | 5848 | `HandlerMonsterAIConfigHashNotify` | — |
 | `MusicGameStartReq` | 6275 | `HandlerMusicGameStartReq` | — |
-| `PlayerApplyEnterHomeResultReq` | 2451 | `HandlerPlayerApplyEnterHomeResultReq` | — |
 | `PlayerGetForceQuitBanInfoReq` | 26157 | `HandlerPlayerGetForceQuitBanInfoReq` | — |
 | `ReformFireworksReq` | 21494 | `HandlerReformFireworksReq` | — |
 | `ReunionBriefInfoReq` | 22239 | `HandlerReunionBriefInfoReq` | — |
 | `SceneAudioNotify` | 4834 | `HandlerSceneAudioNotify` | — |
 | `SetBeyondProfilePictureReq` | 1687 | `HandlerSetBeyondProfilePictureReq` | — |
-| `SetCodexPushtipsReadReq` | 574 | `HandlerSetCodexPushtipsReadReq` | — |
 | `SetEntityClientDataNotify` | 5398 | `HandlerSetEntityClientDataNotify` | — |
-| `SetFriendEnterHomeOptionReq` | 23655 | `HandlerSetFriendEnterHomeOptionReq` | — |
-| `SetOpenStateReq` | 1019 | `HandlerSetOpenStateReq` | — |
 | `SetPlayerPropReq` | 4527 | `HandlerSetPlayerPropReq` | — |
 | `SnezhnayaTrainCallReq` | 9454 | `HandlerSnezhnayaTrainCallReq` | — |
 | `SnezhnayaTrainSetDestReq` | 7096 | `HandlerSnezhnayaTrainSetRouteReq` | — |

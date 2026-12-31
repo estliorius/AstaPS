@@ -1,4 +1,5 @@
 #include "social.hpp"
+#include "visits.hpp"
 #include <io/xiaohua/domain/values.hpp>
 
 #include <map>
@@ -148,6 +149,9 @@ constexpr SocialRoute routes[] = {
     {"PullRecentChatReq", "PullRecentChatRsp", recent},
     {"ReadPrivateChatReq", "ReadPrivateChatRsp", read},
     {"GetFriendShowAvatarInfoReq", "GetFriendShowAvatarInfoRsp", show_avatars},
+    {"SetFriendEnterHomeOptionReq", "PlayerHomeCompInfoNotify", visits::configure},
+    {"PlayerApplyEnterHomeResultReq", "PlayerApplyEnterHomeResultRsp", visits::decide},
+    {"HomeKickPlayerReq", "HomeKickPlayerRsp", visits::kick},
 };
 } // namespace
 

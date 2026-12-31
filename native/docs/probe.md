@@ -183,9 +183,66 @@ field.tick
 
 `scene` 可以在重连后使用。连续查看不会推进场内时钟，需要结算已过去的时间时使用 `field.tick`。客户端核对单一玩家身份、帧时间、实体集合与存档版本后才显示完整结果。读取失败时不会展示部分实体，版本变化仍需 `sync`。即使选用 KCP，快照也通过游戏节点的 HTTP 接口读取。HTTPS 模式全程校验证书和主机名。
 
+### 两个终端组队
+
+用两个不同的测试账号启动 `astaps play`。两个账号要在同一实例中拥有参战角色。下面假设房主和队员都拥有角色 7，队员的 UID 为 7002。输入 `room.sync` 可在 `selfUid` 查看本人的 UID。示例中的房间号 1 请换成第一步返回的 `room.id`。每行按顺序执行，分行的命令要逐条输入。
+
+| 步骤 | 房主 | 队员 |
+| --- | --- | --- |
+| 1 | `room.create 4 7 approval` | |
+| 2 | | `room.sync`、`room.apply 1` |
+| 3 | `room.sync`，确认申请人后输入 `room.respond 7002 accept` | |
+| 4 | | `room.sync`，确认 `invited` 后输入 `room.join 1 7`、`room.ready on` |
+| 5 | `room.sync`、`room.ready on`、`room.start` | |
+| 6 | `room.startCoop 401`、`room.handoff 7002` | |
+| 7 | | `room.sync`、`room.turn basic 1` |
+| 8 | `room.sync`、`room.turn basic` | |
+
+按 `room.turnUid` 轮流行动，每次接手先 `room.sync`，查看队员血量、技能冷却、剩余敌人和行动截止时间 `turnDeadline`。目标编号从 1 开始，不指定目标时由服务端选取存活敌人。演示副本 4 的合作奖励需要至少两人亲自行动并通关，单纯交接或超时防御不计贡献。输入 `quit` 会断开客户端并撤销登录，保留房间席位。换终端或重启服务后重新登录，先 `room.sync` 恢复房间。查询不会续期，战斗计时也不会因断线暂停。
+
+| 命令 | 作用 |
+| --- | --- |
+| `room.sync [游标]` | 查看当前房间。没有入队时列出至多 50 个可见大厅，下一页使用上次返回的 `next`。只允许向当前页列出的房间申请、撤回或加入 |
+| `room.create 副本 角色 [private/public/approval]`、`room.match 副本 角色` | 默认私密，`public` 可直接加入，`approval` 需要邀请。快速匹配只使用可直接加入的公开房间，找不到会创建一个 |
+| `room.apply 房间`、`room.withdraw 房间`、`room.respond UID accept/reject` | 申请、撤回和审批。批准只产生邀请，队员自己执行 `room.join 房间 角色` |
+| `room.invite UID`、`room.cancelInvite UID`、`room.kick UID`、`room.leave` | 发出或取消邀请、非战斗期间移出成员、本人离队。战斗中离队会放弃本轮 |
+| `room.ready on/off [角色]`、`room.start`、`room.restart` | 准备或取消，所有人准备好后房主开战，结算后房主可返回大厅再准备 |
+| `room.turn basic/flare [目标]`、`room.turn guard/mend`、`room.skip` | 仅当前行动者可选技能。到达截止时间后，任一队员可以代为防御 |
+| `room.startCoop 点位`、`room.handoff UID`、`room.rescue UID` | 开启合作点、将当前回合交给存活队友、救起一位倒地队友。查看 `room.coop` 了解贡献者和剩余救援次数 |
+| `room.relay 点位`、`room.bindRevive 点位`、`room.revive` | 激活中继、本人预先绑定复活点、倒地后消耗一次额度自救。副本 3 首关可绑定 301，第二关先激活 303 再绑定 302。全灭时注意 `rescueUntil` |
+| `dungeon.claim 副本` | 背包满时奖励会暂存。腾出空间并同步后补领，重复领取返回 `REWARD_NOT_READY` |
+
+[房间](dungeons.md)使用游戏节点的 `/api/v1/dungeons`，只显示必要的数字、状态与固定标签，不显示房间聊天、账号名或令牌。客户端自动使用最近一次可见的房间版本 `room.version`。遇到 `ROOM_CONFLICT` 或 `roomSyncRequired: true` 时，请先 `room.sync`，确认当前房间和行动者，再决定是否重新输入命令。客户端不会自动重放。战斗中不能同时开始个人遭遇，遇到 `ROOM_BATTLE_ACTIVE` 时先查看当前副本。
+
+事件最外层的 `version` 是个人存档版本。房间通关会给所有成员结算。首次看到本轮 `cleared` 时会提示 `syncRequired: true`，每位成员各自输入 `sync` 后才能继续写入。个人存档同步和房间同步相互独立。
+
+### 单人换人与灯台
+
+[灯台](resonance.md)和 [议价](bargains.md)使用个人存档。新演示账号可在场景 1 完成下列流程。每行单独输入，最后两次脉冲间隔 1 到 5 秒。
+
+```text
+enter 1
+bargains.offer 81 1 1
+bargains.offer 81 5 1
+start 8
+team.switch 7
+resonance.attune 1 91
+team.switch 8
+resonance.attune 1 92
+field.start 3 7 party
+field.pulse
+field.switch 8
+field.pulse
+claim 8
+```
+
+`bargains.offer 商品 报价 商品版本` 会立即提交报价，成交时立即扣款交货。示例中的商品版本为 1。第一次报价 1 时看 `bargain.quote`，第二次报价 5 后看 `bargain.paid`。若收到 `BARGAIN_TERMS_CHANGED`，先核对当前条款，不要盲目加价。
+
+`team.switch` 切换场外角色。`resonance.attune 场景 灯台` 将当前角色绑定到灯台。`field.start 遭遇 角色 party` 携带当前小队，战斗内用 `field.switch 角色` 换人。查看 `field.avatarId`、`field.bench` 与 `field.lastPulse` 确认前台角色、后备血量和最近脉冲。只有触发连锁并获胜后才能完成故事 8，错过时机可继续战斗或撤退重试。
+
 ### 版本和传输
 
-客户端从快照的 `ETag` 读取个人存档版本，写入时自动使用 HTTP `If-Match` 或 KCP 版本字段。`status`、`sync`、`needs`、`start`、`choose`、`claim` 经本服 Protobuf 处理器执行，每次主请求后用 `_AnecdoteGetDataReq` 读取进度。KCP 模式用一条 XK02 会话完成五次进场，上述每条二进制命令再用一条 XK02 会话顺序发送两帧，避免等待用户输入时触发短连接的空闲超时。所有命令沿用同一个登录会话。其他写入操作，包括 `story.*`，使用本服 JSON 动作接口。HTTPS 模式下仍使用验证证书的加密通道，KCP 模式下 JSON 走本机 HTTP。
+客户端从快照的 `ETag` 读取个人存档版本，写入时自动使用 HTTP `If-Match` 或 KCP 版本字段。`status`、`sync`、`needs`、`start`、`choose`、`claim` 经本服 Protobuf 处理器执行，每次主请求后用 `_AnecdoteGetDataReq` 读取进度。KCP 模式用一条 XK02 会话完成五次进场，上述每条二进制命令再用一条 XK02 会话顺序发送两帧，避免等待用户输入时触发短连接的空闲超时。所有命令沿用同一个登录会话。房间命令和个人动作分别使用房间接口和本服 JSON 动作接口。HTTPS 模式下仍使用验证证书的加密通道，KCP 模式下 JSON 走本机 HTTP。
 
 遇到 `CONFLICT` 或两帧之间存档发生变化的 `VERSION_CHANGED` 时，后续写入返回 `SYNC_REQUIRED`。请执行 `sync` 检查现状，再决定要不要操作。客户端不会自动重放写入。若出现传输中断、`FOLLOWUP_FAILED` 或无法校验响应，写入可能已经提交，客户端会退出并尝试清理。再登录前先核对存档。
 
@@ -222,4 +279,4 @@ field.tick
 
 取得有效令牌后，即使中途出错，客户端也会尝试撤销会话。若清理同时失败，报告保留原来的失败阶段，另用 `connectionClosed` 和 `sessionRevoked` 标明已尝试的清理结果。若进程被中断或登录响应丢失，客户端可能无法撤销新会话。可重新登录该测试账号后退出，使先前的令牌失效。
 
-在项目根目录运行 `ctest --test-dir build/native -R '^probe$' --output-on-failure` 可用临时实例复测。
+在项目根目录运行 `ctest --test-dir build/native -R '^(probe|play_rooms)$' --output-on-failure` 可用临时实例复测。

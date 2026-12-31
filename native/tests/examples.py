@@ -33,8 +33,8 @@ workshop = all_files["workshop"]
 
 # The small standalone economy and equipment examples use other item IDs
 # or quotas. The campaign fragments below share a single content catalogue.
-for name in ("combat", "scenes", "dungeons", "stories", "field", "objectives", "trials", "tower", "challenge", "navigation",
-             "onboarding", "supplies", "scenarios", "civic", "facilities", "hazards", "devices", "bargains", "residents", "housing", "gear", "seasons", "investigation"):
+for name in ("combat", "scenes", "dungeons", "stories", "field", "resonance", "objectives", "trials", "tower", "challenge", "navigation",
+             "onboarding", "supplies", "scenarios", "civic", "facilities", "hazards", "devices", "bargains", "journal", "estates", "residents", "housing", "gear", "seasons", "investigation"):
     if all_files[name][name] != workshop[name]:
         raise SystemExit(f"workshop.json diverges from {name}.json")
 
@@ -44,17 +44,20 @@ needs = {
     "hazards": ("scenes", "world"),
     "devices": ("scenes",),
     "bargains": ("scenes",),
+    "estates": ("housing",),
+    "journal": ("onboarding", "scenes", "trials", "combat", "stories", "dungeons", "devices", "bargains", "field", "resonance"),
     "residents": ("housing", "training"),
     "scenarios": ("scenes",),
     "field": ("scenes",),
+    "resonance": ("scenes",),
     "trials": ("combat",),
     "objectives": ("world", "economy", "combat", "field", "scenes"),
     "dungeons": ("combat",),
     "tower": ("combat",),
     "challenge": ("combat",),
-    "stories": ("scenes", "combat", "dungeons", "devices", "bargains"),
+    "stories": ("scenes", "combat", "dungeons", "devices", "bargains", "field", "resonance"),
     "seasons": ("economy", "combat", "dungeons"),
-    "investigation": ("economy", "scenes", "stories", "combat", "dungeons", "tower", "devices", "bargains"),
+    "investigation": ("economy", "scenes", "stories", "combat", "dungeons", "tower", "devices", "bargains", "field", "resonance"),
 }
 
 with tempfile.TemporaryDirectory() as home:
