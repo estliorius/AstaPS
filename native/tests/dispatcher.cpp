@@ -278,6 +278,26 @@ void teams_and_expeditions(Fixture& f) {
     f.error("AvatarExpeditionGetRewardReq", claim, "NO_FINISHED_EXPEDITIONS");
 }
 
+void appearance(Fixture& f) {
+    const Json cloak{{"avatar_guid_list", {"7", "8"}}, {"flycloak_id", 43}};
+    f.error("AvatarWearFlycloakReq", cloak, "APPEARANCE_LOCKED");
+    for (const char* type : {"flyCloak", "costume", "traceEffect", "weaponSkin"})
+        f.admin("profile.unlock", {{"type", type}, {"id", 43}});
+    f.error("AvatarWearFlycloakReq", {{"avatar_guid_list", {"7", "6555"}}, {"flycloak_id", 43}}, "AVATAR_NOT_OWNED");
+    f.error("AvatarWearFlycloakReq", {{"avatar_guid_list", {"8", "8"}}, {"flycloak_id", 43}}, "DUPLICATE_AVATAR");
+    require(f.send("AvatarWearFlycloakReq", cloak) == cloak);
+    Json costume{{"avatar_guid", "7"}, {"costume_id", 43}};
+    require(f.send("AvatarChangeCostumeReq", costume) == costume);
+    Json trace{{"avatar_guid", "7"}, {"_trace_effect_id", 43}};
+    require(f.send("_AvatarChangeTraceEffectReq", trace) == trace);
+    Json skin{{"avatar_guid_list", {"7", "8"}}, {"weapon_skin_id", 43}};
+    require(f.send("_AvatarChangeWeaponSkinReq", skin) == skin);
+    auto avatars = f.players.get(f.uid).state.at("world").at("avatars");
+    require(avatars.at("7").at("appearance").size() == 4 && avatars.at("8").at("appearance").size() == 2);
+    f.send("AvatarChangeCostumeReq", {{"avatar_guid", "7"}});
+    require(!f.players.get(f.uid).state.at("world").at("avatars").at("7").at("appearance").contains("costume"));
+}
+
 void packet_projection_rollback(Fixture& f) {
     f.admin("mail.send", {{"title", "Future"}, {"content", "test"}});
     const auto before = f.db.update_player(f.uid, [](Json& state) {
@@ -450,6 +470,7 @@ int main() {
     crafting(fixture);
     progression(fixture);
     equipment(fixture);
+    appearance(fixture);
     const auto routes = fixture.dispatcher.supported();
     require(routes.is_array() && routes.size() == fixture.tested.size());
     for (const auto& name : routes) require(fixture.tested.contains(name.get<std::string>()));

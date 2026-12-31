@@ -135,6 +135,9 @@ Json projection(std::string_view name) {
         p["signature"] = scalar("$signature", {"string"});
         p["headImage"] = scalar("$headImage");
         p["nameCardId"] = scalar("$nameCardId");
+        p["profileFrameId"] = scalar("$profileFrameId");
+        for (const auto* field : {"nameCardList", "flyCloakList", "costumeList", "traceEffectList", "weaponSkinList"})
+            p[field] = numbers(std::string("$") + field, true);
         p["birthday"] = container("$birthday", "object", {{"month", scalar("$birthday.month")},
                                                           {"day", scalar("$birthday.day")}});
         Json properties = Json::object();
@@ -156,7 +159,8 @@ Json projection(std::string_view name) {
             choose({{"$eq", {snapshots, Json::object()}}}, Json::object(), Json{{"pending", true}}));
     } else if (name == "avatars") {
         for (auto key : {"ownerId", "avatarId", "trialAvatarId", "bornTime", "level", "exp",
-                         "promoteLevel", "fetterLevel", "fetterExp"})
+                         "promoteLevel", "fetterLevel", "fetterExp", "flyCloak", "costume",
+                         "traceEffect", "weaponSkinId"})
             p[key] = scalar(std::string("$") + key);
     } else {
         check(name == "items", "QUERY_FAILED");

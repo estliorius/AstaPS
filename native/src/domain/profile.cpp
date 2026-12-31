@@ -6,7 +6,6 @@
 
 namespace io::xiaohua::domain::profile {
 namespace {
-constexpr std::size_t max_unlocks = 4096;
 const Json none = Json::array();
 const Json empty = Json::object();
 
@@ -74,13 +73,18 @@ void birthday(Json& profile, const Json& args, bool admin) {
     profile["birthday"] = {{"month", m}, {"day", d}};
 }
 
+bool appearance_type(std::string_view kind) {
+    return kind == "flyCloak" || kind == "costume" || kind == "traceEffect" || kind == "weaponSkin";
+}
+
 bool owned(const Json& state, std::int32_t id) {
     return section(section(state, "world"), "avatars").contains(std::to_string(id));
 }
 } // namespace
 
 Json unlocked(const Json& profile, std::string_view type) {
-    if (type != "nameCard" && type != "picture" && type != "frame") throw Error("INVALID_UNLOCK_TYPE");
+    if (type != "nameCard" && type != "picture" && type != "frame" && !appearance_type(type))
+        throw Error("INVALID_UNLOCK_TYPE");
     const auto& saved = section(profile, "unlocks");
     auto list = saved.contains(type) ? ids(saved.at(type), max_unlocks) : Json::array();
     // An imported profile may have a selected card but no unlock history.
@@ -96,6 +100,19 @@ Json showcase(const Json& selection) {
 }
 
 bool apply(Json& state, std::string_view action, const Json& args, bool admin) {
+    if (action == "avatar.appearance") {
+        fields(args, {"avatarId", "type", "id"});
+        const auto avatar = positive(args.at("avatarId"));
+        const auto& type = args.at("type").get_ref<const std::string&>();
+        const auto id = static_cast<std::int32_t>(number(args.at("id")));
+        if (!appearance_type(type)) throw Error("INVALID_APPEARANCE_TYPE");
+        if (!owned(state, avatar)) throw Error("AVATAR_NOT_OWNED");
+        if (id && !contains(unlocked(state.at("profile"), type), id)) throw Error("APPEARANCE_LOCKED");
+        auto& target = state.at("world").at("avatars").at(std::to_string(avatar));
+        if (id) target["appearance"][type] = id;
+        else if (target.contains("appearance")) target.at("appearance").erase(type);
+        return true;
+    }
     if (!action.starts_with("profile.")) return false;
     auto& profile = state.at("profile");
     if (action == "profile.update") {

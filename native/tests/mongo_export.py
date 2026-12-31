@@ -28,6 +28,8 @@ game.accounts.insertOne({...account, username: "HybridName"});
 dispatch.accounts.insertOne({...account, username: "SplitName"});
 game.players.insertOne({
     _id: NumberLong("99"), accountId: "17", nickname: "测试", signature: "你好",
+    profileFrameId: NumberInt(4), nameCardList: [NumberInt(6),NumberInt(7)],
+    showNameCardList: canary, showAvatars: canary, flyCloakList: [NumberInt(12)],
     birthday: {month: NumberInt(2), day: NumberInt(29), note: canary},
     properties: {"10013": NumberInt(55), "10015": NumberLong("8"), "10014": canary},
     teamManager: {currentTeamIndex: NumberInt(2), currentCharacterIndex: NumberInt(0),
@@ -38,7 +40,7 @@ game.players.insertOne({
     privateData: canary, sessionKey: canary
 });
 game.avatars.insertMany([
-    {ownerId: NumberInt(99), avatarId: NumberInt(20), trialAvatarId: NumberInt(0), extra: canary},
+    {ownerId: NumberInt(99), avatarId: NumberInt(20), trialAvatarId: NumberInt(0), flyCloak:NumberInt(12), costume:NumberInt(13), extra: canary},
     {ownerId: NumberInt(99), avatarId: NumberInt(30), trialAvatarId: NumberInt(1)}
 ]);
 game.items.insertMany([
@@ -163,6 +165,9 @@ game.players.updateOne({}, {$set:{transPointRewardSnapshots:{"3:9":{privateData:
     assert state["equipment"] == {"lastId": 1, "items": {
         "1": {"itemId": 46, "slot": 2, "avatarId": 20, "locked": True, "level": 1}}}
     assert "46" not in state["inventory"]
+    assert state["profile"]["frameId"] == 4 and "showcase" not in state["profile"]
+    assert state["profile"]["unlocks"] == {"frame":[4], "nameCard":[6,7], "flyCloak":[12], "costume":[13]}
+    assert state["world"]["avatars"]["20"]["appearance"] == {"flyCloak":12, "costume":13}
 
 
 def main():

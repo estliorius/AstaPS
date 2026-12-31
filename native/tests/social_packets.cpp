@@ -87,7 +87,7 @@ struct Fixture {
 void availability(Fixture& f) {
     const protocol::Dispatcher base(f.registry, f.players);
     auto expected = base.supported();
-    require(expected.size() == 56);
+    require(expected.size() == 60);
     for (auto name : {"GetPlayerFriendListReq", "GetPlayerAskFriendListReq", "GetPlayerBlacklistReq",
                       "AskAddFriendReq", "DealAddFriendReq", "DeleteFriendReq", "PrivateChatReq",
                       "PullPrivateChatReq", "PullRecentChatReq", "ReadPrivateChatReq", "GetFriendShowAvatarInfoReq"}) {

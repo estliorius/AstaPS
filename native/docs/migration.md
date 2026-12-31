@@ -13,10 +13,10 @@ mkdir export
 mongoexport --db grasscutter --collection accounts --jsonFormat=canonical \
   --fields '_id,username,reservedPlayerId' --out export/accounts.jsonl
 mongoexport --db grasscutter --collection players --jsonFormat=canonical \
-  --fields '_id,accountId,nickname,signature,headImage,nameCardId,birthday,properties,teamManager,unlockedScenePoints,forceLockedScenePoints,pendingTransPointRewards,transPointRewardSnapshots' \
+  --fields '_id,accountId,nickname,signature,headImage,nameCardId,profileFrameId,nameCardList,costumeList,flyCloakList,traceEffectList,weaponSkinList,birthday,properties,teamManager,unlockedScenePoints,forceLockedScenePoints,pendingTransPointRewards,transPointRewardSnapshots' \
   --out export/players.jsonl
 mongoexport --db grasscutter --collection avatars --jsonFormat=canonical \
-  --fields '_id,ownerId,avatarId,trialAvatarId,bornTime,level,exp,promoteLevel,fetterLevel,fetterExp' \
+  --fields '_id,ownerId,avatarId,trialAvatarId,bornTime,level,exp,promoteLevel,fetterLevel,fetterExp,flyCloak,costume,traceEffect,weaponSkinId' \
   --out export/avatars.jsonl
 mongoexport --db grasscutter --collection items --jsonFormat=canonical \
   --fields '_id,ownerId,itemId,count,level,exp,totalExp,promoteLevel,refinement,mainPropId,equipCharacter,locked,affixes,appendPropIdList,purchasedAppendPropIdList,definiteAppendPropIdList,tpsAccessoryIds' \
@@ -75,7 +75,8 @@ astaps --config=config.json migrate export astaps.sqlite3 --json
 | 资料 | 迁移昵称、签名、头像 `headImage`、名片 `nameCardId`、生日和 `properties.10013` 冒险等级。生日 0 月 0 日表示未设置。缺少昵称时用 Player 加 UID，缺少签名时留空，缺少头像或名片时填 0，缺少等级时填 1。 |
 | 货币 | 按 Java `Inventory.getVirtualItemCount` 将属性 10015、10016、10025、10020、10027、10042 分别转成物品 201、202、203、106、107、204。零余额不占格。负余额及同一货币同时来自属性和背包的情况需要人工核实。原版树脂恢复、消费限制等逻辑不会继承。 |
 | 物品 | 用 `ownerId` 关联玩家 UID。同一玩家、同一物品 ID 的普通堆叠文档累加。等级非零或含装备属性的记录按[装备迁移规则](#可选的装备迁移)处理，默认跳过。 |
-| 角色 | 迁移常驻角色 ID，`bornTime` 对应 `obtainedAt`，缺失时为 0。保留等级、经验、突破等级和好感等级、经验作为存档字段。原生队伍功能只使用角色 ID。试用角色计入 `skipped.trialAvatars`，不授予永久所有权。技能、命座、战斗属性和外观不迁移。 |
+| 角色 | 迁移常驻角色 ID，`bornTime` 对应 `obtainedAt`，缺失时为 0。保留等级、经验、突破等级和好感等级、经验作为存档字段。原生队伍功能只使用角色 ID。试用角色计入 `skipped.trialAvatars`，不授予永久所有权。技能、命座和战斗属性不迁移。 |
+| 解锁和外观 | 保留 `profileFrameId`、已解锁的名片和四类外观列表，以及常驻角色的 `flyCloak`、`costume`、`traceEffect`、`weaponSkinId` 选择。选中的非零外观会并入对应列表，每类最多 4096 个，单个源列表中重复的编号会导致整批拒绝。仅保留数字，好友展示仍为私密。若有导入，报告的 `counts.cosmeticUnlocks` 为写入解锁列表的编号数，`counts.avatarCosmetics` 为常驻角色选中的非零外观数。 |
 | 队伍 | 读取 `teamManager.teams` 中的名称和角色顺序。`currentTeamIndex` 是队伍编号，`currentCharacterIndex` 从 0 开始。忽略空槽并计入 `skipped.emptyTeams`。未指定队伍时选编号最小的非空队，未指定成员时选首位。有角色但没有非空队伍时，取最小角色 ID 创建一队。 |
 | 传送点 | 读取 `unlockedScenePoints`，把未知解锁时间和已结算标记写为 0，避免再次发奖。须在新服规则中存在对应场景和点位才可传送。探索度在下次新解锁时重算。旧服有强制锁定点、待结算奖励或奖励快照时拒绝迁移，先在旧服核查锁定条件和发奖流水。 |
 

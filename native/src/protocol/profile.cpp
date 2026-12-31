@@ -101,4 +101,32 @@ Json set_emoji(Context& ctx) {
     return Json::object();
 }
 
+Json appearance(Context& ctx) {
+    const bool costume = ctx.request == "AvatarChangeCostumeReq";
+    const bool trace = ctx.request == "_AvatarChangeTraceEffectReq";
+    const bool cloak = ctx.request == "AvatarWearFlycloakReq";
+    const char* field = costume ? "costume_id" : trace ? "_trace_effect_id" :
+                        cloak ? "flycloak_id" : "weapon_skin_id";
+    const char* kind = costume ? "costume" : trace ? "traceEffect" : cloak ? "flyCloak" : "weaponSkin";
+    const auto selected = domain::number(ctx.in.value(field, Json(0)));
+    Json changes = Json::array();
+    auto add = [&](const std::string& guid) {
+        const auto avatar = identifier(guid);
+        for (const auto& change : changes) if (change.at("avatarId") == avatar) throw Error("DUPLICATE_AVATAR");
+        changes.push_back({{"avatarId", avatar}, {"type", kind}, {"id", selected}});
+    };
+    Json output{{field, selected}};
+    if (costume || trace) {
+        auto guid = ctx.in.value("avatar_guid", "");
+        add(guid);
+        output["avatar_guid"] = std::move(guid);
+    } else {
+        const auto& members = batch(ctx.in, "avatar_guid_list");
+        for (const auto& guid : members) add(guid.get_ref<const std::string&>());
+        output["avatar_guid_list"] = members;
+    }
+    ctx.change("avatar.appearance", changes);
+    return output;
+}
+
 } // namespace io::xiaohua::protocol::handlers

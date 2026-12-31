@@ -139,6 +139,33 @@ Json equipment_rules() {
         {"501", {{"slot", 1}}}, {"502", {{"slot", 1}}}, {"503", {{"slot", 2}}}}}}}};
 }
 
+void imported_appearance() {
+    Fixture f;
+    write(f.players, R"({"_id":99,"accountId":"17","nameCardId":8,"profileFrameId":91,)"
+                     R"("nameCardList":[9,{"$numberInt":"5"}],"costumeList":[80],"traceEffectList":null,)"
+                     R"("showAvatars":true,"showNameCardList":[9]})");
+    write(f.avatars, R"({"_id":"1","ownerId":99,"avatarId":7,"trialAvatarId":0,"flyCloak":31,"costume":80,"weaponSkinId":44})" "\n"
+                     R"({"_id":"2","ownerId":99,"avatarId":8,"trialAvatarId":1,"traceEffect":61})");
+    const auto dry = import_records(f.input);
+    require(dry.at("ok") && dry.at("counts").at("cosmeticUnlocks") == 7);
+    require(dry.at("counts").at("avatarCosmetics") == 3);
+    require(import_records(f.input, f.target).at("published"));
+    Repository db(f.target);
+    auto state = db.load_player(99)->state;
+    const auto& profile = state.at("profile");
+    require(profile.at("frameId") == 91 && !profile.contains("showcase"));
+    const auto& unlocks = profile.at("unlocks");
+    require(unlocks.at("nameCard") == Json::array({5, 8, 9}));
+    require(unlocks.at("costume") == Json::array({80}) && !unlocks.contains("traceEffect"));
+    require(state.at("world").at("avatars").at("7").at("appearance") ==
+            Json({{"flyCloak", 31}, {"costume", 80}, {"weaponSkin", 44}}));
+    Fixture bad;
+    write(bad.players, R"({"_id":99,"accountId":"17","costumeList":[42,42]})");
+    bad.rejects("DUPLICATE_COSMETIC");
+    write(bad.players, R"({"_id":99,"accountId":"17","costumeList":false})");
+    bad.rejects("INVALID_COSMETIC_LIST");
+}
+
 void equipment_round_trip() {
     Fixture f;
     write(f.accounts, read(f.accounts) + "\n" + R"({"_id":"18","username":"100"})");
@@ -340,6 +367,7 @@ void publication() {
 int main() {
     try {
         round_trip();
+        imported_appearance();
         equipment_round_trip();
         equipment_rejections();
         rejection_cases();

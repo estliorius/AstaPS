@@ -82,6 +82,7 @@ Json expedition_recall(Context& ctx);
 Json expedition_claim(Context& ctx);
 bool read_markers(const Json& input);
 Json markers(Context& ctx);
+Json appearance(Context& ctx);
 Json profile(Context& ctx);
 Json edit_profile(Context& ctx);
 Json cosmetics(Context& ctx);

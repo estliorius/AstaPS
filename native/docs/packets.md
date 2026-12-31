@@ -30,7 +30,7 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 
 完整请求帧为 `45671ef10002000000041839600b682589ab`。发送时使用这些十六进制数表示的 18 个原始字节。回复命令为 `PingRsp`（25922），头部保留序号 57，并用服务器当前 Unix 毫秒时间写入 `sent_ms`。正文返回相同的 `seq` 和 `client_time`。Protobuf 默认值可以省略，成功响应中的 `retcode = 0` 也遵循此规则。
 
-## 心跳与玩家存档（56 种）
+## 心跳与玩家存档（60 种）
 
 表中的 `Req` 对应同名前缀的 `Rsp`。使用通知的请求单独标明回复类型。
 
@@ -45,6 +45,10 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `GetAllUnlockNameCardReq` | 否 | 查询已解锁的名片编号，也包括导入的当前名片 |
 | `GetProfilePictureDataReq` | 否 | 查询已解锁的特殊头像和头像框编号 |
 | `SetNameCardReq` | 是 | `name_card_id` 需要本人已解锁 |
+| `AvatarChangeCostumeReq` | 是 | `avatar_guid` 和已解锁的 `costume_id`，0 表示恢复默认 |
+| `_AvatarChangeTraceEffectReq` | 是 | `avatar_guid` 和已解锁的 `_trace_effect_id`，0 表示恢复默认 |
+| `AvatarWearFlycloakReq` | 是 | 按 `avatar_guid_list` 批量设置已解锁的 `flycloak_id`，0 表示恢复默认 |
+| `_AvatarChangeWeaponSkinReq` | 是 | 按 `avatar_guid_list` 批量设置已解锁的 `weapon_skin_id`，0 表示恢复默认 |
 | `SetPlayerHeadImageReq` | 是 | `profile_picture_id` 选择本人已拥有的角色编号或已解锁头像 |
 | `SetPlayerProfileFrameReq` | 是 | `profile_frame_id` 选择已解锁头像框，0 表示取消 |
 | `UpdatePlayerShowAvatarListReq` | 是 | `show_avatar_id_list` 有序展示列表，`is_show_avatar` 控制好友可见性 |

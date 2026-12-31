@@ -72,7 +72,8 @@
 
 | 动作 | 参数示例 | 行为 |
 | --- | --- | --- |
-| `profile.unlock` | `{"type":"nameCard","id":51}` | 仅本地管理员。类型为 `nameCard`、`picture` 或 `frame`，每类最多 4096 个 |
+| `profile.unlock` | `{"type":"nameCard","id":51}` | 仅本地管理员。类型为 `nameCard`、`picture`、`frame`、`costume`、`flyCloak`、`traceEffect` 或 `weaponSkin`，每类最多 4096 个 |
+| `avatar.appearance` | `{"avatarId":7,"type":"costume","id":81}` | 为本人角色选用已解锁的 `costume`、`flyCloak`、`traceEffect` 或 `weaponSkin`，0 表示恢复默认。仅记录编号，不校验模型适配性或提供美术资源 |
 | `profile.nameCard` | `{"nameCardId":51}` | 选择已解锁名片 |
 | `profile.picture` | `{"pictureId":7}` | 使用已拥有角色的编号或已解锁特殊头像 |
 | `profile.frame` | `{"frameId":0}` | 0 移除头像框，其他值需先解锁 |

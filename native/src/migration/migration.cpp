@@ -1,5 +1,6 @@
 #include <io/xiaohua/migration/migration.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
+#include <io/xiaohua/domain/profile.hpp>
 #include <io/xiaohua/domain/values.hpp>
 #include <io/xiaohua/storage/storage.hpp>
 #include <io/xiaohua/support/json.hpp>
@@ -48,6 +49,7 @@ struct Report {
     std::size_t teams = 0, default_teams = 0, waypoints = 0, balances = 0;
     std::size_t skipped_equipment = 0, trial = 0, empty_teams = 0, extra_fields = 0, other_properties = 0;
     std::optional<std::size_t> imported_equipment;
+    std::size_t unlocks = 0, selections = 0;
 
     void fields(const Json& row, std::initializer_list<std::string_view> allowed) {
         for (const auto& [name, value] : row.items()) {
@@ -67,6 +69,8 @@ struct Report {
                                             "social", "quests", "achievements", "combat", "rewardHistory",
                                             "shopLimits", "otherCollections"}},
                     {"accountsRequireResetAndEnable", true}};
+        if (unlocks) out["counts"]["cosmeticUnlocks"] = unlocks;
+        if (selections) out["counts"]["avatarCosmetics"] = selections;
         if (imported_equipment) {
             out["counts"]["equipmentRows"] = *imported_equipment;
             out["excludedCategories"].push_back("equipmentDetails");
@@ -144,8 +148,11 @@ const Json& object(const Json& row, std::string_view key) {
     return row.at(key);
 }
 
+constexpr std::array<const char*, 4> appearance_types{"flyCloak", "costume", "traceEffect", "weaponSkin"};
+
 struct Avatar {
     Id born, level, exp, promotion, friendship, friendship_exp;
+    std::array<Id, appearance_types.size()> appearance;
 };
 
 struct Equipment {
@@ -182,6 +189,24 @@ Json profile(const Json& row, Player& player, Id uid, Report& report) {
                    {"signature", row.contains("signature") ? domain::text(row.at("signature"), 140, true) : ""},
                    {"avatarId", field(row, "headImage")}, {"nameCard", field(row, "nameCardId")},
                    {"level", props.contains("10013") ? integer(props.at("10013"), 1, 255) : 1}};
+    if (const auto frame = field(row, "profileFrameId")) {
+        result["frameId"] = frame;
+        result["unlocks"]["frame"] = Json::array({frame});
+    }
+    // Only the account's numeric entitlements are carried over. Never turn
+    // a former public showcase setting into a disclosure on the new server.
+    for (const auto* kind : {"nameCard", "flyCloak", "costume", "traceEffect", "weaponSkin"}) {
+        const auto key = std::string(kind) + "List";
+        if (!row.contains(key) || row.at(key).is_null()) continue;
+        const auto& list = row.at(key);
+        check(list.is_array() && list.size() <= domain::profile::max_unlocks, "INVALID_COSMETIC_LIST");
+        std::set<Id> unique;
+        for (const auto& item : list)
+            check(unique.insert(integer(item, 1)).second, "DUPLICATE_COSMETIC");
+        if (key == "nameCardList" && result.at("nameCard") != 0) unique.insert(field(row, "nameCardId"));
+        check(unique.size() <= domain::profile::max_unlocks, "INVALID_COSMETIC_LIST");
+        if (!unique.empty()) result["unlocks"][kind] = unique;
+    }
     if (row.contains("birthday")) {
         const auto& birthday = object(row, "birthday");
         const auto month = integer(birthday.at("month"), 0, 12);
@@ -274,7 +299,8 @@ void teams(const Json& row, Json& world, Report& report) {
 
 void avatar(const Json& row, Player& player, Report& report) {
     report.fields(row, {"_id", "ownerId", "avatarId", "trialAvatarId", "bornTime", "level", "exp",
-                        "promoteLevel", "fetterLevel", "fetterExp"});
+                        "promoteLevel", "fetterLevel", "fetterExp", "flyCloak", "costume",
+                        "traceEffect", "weaponSkinId"});
     const auto id = integer(row.at("avatarId"), 1);
     if (integer(row.at("trialAvatarId"))) {
         ++report.trial;
@@ -282,7 +308,8 @@ void avatar(const Json& row, Player& player, Report& report) {
     }
     check(player.avatars.size() < 1024, "ROSTER_LIMIT");
     Avatar data{field(row, "bornTime"), field(row, "level", 1), field(row, "exp"), field(row, "promoteLevel"),
-                field(row, "fetterLevel", 1), field(row, "fetterExp")};
+                field(row, "fetterLevel", 1), field(row, "fetterExp"),
+                {field(row, "flyCloak"), field(row, "costume"), field(row, "traceEffect"), field(row, "weaponSkinId")}};
     check(data.level && data.friendship, "INVALID_AVATAR_LEVEL");
     check(player.avatars.emplace(id, data).second, "DUPLICATE_AVATAR");
     ++report.avatars;
@@ -394,10 +421,28 @@ void complete(Player& player, Report& report, std::size_t& bytes) {
         world["activeAvatarId"] = first;
         ++report.default_teams;
     }
+    std::array<std::set<Id>, appearance_types.size()> selected;
     for (const auto& [id, data] : player.avatars) {
         world["avatars"][std::to_string(id)] = {
             {"obtainedAt", data.born}, {"level", data.level}, {"exp", data.exp},
             {"promoteLevel", data.promotion}, {"fetterLevel", data.friendship}, {"fetterExp", data.friendship_exp}};
+        for (std::size_t i = 0; i < selected.size(); ++i) {
+            if (data.appearance[i] == 0) continue;
+            world["avatars"].at(std::to_string(id))["appearance"][appearance_types[i]] = data.appearance[i];
+            selected[i].insert(data.appearance[i]);
+            ++report.selections;
+        }
+    }
+    auto& profile_data = state.at("profile");
+    for (std::size_t i = 0; i < selected.size(); ++i) {
+        if (selected[i].empty()) continue;
+        auto& list = profile_data["unlocks"][appearance_types[i]];
+        for (const auto& id : list) selected[i].insert(domain::positive(id));
+        check(selected[i].size() <= domain::profile::max_unlocks, "INVALID_COSMETIC_LIST");
+        list = selected[i];
+    }
+    if (profile_data.contains("unlocks")) {
+        for (const auto& list : profile_data.at("unlocks")) report.unlocks += list.size();
     }
     for (const auto& [id, count] : player.items) state["inventory"][std::to_string(id)] = count;
     report.stacks += player.items.size();
@@ -451,7 +496,8 @@ Accounts read_export(const fs::path& directory, Report& report, ItemTypes types)
     std::size_t bytes = 0;
     read_rows(directory, "players", report, [&](const Json& row) {
         report.fields(row, {"_id", "accountId", "nickname", "signature", "headImage", "nameCardId", "properties",
-                            "birthday", "teamManager", "unlockedScenePoints", "pendingTransPointRewards",
+                            "profileFrameId", "nameCardList", "flyCloakList", "costumeList", "traceEffectList",
+                            "weaponSkinList", "birthday", "teamManager", "unlockedScenePoints", "pendingTransPointRewards",
                             "transPointRewardSnapshots", "forceLockedScenePoints"});
         auto it = accounts.find(reference(row.at("accountId")));
         check(it != accounts.end(), "UNKNOWN_ACCOUNT");
