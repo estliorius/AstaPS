@@ -1,5 +1,6 @@
 #include "io/xiaohua/storage/storage.hpp"
 #include <io/xiaohua/storage/location.hpp>
+#include <io/xiaohua/support/json.hpp>
 #include <thread>
 
 #include <openssl/crypto.h>
@@ -33,6 +34,7 @@ using Database = std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)>;
 constexpr int application_id = 0x41535441; // ASTA
 constexpr int schema_version = 1;
 constexpr std::size_t max_player_bytes = 16 * 1024 * 1024;
+constexpr int max_player_depth = 128;
 
 void check(sqlite3* db, int result) {
     if (result != SQLITE_OK) {
@@ -81,10 +83,12 @@ public:
 
     std::int64_t integer(int index) const { return sqlite3_column_int64(stmt_, index); }
 
-    std::string text(int index) const {
+    std::string text(int index, std::size_t limit = std::string::npos) const {
         const auto* data = reinterpret_cast<const char*>(sqlite3_column_text(stmt_, index));
         if (!data) throw std::runtime_error("Missing SQLite text value");
-        return {data, static_cast<std::size_t>(sqlite3_column_bytes(stmt_, index))};
+        const auto size = static_cast<std::size_t>(sqlite3_column_bytes(stmt_, index));
+        if (size > limit) throw std::runtime_error("Oversized SQLite text value");
+        return {data, size};
     }
 
     template<std::size_t N>
@@ -261,6 +265,16 @@ void migrate(sqlite3* db, bool fresh) {
     tx.commit();
 }
 
+Json parse_player(std::string_view data) {
+    try {
+        return support::document(data, max_player_bytes, max_player_depth);
+    } catch (const Json::exception&) {
+        throw std::runtime_error("Invalid player record");
+    } catch (const std::invalid_argument&) {
+        throw std::runtime_error("Invalid player record");
+    }
+}
+
 bool check_integrity(sqlite3* db) {
     if (!valid_schema(db)) return false;
     if (scalar(db, "SELECT count(*) FROM sqlite_schema WHERE type='trigger'") != 0) return false;
@@ -273,13 +287,7 @@ bool check_integrity(sqlite3* db) {
         )");
     }
     Statement records(db, "SELECT state FROM players");
-    while (records.row()) {
-        const auto data = records.text(0);
-        if (data.size() > max_player_bytes || !Json::parse(data, [](int depth, Json::parse_event_t, Json&) {
-            if (depth > 128) throw std::runtime_error("Player record too deep");
-            return true;
-        }, false).is_object()) return false;
-    }
+    while (records.row()) (void)parse_player(records.text(0, max_player_bytes));
     Statement check_rows(db, "PRAGMA quick_check(1)");
     Statement foreign_keys(db, "PRAGMA foreign_key_check");
     return check_rows.row() && check_rows.text(0) == "ok" && !foreign_keys.row();
@@ -593,8 +601,8 @@ std::size_t Repository::purge_expired() {
 }
 
 namespace {
-void validate_state(const Json& value, unsigned depth = 0) {
-    if (depth > 128 || value.is_discarded() || value.is_binary() ||
+void validate_state(const Json& value, int depth = 0) {
+    if (depth > max_player_depth || value.is_discarded() || value.is_binary() ||
         (value.is_number_float() && !std::isfinite(value.get<double>()))) {
         throw std::invalid_argument("Unsupported player JSON value or nesting depth");
     }
@@ -637,15 +645,9 @@ std::optional<Player> Repository::load_player(std::int32_t uid) const {
         query.bind(1, uid);
         if (!query.row()) return std::nullopt;
         version = query.integer(0);
-        serialized = query.text(1);
+        serialized = query.text(1, max_player_bytes);
     }
-    if (serialized.size() > max_player_bytes) throw std::runtime_error("Oversized player record");
-    auto state = Json::parse(serialized, [](int depth, Json::parse_event_t, Json&) {
-        if (depth > 128) throw std::runtime_error("Invalid player record depth");
-        return true;
-    }, false);
-    if (!state.is_object()) throw std::runtime_error("Invalid player record");
-    return Player{uid, version, std::move(state)};
+    return Player{uid, version, parse_player(serialized)};
 }
 
 Player Repository::save_player(std::int32_t uid, std::int64_t expected_version, Json state) {

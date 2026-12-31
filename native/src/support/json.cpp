@@ -7,13 +7,13 @@
 namespace io::xiaohua::support {
 using json = nlohmann::json;
 
-json document(std::string_view bytes, std::size_t limit) {
+json document(std::string_view bytes, std::size_t limit, int max_depth) {
     if (bytes.empty() || bytes.size() > limit || bytes.find('\0') != bytes.npos) {
         throw std::invalid_argument("invalid document length");
     }
     std::vector<std::set<std::string, std::less<>>> keys;
     auto result = json::parse(bytes, [&](int depth, json::parse_event_t type, json& data) {
-        if (depth > 48) throw std::invalid_argument("document too deep");
+        if (depth > max_depth) throw std::invalid_argument("document too deep");
         if (type == json::parse_event_t::object_start) keys.emplace_back();
         if (type == json::parse_event_t::key && !keys.back().emplace(data.get<std::string>()).second) {
             throw std::invalid_argument("duplicate field");

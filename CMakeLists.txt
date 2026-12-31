@@ -107,9 +107,13 @@ astaps_module(runtime native/src/runtime/runtime.cpp)
 target_link_libraries(astaps_runtime PUBLIC Threads::Threads)
 astaps_test(runtime)
 
+astaps_module(support native/src/support/json.cpp)
+target_link_libraries(astaps_support PUBLIC nlohmann_json::nlohmann_json)
+astaps_test(support)
+
 astaps_module(storage native/src/storage/storage.cpp)
 target_link_libraries(astaps_storage PUBLIC nlohmann_json::nlohmann_json
-    PRIVATE SQLite::SQLite3 OpenSSL::Crypto Threads::Threads)
+    PRIVATE io::xiaohua::support SQLite::SQLite3 OpenSSL::Crypto Threads::Threads)
 astaps_test(storage SQLite::SQLite3 Threads::Threads)
 
 astaps_module(configuration
@@ -143,9 +147,6 @@ endif()
 astaps_test(transport)
 astaps_test(configuration LibArchive::LibArchive Threads::Threads)
 
-astaps_module(support native/src/support/json.cpp)
-target_link_libraries(astaps_support PUBLIC nlohmann_json::nlohmann_json)
-astaps_test(support)
 astaps_module(settings native/src/server/settings.cpp)
 target_link_libraries(astaps_settings PUBLIC io::xiaohua::configuration io::xiaohua::transport io::xiaohua::support)
 

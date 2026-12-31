@@ -250,6 +250,32 @@ void concurrent(const fs::path& file) {
     require(saved.version == 24 && saved.state.at("count") == 24);
 }
 
+void ambiguous_record(const fs::path& root) {
+    const auto live = root / "ambiguous.db";
+    const auto snapshot = root / "ambiguous-backup.db";
+    const auto destination = root / "must-not-exist.db";
+    Repository db(live);
+    auto uid = db.create_account("test-record", password).uid;
+    Json deep = 5;
+    for (int i = 0; i < 127; ++i) deep = Json::array({std::move(deep)});
+    Json record = {{"details", std::move(deep)}};
+    db.save_player(uid, 0, record);
+    require(db.load_player(uid)->state == record && db.healthy());
+    db.backup(snapshot);
+    Repository::verify_backup(snapshot);
+    // The escaped second key decodes to the first. Accepting either value would
+    // hide damaged data on the next read-modify-write or restore.
+    const auto duplicate = R"(UPDATE players SET state='{"inventory":{"5":1,"\u0035":3}}')";
+    sql(live, duplicate);
+    sql(snapshot, duplicate);
+    require(!db.healthy());
+    expect<std::runtime_error>([&] { db.load_player(uid); });
+    expect<std::runtime_error>([&] { db.backup(destination); });
+    expect<std::runtime_error>([&] { Repository::verify_backup(snapshot); });
+    expect<std::runtime_error>([&] { Repository::restore(snapshot, destination); });
+    require(!fs::exists(destination));
+}
+
 void wal_backup(const fs::path& root) {
     const auto file = root / "live.db";
     const auto snapshot = root / "single.db";
@@ -341,6 +367,7 @@ int main() {
         capacity(temp.root / "capacity.db");
         players(temp.root / "players.db");
         concurrent(temp.root / "concurrent.db");
+        ambiguous_record(temp.root);
         wal_backup(temp.root);
         maintenance(temp.root);
         std::cout << "Storage tests passed\n";
