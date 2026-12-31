@@ -149,6 +149,7 @@ __pycache__/
 /compile_commands.json
 /CMakeUserPresets.json
 /*.sqlite
+/*.sqlite-*
 /*.sqlite3
 /*.sqlite3-*
 /*.db
@@ -157,3 +158,9 @@ __pycache__/
 /*.key
 /native-run/
 /native-config.json
+
+# Local native exports and CPack artifacts
+/astaps-native-*.tar.gz*
+/astaps-native_*.deb*
+/_CPack_Packages/
+/.cache/clangd/

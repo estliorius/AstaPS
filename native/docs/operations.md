@@ -1,0 +1,126 @@
+# 运维与 API
+
+本页假设已按[快速开始](../README.md)创建 `native-run`，并将 `astaps` 加到 PATH 中。所有相对路径以 `--root` 为基准，默认是当前工作目录。线上部署建议指定绝对路径，使用独立的非特权账号和权限为 `0700` 的数据目录。
+
+## 配置和启动
+
+`--init-config` 创建版本 18 的原生配置，目标已存在时失败。`--plan` 显示启动阶段，`--doctor` 离线核对配置、规则和路径。两者均不会启动监听或创建数据库。旧版配置可以离线检查，只有带 `native` 配置段的文件能用于启动原生服务。
+
+```sh
+astaps --root native-run --config=native.json --import-config=/private/original/config.json
+astaps --root native-run --config=native.json --doctor --json
+astaps --root native-run --config=native.json --plan
+```
+
+导入保留扩展字段，目标文件可能含旧连接串或密钥。请不要提交或分享该文件。核对绑定地址、TLS、运行模式和对外公布的地址。Java 密钥库与原生 PEM 文件格式不同。导入配置不会连接 MongoDB，也不会自动迁移存档。
+
+| 运行方式 | 默认监听 | 职责 |
+| --- | --- | --- |
+| `--mode=HYBRID` | 127.0.0.1 的 8088 和 22101 | 8088 可访问全部路由，22101 可访问玩家、协议和监控路由 |
+| `--mode=DISPATCH_ONLY` 或 `-dispatch` | 127.0.0.1 的 8088 | 区域、登录、注册、会话和监控 |
+| `--mode=GAME_ONLY` 或 `-game` | 127.0.0.1 的 22101 | 接受调度节点签发的令牌，提供玩家、协议和监控路由 |
+
+分服时，在同一台主机上以相同用户启动两个进程，使用同一份本地 SQLite 文件。不要通过网络文件系统或多个容器副本共享 SQLite。必须使用独立主机时，应先引入专门的数据库服务和跨节点会话层。
+
+| 配置字段 | 默认值与行为 |
+| --- | --- |
+| `server.runMode` | HYBRID。命令行模式只覆盖本次运行 |
+| `server.http`、`server.game` | `bindAddress`、`bindPort` 控制监听。`server.dispatch.regions` 和游戏节点的 `accessAddress`、`accessPort` 用于公布地址 |
+| `native.database` | `astaps.sqlite3`。父目录必须存在，数据库应只允许服务用户读写 |
+| `native.rules` | 默认无规则。可指定一份 JSON 或含唯一 `rules.json` 的 ZIP，重启生效。无配置时不会开放可获利的交易 |
+| `native.workers`、`native.queueSize` | 每个 HTTP 监听器默认 4 个工作线程和 64 个等待位置。范围分别为 1–64 和 1–1024。队列满时拒绝连接 |
+| `account.maxPlayer` | -1 表示不限。按未过期会话数计算，每个账号最多保留一个会话 |
+| `native.sessionHours` | 24 小时，允许 1–720 小时。重新登录会撤销旧会话 |
+| `native.allowRegistration` | 默认 false。建议管理员在本机开户 |
+| `native.metrics` | 默认 false。可用 `--metrics` 为本次运行开启，仅允许本机直连访问 |
+| `native.localKcp` | 默认 false。启用后额外监听游戏节点同端口的回环 UDP，见[传输格式](kcp.md) |
+| `server.game.watchdog` | 默认每 10 秒检查数据库。定时重启默认关闭，启用后到期退出并返回 75，需进程管理器重新启动 |
+
+两个 TCP 监听器共用 TLS 设置。将 `server.http.encryption.useEncryption` 设为 true，同时设置 `native.tlsCertificate` 和 `native.tlsPrivateKey` 的 PEM 路径。请限制私钥权限并使用可信证书。默认拒绝在非回环地址运行明文 HTTP。`native.allowPlaintext=true` 仅适合受隔离的容器网络，不能保护公网口令和令牌。不要直接向公网暴露管理和状态接口。
+
+## 从登录到批量提交
+
+下面的脚本只用 Python 标准库。先启动混合节点并创建 `local-test`。将下列示例保存为本地脚本，从交互终端运行。它会更新签名，打印版本号，最后注销。登录口令和令牌只保留在进程内存中。**不向日志写入请求头或登录响应。**
+
+```python
+import getpass
+import http.client
+import json
+
+def api(method, path, data=None, token=None, etag=None):
+    client = http.client.HTTPConnection("127.0.0.1", 8088, timeout=5)
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if etag is not None:
+        headers["If-Match"] = etag
+    try:
+        body = json.dumps(data).encode() if data is not None else None
+        client.request(method, "/api/v1/" + path, body, headers)
+        reply = client.getresponse()
+        result = json.loads(reply.read())
+        if reply.status >= 400:
+            raise RuntimeError(reply.status, result.get("error"))
+        return result["data"], reply.getheader("ETag")
+    finally:
+        client.close()
+
+session, _ = api("POST", "login", {"username": "local-test", "password": getpass.getpass()})
+token = session["token"]
+try:
+    player, version = api("GET", "player", token=token)
+    actions = [{"action": "profile.update", "args": {"signature": "Hello"}}]
+    updated, _ = api("POST", "actions/batch", {"actions": actions}, token, version)
+    print(player["uid"], player["version"], updated["version"])
+finally:
+    api("DELETE", "session", token=token)
+```
+
+JSON 接口返回 `{"retcode":0,"data":...}` 或含稳定 `error` 码的失败响应。写入请求需要 `Content-Type: application/json`。登录和注册正文上限 4 KiB，其他 JSON 请求上限 64 KiB。请使用确定的 Content-Length，不要发送压缩或分块请求。
+
+| 方法与路径 | 身份 | 用途 |
+| --- | --- | --- |
+| GET `/api/help` | 无 | 获取该节点提供的路由 |
+| GET `/api/v1/regions` | 无 | 区域地址和标题 |
+| POST `/api/v1/login`、`/api/v1/register` | 无 | 仅传 `username`、`password`。注册需显式开启，成功后另行登录 |
+| GET、DELETE `/api/v1/session` | Bearer | 查看或撤销本次会话 |
+| GET `/api/v1/player` | Bearer | 本人 UID、版本、存档和响应头 ETag |
+| GET `/api/v1/catalog` | Bearer | 当前服务器生效的规则目录 |
+| POST `/api/v1/actions` | Bearer + 版本 | 执行一个动作，如 `{"action":"profile.update","args":{"nickname":"小花"}}` |
+| POST `/api/v1/actions/batch` | Bearer + 版本 | `{"actions":[...]}`，1–32 个动作按顺序执行，同批共享时间和版本，全部成功只增加一次版本 |
+| GET、POST `/api/v1/social` | Bearer | [好友、屏蔽和聊天](social.md)，独立于玩家存档版本 |
+| GET `/api/v1/protocol` | 无 | 当前编解码范围和已注册处理器 |
+| POST `/api/v1/packet` | Bearer，写存档时加版本 | [Protobuf 请求](packets.md)，正文为一帧二进制数据 |
+
+修改存档时带上 `If-Match`，值是包含双引号的 ETag。JSON 也允许在最外层提供整数 `version`，两者同时出现时要一致。成功会返回新版本。若响应丢失，保留原版本重试，然后根据 409 和最新存档判断执行结果。**不要在冲突后自动换用新版本重新扣费。** 社交操作不使用此版本，私聊发送结果不明时先检查历史。
+
+| 状态码 | 处理方法 |
+| --- | --- |
+| 400、415、422 | 检查格式、媒体类型、动作参数和规则约束 |
+| 401、403 | 检查会话、注册策略和管理员权限。管理员动作仅可在本机执行 |
+| 409、428 | 版本冲突或未提供版本。先读取存档 |
+| 429 | 登录或注册频率超限，遵循 Retry-After |
+| 503 | 服务器未就绪或会话数已满，检查状态与配置 |
+
+## 管理和恢复
+
+用户名区分大小写，1–64 字节，不能包含 `@`、点号或控制字符。口令为 8–1024 字节。重置密码、禁用账号和重新登录都会撤销旧令牌。管理员命令需要操作系统层面的数据库访问权限，请限制谁可以运行它们。
+
+```sh
+astaps --root native-run account list 0 20
+astaps --root native-run account show 7001
+astaps --root native-run give 7001 101 10
+printf '%s' '{"title":"欢迎","content":"测试邮件","items":{"101":2}}' |
+  astaps --root native-run player apply 7001 mail.send
+astaps --root native-run player show 7001
+astaps --root native-run check-db
+astaps --root native-run backup snapshot.db
+astaps --root native-run verify-backup snapshot.db
+astaps --root native-run restore snapshot.db recovered.sqlite3
+```
+
+备份命令可以在线执行。备份包含口令校验数据与会话摘要，应像生产数据库一样保护。恢复只写新文件，撤销快照中的会话。切换时先停服，修改 `native.database` 指向新文件，运行 `check-db` 和 `--doctor`，再启动并重新登录。原库和备份均保留。切勿直接复制仍在写入的数据库主文件或手动删除 WAL。
+
+监控用 `GET /health/live` 和 `GET /health/ready`，后者就绪时返回 200。`GET /api/status` 提供启动阶段、线程池和时钟数据。`/status/server` 和 `/api/status` 的人数按有效登录会话统计，可能包括暂时未发请求的用户。`/metrics` 默认返回 403。开放后仍会拒绝带转发标头、Origin 或非本机 Host 的访问。
+
+命令正常结束返回 0，操作失败返回 1，用法错误返回 2，计划重启返回 75。自动化脚本优先使用 `--json`。数据库检查失败时先保护原件，在副本上确认文件权限、可用空间和备份完整性。

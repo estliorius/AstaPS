@@ -2,6 +2,7 @@
 !CMakeLists.txt
 !LICENSE
 !native/
+!native/README.md
 !native/include/
 !native/include/**
 !native/src/

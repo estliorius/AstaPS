@@ -1,0 +1,79 @@
+# AstaPS · C++20
+
+**`io.xiaohua.astaps`** 是可独立启动的原生服务器。它使用 SQLite 保存账号与进度，支持同机分服、本地命令行管理、HTTP JSON 接口和有版本保护的 Protobuf 请求。首次运行不需要 Java、MongoDB、游戏安装包或外部资源。示例使用自定义的数字编号。
+
+当前版本面向服务端开发、联调和数据迁移。协议表能描述和编解码 7.3.0 的 2,199 个命令，实际实现范围见[协议处理器清单](docs/packets.md)。**不能用原版 OS/CN 客户端直接登录。** 本机 KCP 接口有独立的会话封包。战斗、场景实体与脚本、完整任务链、联机副本和 Java 插件尚未移植。旧服切换前请对照[存档映射和缺项](docs/migration.md)。
+
+## 启动一个本地实例
+
+下面的源码命令均从含 `CMakeLists.txt` 的项目根目录执行。已安装 Debian 包时可以直接运行 `astaps`，跳过编译和设置 PATH 的步骤。
+
+### 从源码构建
+
+已在 Debian 13、GCC 14、CMake 3.31 上验证。Debian 13 可使用以下依赖。最后一行包含可选的 MongoDB 导出和 Debian 打包工具。
+
+```sh
+sudo apt-get update
+sudo apt-get install --no-install-recommends \
+  cmake ninja-build pkg-config g++ libarchive-dev libssl-dev libsqlite3-dev \
+  libprotobuf-dev nlohmann-json3-dev libcpp-httplib-dev zlib1g-dev python3 openssl \
+  libmongoc-dev dpkg-dev file
+
+cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DASTAPS_MONGO_EXPORT=ON
+cmake --build build/native --parallel 2
+ctest --test-dir build/native --parallel 2 --output-on-failure
+export PATH="$PWD/build/native:$PATH"
+astaps --version
+astaps protocol verify
+```
+
+只需要服务器时省略 `-DASTAPS_MONGO_EXPORT=ON` 和 `libmongoc-dev`。使用 `-DBUILD_TESTING=OFF` 可省去 Python 测试依赖。CMake 在构建时读取仓库自带的描述符，运行时无需安装 protoc 或 Gradle。打包命令为 `(cd build/native && cpack -G TGZ && cpack -G DEB && sha256sum -c ./*.sha256)`。
+
+### 新建私有目录和账号
+
+使用普通用户运行。下列命令会交互读取密码，不把密码写进命令参数。若账号 UID 已被占用，请以创建结果为准。
+
+```sh
+umask 077
+mkdir native-run
+astaps --root native-run --init-config
+astaps --root native-run --doctor
+astaps --root native-run account create local-test 7001
+astaps --root native-run serve
+```
+
+在另一个终端检查两个监听端口。两条请求均应返回 `{"reason":"READY","status":"UP"}`。按 Ctrl+C 或发送 SIGTERM 可停止服务。
+
+```sh
+curl --fail http://127.0.0.1:8088/health/ready
+curl --fail http://127.0.0.1:22101/health/ready
+```
+
+新建实例默认关闭公开注册、监控指标和 UDP。默认规则为空。要试用任务与交易，将 [events.json](examples/events.json) 复制到 `native-run/rules.json`，在 `native-run/config.json` 已有的 `native` 对象里增加 `"rules": "rules.json"`，运行 `--doctor` 并重启。规则也可放在 ZIP 的唯一一个 `rules.json` 中。服务器不自动套用示例规则。
+
+### 用 Docker Compose 启动
+
+在源码根目录执行。若前面的实例仍在运行，请先停止它，或设置 `ASTAPS_DISPATCH_PORT` 和 `ASTAPS_GAME_PORT` 改用空闲端口。
+
+```sh
+docker compose -f compose.native.yaml up --build --wait
+docker compose -f compose.native.yaml exec astaps astaps account create local-test 7001
+docker compose -f compose.native.yaml exec astaps astaps check-db
+docker compose -f compose.native.yaml down
+```
+
+容器以 UID 10001 运行，文件系统只读，配置和数据库保存在命名卷的 `/var/lib/astaps`。首次创建卷时复制容器配置，以后升级镜像不会替换该卷内容。`down` 保留数据，**不要对需要保留的实例执行 `down -v`**。默认只发布到宿主机的回环地址。容器内部是明文 HTTP，请保持容器网络隔离。
+
+## 按用途查阅
+
+| 需要做的事 | 入口 |
+| --- | --- |
+| 登录、查询存档、批量操作、TLS、分服、备份与故障恢复 | [运维与 API](docs/operations.md) |
+| 了解目录布局、模块依赖、数据一致性和测试方法 | [架构与开发](docs/architecture.md) |
+| 验证旧配置、离线迁移并核对进度 | [只读导出工具](docs/mongo-export.md) · [迁移范围](docs/migration.md) |
+| 接收和发送消息 | [二进制协议](docs/packets.md) · [本机 KCP](docs/kcp.md) · [好友与私聊](docs/social.md) |
+| 配置材料、商店、合成、邮件与定时订单 | [经济规则](docs/economy.md) · [锻造](docs/production.md) |
+| 配置队伍、传送点、任务、成就和升级 | [世界进度](docs/world.md) · [事件联动](docs/events.md) · [等级与突破](docs/progression.md) · [装备](docs/equipment.md) |
+| 读取数据表和 ZIP | [表格工具](docs/tables.md) |
+
+本项目保留上游 GPL-3.0 许可和作者署名。KCP 参考实现遵循 MIT 许可，随发行包提供独立许可证。
