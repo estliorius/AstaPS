@@ -5,6 +5,7 @@ using namespace io::xiaohua::cli;
 int main() {
     using Mode = io::xiaohua::configuration::Mode;
     auto check = [](bool ok) { if (!ok) throw std::runtime_error("command parsing failed"); };
+    check(parse({"kcp-stream","22101"}).words.size() == 2);
     check(parse({}).action == Action::serve);
     check(parse({"serve","--metrics"}).metrics);
     check(parse({"-dispatch","-noconsole"}).mode == Mode::DISPATCH_ONLY);

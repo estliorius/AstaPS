@@ -48,6 +48,7 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
                                 Pass --config to use an equipment type mapping
                                 Pass --include-mail to include mail.jsonl
   kcp-ping [PORT]               Check local KCP with a session token from stdin
+  kcp-stream PORT               Send 1 to 32 ordered packets on one local connection
   kcp-packet PORT               Read a JSON object with token, hex frame and optional version
   protocol verify|list          Verify schemas or list command numbers
   protocol handlers             List implemented request, reply and version requirements
@@ -115,7 +116,7 @@ int command(const Options& options) {
     const auto& w = options.words;
     if (w[0] == "demo") {
         print(create_demo(options), options.json);
-    } else if (w[0] == "protocol" || w[0] == "kcp-ping" || w[0] == "kcp-packet") {
+    } else if (w[0] == "protocol" || w[0] == "kcp-ping" || w[0] == "kcp-packet" || w[0] == "kcp-stream") {
         const auto result = protocol_command(w);
         print(result, options.json);
         if (w[0] != "protocol" && !result.at("ok").get<bool>()) return 1;

@@ -56,6 +56,10 @@ void arguments() {
     expect<std::invalid_argument>([] { (void)exchange(1, {token, -1, binary}); });
     expect<std::invalid_argument>([] { (void)exchange(1, {token, {}, {}}); });
     expect<std::invalid_argument>([] { (void)exchange(1, {token, {}, std::string(max_frame + 1, 'x')}); });
+    expect<std::invalid_argument>([] { (void)exchange_many(1, {}); });
+    expect<std::invalid_argument>([&] { (void)exchange_many(1, std::vector<Request>(33, request)); });
+    expect<std::invalid_argument>([&] { (void)exchange_many(1, {request, {token, -1, binary}}); });
+    expect<std::invalid_argument>([&] { (void)exchange_many(1, {request}, 10001ms); });
 }
 
 void fragmented(int port, int index) {
@@ -153,12 +157,14 @@ public:
         require(sendto(fd_, bytes.data(), n, 0, reinterpret_cast<const sockaddr*>(&server_), sizeof server_) == n);
     }
 
-    void push(char id, std::string_view payload, char fragment = 0) {
+    void push(char id, std::string_view payload, char fragment = 0, char sequence = 0, char una = 0) {
         std::string segment(24, '\0');
         segment[0] = id;
         segment[4] = 81;
         segment[5] = fragment;
         segment[6] = 64;
+        segment[12] = sequence;
+        segment[16] = una;
         require(payload.size() <= 255);
         segment[20] = static_cast<char>(payload.size());
         segment += payload;
@@ -187,11 +193,11 @@ void invalid_and_idle() {
     peer.send("noise");
     peer.send(std::string(1201, 'x'));
     peer.push(0, wire);
-    peer.push(1, "XK02" + wire.substr(4));
-    peer.push(2, wire.substr(0, wire.size() - 1));
-    peer.push(3, wire + "trailing");
-    peer.push(4, wire.substr(0, 18) + std::string(64, '?') + "z");
-    peer.push(5, wire.substr(0, 6) + std::string(1, '\x80') + wire.substr(7));
+    Peer(port).push(1, "XK02" + wire.substr(4));
+    Peer(port).push(2, wire.substr(0, wire.size() - 1));
+    Peer(port).push(3, wire + "trailing");
+    Peer(port).push(4, wire.substr(0, 18) + std::string(64, '?') + "z");
+    Peer(port).push(5, wire.substr(0, 6) + std::string(1, '\x80') + wire.substr(7));
     peer.push(6, wire, 127);
     peer.push(7, wire);
     peer.push(7, wire);
@@ -199,14 +205,101 @@ void invalid_and_idle() {
     require(exchange(port, ok).body == "ok");
     require(calls == 2);
 
-    // Abandoned partial KCP messages fill the remaining slots. Idle collection
-    // must restore capacity before the 10-second hard lifetime elapses.
-    for (char i = 10; i < 50; ++i) peer.push(i, "unfinished", 1);
-    const auto start = std::chrono::steady_clock::now();
-    expect<std::runtime_error>([&] { (void)exchange(port, ok, 80ms); });
-    require(std::chrono::steady_clock::now() - start < 1s);
-    require(exchange(port, ok, 5s).status == 200);
+    // A single peer abandoning many partial requests cannot fill the listener.
+    for (char i = 10; i < 50; ++i) peer.push(i, wire, 1);
+    require(exchange(port, ok, 1s).status == 200);
     require(calls == 3 && server.running());
+    std::this_thread::sleep_for(2200ms);
+    peer.push(55, wire);
+    require(exchange(port, ok).status == 200);
+    require(calls == 5);
+}
+
+void streaming() {
+    std::atomic<int> calls = 0;
+    bool revoked = false;
+    LocalServer server(0, [&](const Request& q) -> Response {
+        ++calls;
+        if (revoked || q.token != token) return {401, {}, "UNAUTHORIZED"};
+        if (q.frame == "conflict") return {409, 19, "CONFLICT"};
+        if (q.frame == "logout") revoked = true;
+        return {200, q.revision, q.frame};
+    });
+    const auto port = server.start();
+    const Request ok{token, {}, binary};
+    expect<std::invalid_argument>([&] { (void)exchange_many(port, {ok, {std::string(64, 'b'), {}, binary}}); });
+    require(calls == 0);
+    std::vector<Request> requests;
+    for (std::size_t size : {65536U - 84, 65536U - 20, 65536U, static_cast<unsigned>(max_frame)})
+        requests.push_back({token, size, std::string(size, '\0')});
+    for (int i = 4; i < 32; ++i) requests.push_back({token, i, binary});
+    const auto replies = exchange_many(port, requests);
+    require(replies.size() == requests.size() && calls == 32);
+    for (std::size_t i = 0; i < requests.size(); ++i) {
+        require(replies[i].status == 200 && replies[i].revision == requests[i].revision);
+        require(replies[i].body == requests[i].frame);
+    }
+    auto result = exchange_many(port, {ok, {token, 0, "conflict"}, ok});
+    require(result.size() == 2 && result.back().status == 409 && result.back().revision == 19 && calls == 34);
+    result = exchange_many(port, {{token, {}, "logout"}, ok, ok});
+    require(result.size() == 2 && result.front().status == 200 && result.back().status == 401 && calls == 36);
+    // End-of-stream ACKs must promptly release the conversation, including errors.
+    for (int i = 0; i < 40; ++i) require(exchange_many(port, {ok, ok}).front().status == 401);
+}
+
+void turn_order() {
+    std::atomic<int> calls = 0;
+    LocalServer server(0, [&](const Request& q) -> Response {
+        if (q.frame == "barrier") return {200, {}, "ready"};
+        ++calls;
+        return {200, {}, "ok"};
+    });
+    const auto port = server.start();
+    const auto check = [&](int expected) {
+        require(exchange(port, {token, {}, "barrier"}).status == 200);
+        require(calls == expected);
+    };
+    const auto wire = [](char index, char total, const std::string& credential) {
+        return "XK02" + std::string(13, '\0') + '\x01' + index + total + credential + "z";
+    };
+    Peer peer(port), other(port);
+    const auto first = wire(1, 2, token), second = wire(2, 2, token);
+    peer.push(1, first);
+    peer.push(1, first); // KCP retransmission
+    other.push(1, second); // no turn may migrate to another source port
+    check(1);
+    peer.push(1, second, 0, 1, 1);
+    peer.push(1, second, 0, 1, 1);
+    peer.push(1, wire(3, 3, token), 0, 2, 2);
+    peer.push(1, first); // delayed first segment after the final ACK
+    check(2);
+
+    peer.push(2, first);
+    peer.push(2, first, 0, 1, 1); // repeated application turn at a fresh KCP sequence
+    peer.push(3, first);
+    peer.push(3, wire(2, 3, token), 0, 1, 1); // changing the negotiated total
+    peer.push(4, first);
+    peer.push(4, wire(2, 2, std::string(64, 'b')), 0, 1, 1);
+    check(5);
+    other.push(5, first);
+    other.push(5, second, 0, 1, 0); // pipelined without acknowledging the reply
+    other.push(6, wire(1, 33, token));
+    other.push(7, wire(0, 2, token));
+    check(6);
+}
+
+void total_deadline() {
+    std::atomic<int> calls = 0;
+    LocalServer server(0, [&](const Request& q) -> Response {
+        ++calls;
+        std::this_thread::sleep_for(75ms);
+        return {200, q.revision, q.frame};
+    });
+    const auto port = server.start();
+    const Request ok{token, {}, binary};
+    expect<std::runtime_error>([&] { (void)exchange_many(port, {ok, ok, ok}, 120ms); });
+    server.stop();
+    require(calls > 0 && calls <= 2);
 }
 
 void shutdown() {
@@ -230,6 +323,9 @@ void shutdown() {
 int main() {
     arguments();
     round_trip();
+    streaming();
+    turn_order();
+    total_deadline();
     invalid_and_idle();
     shutdown();
 }

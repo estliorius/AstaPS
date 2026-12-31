@@ -51,6 +51,32 @@ class Connections(unittest.TestCase):
             app.save()
             self.assertFalse(app.cli("--doctor", code=1)["ok"])
 
+    def test_ordered_kcp(self):
+        app = self.app
+        app.config["native"]["localKcp"] = True
+        app.save()
+        app.create_user()
+        ops = {r["request"]: r for r in app.cli("protocol", "handlers")}
+        login = self.encode(ops["PlayerLoginReq"], {"client_version": "7.3.0"})
+        with app.running():
+            token = app.login()
+            meta = app.call("/api/v1/connect", self.setup, token=token)[2]["data"]
+            param = {"enter_scene_token": meta["enterSceneToken"]}
+            wire = [login, *[self.encode(ops[key], param) for key in
+                ["EnterSceneReadyReq", "SceneInitFinishReq", "EnterSceneDoneReq", "PostEnterSceneReq"]]]
+            def stream(packets, code=0):
+                data = json.dumps({"token": token, "packets": [{"hex": w.hex()} for w in packets]})
+                result = app.cli("kcp-stream", str(app.game), stdin=data, code=code)
+                self.assertNotIn(token, json.dumps(result))
+                return result
+            result = stream(wire)
+            self.assertTrue(result["ok"])
+            self.assertEqual([r["status"] for r in result["responses"]], [200] * 5)
+            self.assertEqual(app.call("/api/v1/connect", token=token)[2]["data"]["phase"], "ready")
+            self.assertEqual(app.call("/api/v1/session", token=token, method="DELETE")[0], 200)
+            self.assertEqual(stream(wire, code=1), {"ok": False, "responses": [
+                {"ok": False, "error": "UNAUTHORIZED", "status": 401}]})
+
     def test_bootstrap(self):
         app = self.app
         app.seed_demo()

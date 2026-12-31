@@ -83,7 +83,7 @@ Options parse(const std::vector<std::string>& args) {
                     ((w[1] == "show" || w[1] == "encode" || w[1] == "decode") && n == 3);
         } else if (w[0] == "table" || w[0] == "migrate") valid = n == 2 || n == 3;
         else if (w[0] == "kcp-ping") valid = n <= 2;
-        else if (w[0] == "kcp-packet") valid = n == 2;
+        else if (w[0] == "kcp-packet" || w[0] == "kcp-stream") valid = n == 2;
         else if (w[0] == "backup" || w[0] == "verify-backup") valid = n == 2;
         else if (w[0] == "restore") valid = n == 3;
         else if (w[0] == "check-db") valid = n == 1;

@@ -1,5 +1,5 @@
 #include "operator.hpp"
-#include <io/xiaohua/domain/values.hpp>
+#include <io/xiaohua/domain/rule_data.hpp>
 #include <io/xiaohua/protocol/registry.hpp>
 #include <io/xiaohua/protocol/dispatcher.hpp>
 #include <io/xiaohua/protocol/frame.hpp>
@@ -34,10 +34,42 @@ std::string unhex(std::string_view data) {
     for (std::size_t i = 0; i < data.size(); i += 2) decoded.push_back(static_cast<char>(digit(data[i])*16+digit(data[i+1])));
     return decoded;
 }
+nlohmann::json packet_result(const kcp::Response& response) {
+    nlohmann::json result{{"status",response.status},{"ok",response.status == 200}};
+    if (response.status != 200) result["error"] = response.body;
+    else {
+        (void)protocol::Frame::parse(response.body);
+        result["hex"] = hex(response.body);
+        if (response.revision) result["version"] = *response.revision;
+    }
+    return result;
+}
+
+nlohmann::json stream(int port) {
+    constexpr auto limit = (8U << 20) + 16384;
+    auto data = support::document(support::read_bounded(std::cin, limit), limit);
+    domain::rule_data::fields(data, {"token","packets"});
+    const auto& list = data.at("packets");
+    if (!list.is_array() || list.empty() || list.size() > 32) throw UsageError{};
+    const auto& token = data.at("token").get_ref<const std::string&>();
+    std::vector<kcp::Request> batch;
+    for (const auto& entry : list) {
+        domain::rule_data::fields(entry, {"hex"}, {"version"});
+        kcp::Request request{token, {}, unhex(entry.at("hex").get_ref<const std::string&>())};
+        (void)protocol::Frame::parse(request.frame);
+        if (entry.contains("version")) request.revision = domain::number(entry.at("version"), 0, INT64_MAX - 1);
+        batch.push_back(std::move(request));
+    }
+    const auto replies = kcp::exchange_many(port, batch);
+    nlohmann::json results = nlohmann::json::array();
+    for (const auto& reply : replies) results.push_back(packet_result(reply));
+    return {{"ok", replies.size() == batch.size() && replies.back().status == 200}, {"responses", std::move(results)}};
+}
 } // namespace
 
 nlohmann::json protocol_command(const std::vector<std::string>& words) {
     protocol::Registry registry;
+    if (words.front() == "kcp-stream") return stream(domain::identifier(words.at(1)));
     if (words.front() == "kcp-ping" || words.front() == "kcp-packet") {
         int port = words.size() == 2 ? domain::identifier(words[1]) : 22101;
         if (port > 65535) throw UsageError{};
@@ -58,19 +90,12 @@ nlohmann::json protocol_command(const std::vector<std::string>& words) {
             if (data.contains("version")) request.revision = domain::number(data.at("version"),0,INT64_MAX - 1);
         }
         auto response = kcp::exchange(port, request);
-        nlohmann::json result{{"status",response.status},{"ok",response.status == 200}};
-        if (response.status != 200) {
-            result["error"] = response.body;
-        } else {
-            auto reply = protocol::Frame::parse(response.body);
-            if (ping && (registry.id("PingRsp") != reply.opcode ||
-                         registry.decode("PingRsp", reply.body).at("seq") != 1)) {
+        if (ping && response.status == 200) {
+            const auto reply = protocol::Frame::parse(response.body);
+            if (registry.id("PingRsp") != reply.opcode || registry.decode("PingRsp", reply.body).at("seq") != 1)
                 throw domain::Error("INVALID_PING_RESPONSE");
-            }
-            result["hex"] = hex(response.body);
-            if (response.revision) result["version"] = *response.revision;
         }
-        return result;
+        return packet_result(response);
     }
     if (words[1] == "list") return registry.list();
     if (words[1] == "handlers") return protocol::Dispatcher::catalog(registry);

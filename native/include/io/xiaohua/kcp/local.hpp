@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace io::xiaohua::kcp {
 
@@ -40,5 +41,11 @@ private:
 // A fresh conversation per request. A timeout does not imply the request failed.
 [[nodiscard]] Response exchange(int port, const Request& request,
                                 std::chrono::milliseconds timeout = std::chrono::seconds(3));
+
+// One XK02 conversation, one token, 1..32 requests in order. A non-200
+// response ends the conversation and is included in the returned prefix.
+// A timeout covers all turns. Already dispatched writes are not rolled back.
+[[nodiscard]] std::vector<Response> exchange_many(int port, const std::vector<Request>& requests,
+                                                 std::chrono::milliseconds timeout = std::chrono::seconds(10));
 
 } // namespace io::xiaohua::kcp

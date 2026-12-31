@@ -14,6 +14,7 @@
 
 #include <io/xiaohua/kcp/local.hpp>
 #include <ikcp.h>
+#include <openssl/crypto.h>
 #include <openssl/rand.h>
 
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -41,10 +43,14 @@ constexpr unsigned char push = 81, ack = 82, window_tell = 84;
 constexpr std::size_t max_frame = (1U << 20) + 4108;
 constexpr std::size_t chunk = 64 * 1024; // fits the message-mode KCP receive window
 constexpr std::size_t max_sessions = 32;
+constexpr std::size_t max_per_peer = 4;
+constexpr std::size_t max_recent = 1024;
+constexpr std::size_t max_turns = 32;
 constexpr auto lifetime = 10s;
 constexpr auto idle_limit = 2s;
 constexpr auto tick = 10ms;
 constexpr std::string_view magic = "XK01";
+constexpr std::string_view stream_magic = "XK02";
 constexpr std::size_t header = 18;
 constexpr std::size_t token_size = 64;
 constexpr auto absent = std::numeric_limits<std::uint64_t>::max();
@@ -71,19 +77,39 @@ std::uint64_t get(std::string_view wire, std::size_t offset, int bytes) {
     return value;
 }
 
+// A zero pair denotes the original single-request envelope (no extra bytes).
+struct Turn {
+    std::size_t index = 0, total = 0;
+    bool operator==(const Turn&) const = default;
+    std::size_t prefix() const { return header + (total ? 2 : 0); }
+};
+
 // Status zero distinguishes requests. No token is ever part of the response.
-std::string encode(int status, Revision revision, std::string_view token, std::string_view body) {
-    std::string wire(magic);
-    wire.reserve(header + token.size() + body.size());
+std::string encode(Turn turn, int status, Revision revision, std::string_view token, std::string_view body) {
+    std::string wire(turn.total ? stream_magic : magic);
+    wire.reserve(turn.prefix() + token.size() + body.size());
     put(wire, status, 2);
     put(wire, revision ? static_cast<std::uint64_t>(*revision) : absent, 8);
     put(wire, body.size(), 4);
+    if (turn.total) {
+        put(wire, turn.index, 1);
+        put(wire, turn.total, 1);
+    }
     wire += token;
     wire += body;
     return wire;
 }
 
 struct InvalidEnvelope {};
+
+Turn turn_of(std::string_view wire) {
+    if (wire.size() < header) throw InvalidEnvelope{};
+    if (wire.starts_with(magic)) return {};
+    if (!wire.starts_with(stream_magic) || wire.size() < header + 2) throw InvalidEnvelope{};
+    Turn turn{static_cast<unsigned char>(wire[header]), static_cast<unsigned char>(wire[header + 1])};
+    if (!turn.index || turn.index > turn.total || turn.total > max_turns) throw InvalidEnvelope{};
+    return turn;
+}
 
 Revision revision_of(std::string_view wire) {
     const auto value = get(wire, 6, 8);
@@ -93,22 +119,22 @@ Revision revision_of(std::string_view wire) {
 }
 
 std::size_t expected_size(std::string_view wire, bool request) {
-    if (wire.size() < header || !wire.starts_with(magic)) throw InvalidEnvelope{};
+    const auto prefix = turn_of(wire).prefix();
     const auto status = get(wire, 4, 2);
     const auto length = get(wire, 14, 4);
     if (!length || length > max_frame) throw InvalidEnvelope{};
     if (request) {
-        if (status || !valid_token(wire.substr(header, token_size))) throw InvalidEnvelope{};
+        if (status || !valid_token(wire.substr(prefix, token_size))) throw InvalidEnvelope{};
     } else if (status != 200 && (status < 400 || status > 599 || length > 63)) {
         throw InvalidEnvelope{};
     }
-    return header + (request ? token_size : 0) + static_cast<std::size_t>(length);
+    return prefix + (request ? token_size : 0) + static_cast<std::size_t>(length);
 }
 
-Response dispatch(const Handler& handler, std::string wire) {
+Response dispatch(const Handler& handler, std::string wire, std::size_t prefix) {
     auto revision = revision_of(wire);
-    auto token = wire.substr(header, token_size);
-    wire.erase(0, header + token_size);
+    auto token = wire.substr(prefix, token_size);
+    wire.erase(0, prefix + token_size);
     try {
         auto response = handler({std::move(token), revision, std::move(wire)});
         if (valid_response(response)) return response;
@@ -261,14 +287,30 @@ public:
     Channel& operator=(const Channel&) = delete;
 
     void update(Clock::time_point now) { ikcp_update(kcp_.get(), millis(now)); }
-    bool done() const { return replied_ && ikcp_waitsnd(kcp_.get()) == 0; }
+    bool done() const { return terminal_ && ikcp_waitsnd(kcp_.get()) == 0; }
     bool expired(Clock::time_point now) const { return expires_ <= now || idle_ <= now; }
 
+    Response handle(const Handler& handler, std::string wire) {
+        const auto turn = turn_of(wire);
+        if (token_.empty()) {
+            if (turn.index > 1) throw InvalidEnvelope{};
+            next_ = turn;
+            token_ = wire.substr(turn.prefix(), token_size);
+        } else {
+            if (turn != next_) throw InvalidEnvelope{};
+            if (CRYPTO_memcmp(token_.data(), wire.data() + turn.prefix(), token_size))
+                return {401, {}, "UNAUTHORIZED"};
+        }
+        // Binding a token to this peer never substitutes for revalidating it.
+        return dispatch(handler, std::move(wire), turn.prefix());
+    }
+
     void reply(const Response& response) {
-        replied_ = true;
+        terminal_ = response.status != 200 || next_.index == next_.total;
         // Discard partial input on a framing error as well as on a successful request.
         std::string{}.swap(wire_);
-        send(encode(response.status, response.revision, {}, response.body));
+        send(encode(next_, response.status, response.revision, {}, response.body));
+        if (!terminal_) ++next_.index;
     }
 
     void send(std::string_view wire) {
@@ -281,13 +323,17 @@ public:
     }
 
     std::optional<std::string> input(std::string_view packet, bool request, Clock::time_point now) {
-        idle_ = now + idle_limit;
         update(now);
         auto* kcp = kcp_.get();
+        const auto received = kcp->rcv_nxt, acknowledged = kcp->snd_una;
         if (ikcp_input(kcp, packet.data(), static_cast<long>(packet.size())) < 0) return {};
+        if (kcp->rcv_nxt != received || kcp->snd_una != acknowledged) idle_ = now + idle_limit;
         // Bound the ACK list even if the peer sends duplicates faster than the update interval.
         if (kcp->ackcount >= 16 || ikcp_waitsnd(kcp) > 0) ikcp_flush(kcp);
-        if (replied_) return {};
+        if (terminal_) return {};
+        // A conforming next PUSH acknowledges its predecessor's full reply
+        // through KCP's cumulative UNA, even if a standalone ACK was lost.
+        if (kcp->nrcv_que && ikcp_waitsnd(kcp)) throw InvalidEnvelope{};
         for (int size; (size = ikcp_peeksize(kcp)) >= 0;) {
             if (!size || static_cast<std::size_t>(size) > chunk) throw InvalidEnvelope{};
             const auto offset = wire_.size();
@@ -296,8 +342,9 @@ public:
             auto total = expected_size(wire_, request);
             if (wire_.size() > total) throw InvalidEnvelope{};
             if (wire_.size() == total) {
+                if (kcp->nrcv_que || kcp->nrcv_buf) throw InvalidEnvelope{};
                 ikcp_flush(kcp);
-                return std::move(wire_);
+                return std::exchange(wire_, {});
             }
             if (static_cast<std::size_t>(size) != chunk) throw InvalidEnvelope{};
         }
@@ -310,7 +357,9 @@ private:
     std::unique_ptr<ikcpcb, decltype(&ikcp_release)> kcp_;
     const Clock::time_point expires_;
     Clock::time_point idle_;
-    bool replied_ = false;
+    bool terminal_ = false;
+    Turn next_;
+    std::string token_;
     std::string wire_;
 };
 
@@ -334,7 +383,6 @@ struct LocalServer::Impl {
         // Remember only endpoint IDs briefly so a late PUSH cannot repeat a completed operation.
         std::deque<std::pair<Key, Clock::time_point>> recent;
         auto retire = [&](auto it, Clock::time_point now) {
-            if (recent.size() == 1024) recent.pop_front();
             recent.emplace_back(it->first, now + lifetime);
             return sessions.erase(it);
         };
@@ -362,8 +410,15 @@ struct LocalServer::Impl {
             const Key key{peer.sin_port, conv};
             auto it = sessions.find(key);
             if (it == sessions.end()) {
-                if (packet[4] != push || ikcp_getconv(packet.data() + 12) != 0 || sessions.size() >= max_sessions)
+                // Reserve replay history up front. A burst cannot evict live
+                // tombstones, or use one source port to occupy every slot.
+                if (packet[4] != push || ikcp_getconv(packet.data() + 12) != 0 || sessions.size() >= max_sessions ||
+                    sessions.size() + recent.size() >= max_recent)
                     continue;
+                if (packet[5] && ikcp_getconv(packet.data() + 20) < header + token_size) continue;
+                std::size_t count = 0;
+                for (const auto& entry : sessions) count += entry.first.first == peer.sin_port;
+                if (count >= max_per_peer) continue;
                 if (std::any_of(recent.begin(), recent.end(), [&](const auto& item) { return item.first == key; }))
                     continue;
                 it = sessions.try_emplace(key, socket, peer, conv, now).first;
@@ -378,7 +433,7 @@ struct LocalServer::Impl {
                     continue;
                 }
                 if (!wire) continue;
-                response = dispatch(handler, std::move(*wire));
+                response = channel.handle(handler, std::move(*wire));
             } catch (const InvalidEnvelope&) {
                 response = {400, {}, "INVALID_REQUEST"};
             }
@@ -423,21 +478,9 @@ void LocalServer::stop() {
 
 bool LocalServer::running() const { return impl_->active.load(); }
 
-Response exchange(int port, const Request& request, std::chrono::milliseconds timeout) {
-    if (port < 1 || port > 65535 || timeout < 1ms || timeout > lifetime || !valid_token(request.token) ||
-        (request.revision && *request.revision < 0) || request.frame.empty() || request.frame.size() > max_frame)
-        throw std::invalid_argument("invalid local KCP request");
-    const auto deadline = Clock::now() + timeout;
-    IUINT32 conv{};
-    if (RAND_bytes(reinterpret_cast<unsigned char*>(&conv), sizeof conv) != 1)
-        throw std::runtime_error("cannot allocate KCP conversation");
-    if (!conv) conv = 1;
-
-    Udp socket;
-    if (socket.open(0) == port) throw std::runtime_error("local KCP port unavailable");
-    const auto server = loopback(port);
-    Channel client(socket, server, conv, Clock::now());
-    client.send(encode(0, request.revision, request.token, request.frame));
+namespace {
+Response receive(Channel& client, Udp& socket, const sockaddr_in& server, IUINT32 conv,
+                 Turn turn, Clock::time_point deadline) {
     while (Clock::now() < deadline) {
         sockaddr_in peer{};
         const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
@@ -452,7 +495,8 @@ Response exchange(int port, const Request& request, std::chrono::milliseconds ti
         try {
             auto wire = client.input(packet, false, now);
             if (!wire) continue;
-            Response response{static_cast<int>(get(*wire, 4, 2)), revision_of(*wire), wire->substr(header)};
+            if (turn_of(*wire) != turn) throw InvalidEnvelope{};
+            Response response{static_cast<int>(get(*wire, 4, 2)), revision_of(*wire), wire->substr(turn.prefix())};
             if (!valid_response(response)) throw InvalidEnvelope{};
             return response;
         } catch (const InvalidEnvelope&) {
@@ -460,5 +504,49 @@ Response exchange(int port, const Request& request, std::chrono::milliseconds ti
         }
     }
     throw std::runtime_error("local KCP request timed out");
+}
+
+std::vector<Response> run(int port, std::span<const Request> requests, std::chrono::milliseconds timeout,
+                          bool stream) {
+    if (port < 1 || port > 65535 || timeout < 1ms || timeout > lifetime ||
+        requests.empty() || requests.size() > max_turns)
+        throw std::invalid_argument("invalid local KCP request");
+    // Validate the entire batch before the first potentially mutating operation.
+    for (const auto& request : requests) {
+        if (!valid_token(request.token) || request.token != requests.front().token ||
+            (request.revision && *request.revision < 0) || request.frame.empty() || request.frame.size() > max_frame)
+            throw std::invalid_argument("invalid local KCP request");
+    }
+    const auto deadline = Clock::now() + timeout;
+    IUINT32 conv{};
+    if (RAND_bytes(reinterpret_cast<unsigned char*>(&conv), sizeof conv) != 1)
+        throw std::runtime_error("cannot allocate KCP conversation");
+    if (!conv) conv = 1;
+
+    Udp socket;
+    if (socket.open(0) == port) throw std::runtime_error("local KCP port unavailable");
+    const auto server = loopback(port);
+    Channel client(socket, server, conv, Clock::now());
+    std::vector<Response> responses;
+    responses.reserve(requests.size());
+    for (const auto& request : requests) {
+        const Turn turn = stream ? Turn{responses.size() + 1, requests.size()} : Turn{};
+        if (Clock::now() >= deadline) throw std::runtime_error("local KCP request timed out");
+        client.send(encode(turn, 0, request.revision, request.token, request.frame));
+        responses.push_back(receive(client, socket, server, conv, turn, deadline));
+        if (responses.back().status != 200) break;
+    }
+    return responses;
+}
+} // namespace
+
+Response exchange(int port, const Request& request, std::chrono::milliseconds timeout) {
+    auto responses = run(port, {&request, 1}, timeout, false);
+    return std::move(responses.front());
+}
+
+std::vector<Response> exchange_many(int port, const std::vector<Request>& requests,
+                                    std::chrono::milliseconds timeout) {
+    return run(port, requests, timeout, true);
 }
 } // namespace io::xiaohua::kcp
