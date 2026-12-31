@@ -21,6 +21,14 @@
       "32": { "groupId": 1, "seconds": 15, "maxCount": 4, "cost": { "109": 2 }, "items": { "110": 1 } }
     }
   },
+  "equipment": {
+    "capacity": 48,
+    "types": {
+      "501": { "slot": 1, "costs": [{"101": 2}] },
+      "502": { "slot": 1 },
+      "503": { "slot": 2 }
+    }
+  },
   "training": {
     "7": {
       "skills": { "701": [{ "cost": { "101": 1 } }, { "cost": { "102": 2 } }] },

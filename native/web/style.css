@@ -118,6 +118,11 @@ header h1 {font-size: 1.74rem}
 .tools select,.tools input {flex: 1; min-width: 105px; width: auto}
 .empty {border-radius: 10px; text-align: center; padding: 1.6rem 1rem; background: #f5f8f5; font-size: .93rem}
 .stack > button {justify-self: start}
+.row .tools {max-width: 100%; min-width: 0}
+.row .tools select {max-width: 100%}
+.proposal {display: grid; gap: .45rem; padding: 1.1rem; margin-top: 1rem; border: 1px solid #b1d7c9; border-radius: 12px; background: #f2faf7}
+.proposal .tools {margin-top: .35rem}
+.proposal p {font-variant-numeric: tabular-nums}
 .tag {padding: .17rem .6rem; border-radius: 7px; background: var(--soft); color: #176a59; font-size: .88rem; font-weight: 600}
 .items {display: grid; grid-template-columns: repeat(auto-fill,minmax(145px,1fr)); gap: .85rem}
 .item {padding: 1rem; border-radius: 12px; background: #f1f7f3; display: grid; gap: .42rem}

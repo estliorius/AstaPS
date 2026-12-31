@@ -26,11 +26,15 @@ def exercise(test, browser):
     page.route("**/*", local_only)
     page.set_default_timeout(8000)
 
-    def screenshot(label):
+    def screenshot(label, element=None):
         if target := os.environ.get("ASTAPS_TEST_SNAPSHOTS"):
             output = Path(target)
             output.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=output / (label + ".png"), full_page=True, animations="disabled")
+            path = output / (label + ".png")
+            if element is None:
+                page.screenshot(path=path, full_page=True, animations="disabled")
+            else:
+                element.screenshot(path=path, animations="disabled")
 
     def click(name, first=False):
         control = page.get_by_role("button", name=name, exact=True)
@@ -97,6 +101,25 @@ def exercise(test, browser):
     click("加工 #31")
     expect(page.locator("#notice")).to_have_text("已加入加工队列")
     click("队伍")
+    before = test.cli("player", "show", "7001")
+    page.get_by_label("更换槽位 1", exact=True).select_option("1")
+    page.get_by_label("更换槽位 2", exact=True).select_option("3")
+    click("预览换装")
+    expect(page.locator(".proposal")).to_contain_text("角色 #8 → 角色 #7")
+    test.assertEqual(test.cli("player", "show", "7001"), before)
+    click("取消预览")
+    expect(page.locator(".proposal")).to_have_count(0)
+    click("预览换装")
+    page.get_by_label("更换槽位 2", exact=True).select_option("")
+    expect(page.locator(".proposal")).to_have_count(0)
+    page.get_by_label("更换槽位 2", exact=True).select_option("3")
+    click("预览换装")
+    screenshot("fitting-room", page.locator(".panel").filter(has=page.locator(".proposal")))
+    click("确认换装")
+    after = test.cli("player", "show", "7001")
+    test.assertEqual(after["version"], before["version"] + 1)
+    test.assertEqual([after["state"]["equipment"]["items"][str(i)]["avatarId"] for i in [1,2,3]], [7,8,7])
+    click("领取好感奖励")
     click("升级技能 #701")
     click("解锁天赋 #7101")
     expect(page.locator("#content")).to_contain_text("技能 #701 · 等级 2")
@@ -168,7 +191,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified login, stale edits, inventory, packs, offline processing, training, quests, expeditions, mail, chat, logout and five viewport widths.")
+    print("Verified login, stale edits, inventory, packs, offline processing, training, gear previews, quests, expeditions, mail, chat, logout and five viewport widths.")
 
 
 if __name__ == "__main__":

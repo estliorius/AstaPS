@@ -387,8 +387,79 @@
     }
     const result = [div("grid", rosters, log)];
     const eligible = entries(world.avatars).filter(([id]) => catalog.training?.[id]);
+    const gear = fittingRoom(world.avatars, state.equipment?.items);
+    if (gear) result.push(gear);
     if (eligible.length) result.push(training(eligible));
     return result;
+  }
+
+  function fittingRoom(avatars, gear) {
+    const roster = entries(avatars).map(([id]) => [id, "角色 #" + id]);
+    if (!roster.length || !entries(gear).length) return null;
+    const owner = id => id ? "角色 #" + id : "仓库";
+    const slots = new Map();
+    for (const [id, item] of entries(gear)) {
+      if (catalog.equipment.types[item.itemId]?.slot !== item.slot) continue;
+      if (!slots.has(item.slot)) slots.set(item.slot, []);
+      slots.get(item.slot).push([id, item]);
+    }
+    if (!slots.size) return null;
+    const member = select("试穿角色", roster);
+    const options = div(""), changes = div("");
+    const picks = new Map();
+    const requestArgs = () => ({
+      avatarId: +member.value,
+      ids: [...picks.values()].map(pick => +pick.value).filter(Boolean)
+    });
+    const preview = button("预览换装", async () => {
+      const args = requestArgs();
+      const version = etag;
+      const response = await request("/api/v1/actions/preview", "POST", {action: "equipment.loadout", args}, version);
+      // A changed selection or a re-render makes this proposal obsolete.
+      if (version !== etag || JSON.stringify(requestArgs()) !== JSON.stringify(args)) return;
+      const proposed = response.data;
+      if (!proposed.preview || proposed.version !== player.version) throw new Error("Invalid preview");
+      const after = proposed.state.equipment.items;
+      const changed = entries(gear).filter(([id, item]) => item.avatarId !== after[id].avatarId);
+      const summary = div("proposal", make("strong", "", "换装预览 · 尚未保存"));
+      for (const [id, item] of changed) {
+        summary.append(text("装备 #" + id + "　" + owner(item.avatarId) + " → " + owner(after[id].avatarId)));
+      }
+      const submit = button("确认换装", () => {
+        if (version !== etag || JSON.stringify(requestArgs()) !== JSON.stringify(args)) return reset();
+        return change("equipment.loadout", args, "已保存换装方案");
+      }, "primary");
+      summary.append(div("tools", submit, button("取消预览", reset, "quiet")));
+      changes.replaceChildren(summary);
+    });
+    function reset() {
+      changes.replaceChildren();
+      const count = requestArgs().ids.length;
+      preview.disabled = !count || count > 32;
+      if (count > 32) changes.append(hint("每次最多更换 32 件装备。"));
+    }
+    function choose() {
+      picks.clear();
+      options.replaceChildren();
+      list(options, [...slots].sort(([a], [b]) => a - b), ([slot, items]) => {
+        const current = items.find(([, item]) => item.avatarId === +member.value);
+        const choices = [["", "保持原状"]];
+        for (const [id, item] of items) {
+          if (item.avatarId !== +member.value) {
+            choices.push([id, "装备 #" + id + " · 型号 " + item.itemId + " · 等级 " + item.level + " · " + owner(item.avatarId)]);
+          }
+        }
+        const pick = select("更换槽位 " + slot, choices);
+        pick.disabled = choices.length === 1;
+        picks.set(slot, pick);
+        pick.addEventListener("change", reset);
+        return row(info("槽位 " + slot, current ? "当前装备 #" + current[0] + " · 型号 " + current[1].itemId : "当前未穿戴"), pick);
+      });
+      reset();
+    }
+    member.addEventListener("change", choose);
+    choose();
+    return panel("批量换装", label("试穿角色", member), options, preview, changes);
   }
 
   function training(eligible) {

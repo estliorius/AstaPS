@@ -114,6 +114,10 @@ nlohmann::json create_demo(const Options& options) {
     const auto uid = account.uid;
     players.administer(uid, "profile.update", {{"nickname", "新成员 01"}, {"signature", "从这里开始。"}});
     for (int avatar : {7, 8, 9}) players.administer(uid, "avatar.grant", {{"avatarId", avatar}});
+    players.administer(uid, "avatar.friendship", {{"avatarId", 7}, {"exp", 10}});
+    for (int item : {501, 502, 503}) players.administer(uid, "equipment.grant", {{"itemId", item}});
+    players.administer(uid, "equipment.equip", {{"id", 1}, {"avatarId", 8}});
+    players.administer(uid, "equipment.equip", {{"id", 2}, {"avatarId", 7}});
     players.administer(uid, "team.set", {{"teamId", 1}, {"avatarIds", {7, 8}}});
     players.administer(uid, "team.rename", {{"teamId", 1}, {"name", "探索队"}});
     players.administer(uid, "inventory.give", {{"items", {{"101", 12}, {"102", 2}, {"103", 1}}}});

@@ -60,7 +60,7 @@ astaps --root native-demo serve
 
 ![玩家概览](docs/screenshots/player-center.png)
 
-[登录界面](docs/screenshots/sign-in.png) · [手机布局](docs/screenshots/player-center-mobile.png)
+[登录界面](docs/screenshots/sign-in.png) · [手机布局](docs/screenshots/player-center-mobile.png) · [批量换装预览](docs/screenshots/fitting-room.png)
 
 `demo` 要求指定一个尚不存在的目录，父目录必须已存在。它会生成本机配置、可编辑的 [rules.json](examples/workshop.json) 和独立数据库。示例账号 UID 为 7001，含 3 个角色、起始材料和一封带附件的邮件。可以试试下面的流程。
 
@@ -69,7 +69,8 @@ astaps --root native-demo serve
 3. 接取任务 2，然后在仓库合成两次配方 21。回到任务页领奖。
 4. 在仓库使用物品 105，选择第 2 项获得物品 108。到队伍页升级技能 701 并解锁天赋 7101。
 5. 回到仓库，为配方 31 下单 2 份，完成后领取 4 件物品 109。可以用它们解锁下一项天赋。
-6. 在队伍页选择角色和路线开始派遣。重新启动服务，确认派遣记录仍在。完成前可以召回，完成后可以领奖。
+6. 在队伍页选择试穿角色 7，把槽位 1 和 2 分别换成装备 1 和 3。点“预览换装”核对交换结果，再选择确认或取消。
+7. 在队伍页选择角色和路线开始派遣。重新启动服务，确认派遣记录仍在。完成前可以召回，完成后可以领奖。
 
 玩家页面适用于混合节点的 HTTP 端口，另有独立的 [API 和安全说明](docs/operations.md)。账号创建、重设密码、发放物品和备份只通过本机命令行进行。准备真实实例时请按下一节单独初始化。
 
