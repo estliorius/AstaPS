@@ -15,9 +15,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#ifndef _WIN32
 #include <locale.h>
-#endif
 
 namespace io::xiaohua::tables {
 namespace {
@@ -80,10 +78,27 @@ bool matches(View path, View entry) {
     return false;
 }
 
-#ifndef _WIN32
 // libarchive decodes UTF-8 filenames using the caller's LC_CTYPE. Avoid a
 // process-wide locale change when another thread is reading configuration.
 struct ZipLocale {
+#ifdef _WIN32
+    std::string previous;
+    int mode = -1;
+    ZipLocale() {
+        const auto* current = ::setlocale(LC_CTYPE, nullptr);
+        if (current) previous = current;
+        mode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+        if (mode == -1) throw std::runtime_error("thread locale unavailable");
+        if (!::setlocale(LC_CTYPE, ".UTF8")) {
+            _configthreadlocale(mode);
+            throw std::runtime_error("UTF-8 locale unavailable");
+        }
+    }
+    ~ZipLocale() {
+        if (!previous.empty()) ::setlocale(LC_CTYPE, previous.c_str());
+        _configthreadlocale(mode);
+    }
+#else
     locale_t locale = ::newlocale(LC_CTYPE_MASK, "C.UTF-8", nullptr);
     locale_t previous = nullptr;
     ZipLocale() {
@@ -94,22 +109,22 @@ struct ZipLocale {
         if (previous) ::uselocale(previous);
         if (locale) ::freelocale(locale);
     }
+#endif
     ZipLocale(const ZipLocale&) = delete;
     ZipLocale& operator=(const ZipLocale&) = delete;
 };
-#endif
 
 void zip_bytes(const fs::path& file, View entry, std::size_t limit, const Sink& sink) {
     validate_path(entry);
-#ifndef _WIN32
     ZipLocale locale;
-#endif
     std::unique_ptr<archive, decltype(&archive_read_free)> reader(archive_read_new(), archive_read_free);
     archive* zip = reader.get();
     if (!zip || archive_read_support_format_zip_seekable(zip) != ARCHIVE_OK) {
         throw std::invalid_argument("ZIP reader unavailable");
     }
 #ifdef _WIN32
+    if (archive_read_set_format_option(zip, "zip", "hdrcharset", "UTF-8") != ARCHIVE_OK)
+        throw std::invalid_argument("ZIP UTF-8 decoding unavailable");
     const int opened = archive_read_open_filename_w(zip, file.c_str(), 16384);
 #else
     const int opened = archive_read_open_filename(zip, file.c_str(), 16384);

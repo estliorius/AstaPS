@@ -60,6 +60,12 @@ struct Directory {
         const auto file = path / "resources.ZIP";
         std::unique_ptr<archive, decltype(&archive_write_free)> zip(archive_write_new(), archive_write_free);
         require(zip && archive_write_set_format_zip(zip.get()) == ARCHIVE_OK, "new ZIP");
+#ifdef _WIN32
+        // Tag UTF-8 explicitly. The Windows machine's ANSI code page need not match
+        // the execution character set of this translation unit.
+        require(archive_write_set_format_option(zip.get(), "zip", "hdrcharset", "UTF-8") == ARCHIVE_OK,
+                "select ZIP UTF-8 encoding");
+#endif
         if (store) require(archive_write_zip_set_compression_store(zip.get()) == ARCHIVE_OK, "store ZIP");
 #ifdef _WIN32
         require(archive_write_open_filename_w(zip.get(), file.c_str()) == ARCHIVE_OK, "open ZIP");
@@ -68,7 +74,11 @@ struct Directory {
 #endif
         for (const auto& member : members) {
             std::unique_ptr<archive_entry, decltype(&archive_entry_free)> item(archive_entry_new(), archive_entry_free);
+#ifdef _WIN32
+            archive_entry_set_pathname_utf8(item.get(), member.name.c_str());
+#else
             archive_entry_set_pathname(item.get(), member.name.c_str());
+#endif
             archive_entry_set_filetype(item.get(), member.link ? AE_IFLNK : AE_IFREG);
             archive_entry_set_perm(item.get(), 0644);
             if (member.link) archive_entry_set_symlink(item.get(), "elsewhere");

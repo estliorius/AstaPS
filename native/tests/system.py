@@ -6,7 +6,7 @@ resources, customer database, or service credentials are used.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import http.client
 import json
 import os
@@ -276,6 +276,14 @@ class Native(unittest.TestCase):
         self.assertFalse(self.cli("--doctor", code=1)["ok"])
         self.assertEqual(list(self.root.iterdir()), [self.file])
 
+    def test_utf8_zip_from_independent_writer(self):
+        archive = "资源包.zip"
+        path = "本地/数据/规则.json"
+        with zipfile.ZipFile(self.root / archive, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(path, '{"名称":"示例"}'.encode("utf8"))
+        self.assertEqual(self.cli("table", archive, path), {"名称":"示例"})
+        self.assertEqual(self.cli("table", archive, "规则.json"), {"名称":"示例"})
+
     def test_auth_profiles_transactions_and_recovery(self):
         self.create_user()
         self.cli("give", "7001", "42", "9")
@@ -333,9 +341,9 @@ class Native(unittest.TestCase):
         self.assertTrue(self.cli("restore", "snapshot.db", "restored.db")["ok"])
         self.cli("restore", "snapshot.db", "astaps.sqlite3", code=1)
         self.assertEqual(original, (self.root/"snapshot.db").read_bytes())
-        with sqlite3.connect(self.root / "restored.db") as db:
+        with closing(sqlite3.connect(self.root / "restored.db")) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM sessions").fetchone(), (0,))
-        with sqlite3.connect(self.root / "snapshot.db") as db:
+        with closing(sqlite3.connect(self.root / "snapshot.db")) as db:
             self.assertEqual(db.execute("SELECT version FROM players").fetchone(), (3,))
             self.assertEqual(db.execute("SELECT disabled FROM accounts").fetchone(), (0,))
         for file in (self.root / "snapshot.db", self.root / "astaps.sqlite3"):
