@@ -37,6 +37,8 @@ public:
         std::int64_t now() const noexcept { return now_; }
         const Json& apply(std::string_view action, const Json& args);
         const Json& apply_many(std::string_view action, const Json& args_array);
+        // A preview consumes the transaction without publishing or incrementing the revision.
+        storage::Player preview();
         storage::Player commit();
 
     private:

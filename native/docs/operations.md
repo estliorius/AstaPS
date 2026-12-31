@@ -77,6 +77,9 @@ token = session["token"]
 try:
     player, version = api("GET", "player", token=token)
     actions = [{"action": "profile.update", "args": {"signature": "Hello"}}]
+    planned, _ = api("POST", "actions/preview", {"actions": actions}, token, version)
+    assert planned["preview"]
+    print("预计背包", planned["state"]["inventory"])
     updated, _ = api("POST", "actions/batch", {"actions": actions}, token, version)
     print(player["uid"], player["version"], updated["version"])
 finally:
@@ -94,10 +97,13 @@ JSON 接口返回 `{"retcode":0,"data":...}` 或含稳定 `error` 码的失败�
 | GET `/api/v1/player` | Bearer | 本人 UID、版本、存档和响应头 ETag |
 | GET `/api/v1/catalog` | Bearer | 当前服务器生效的规则目录 |
 | POST `/api/v1/actions` | Bearer + 版本 | 执行一个动作，如 `{"action":"profile.update","args":{"nickname":"小花"}}` |
+| POST `/api/v1/actions/preview` | Bearer + 版本 | 接受单个动作或 `{"actions":[...]}`。返回 `preview: true`、原版本和模拟后的 `state`，无存档写入 |
 | POST `/api/v1/actions/batch` | Bearer + 版本 | `{"actions":[...]}`，1–32 个动作按顺序执行，同批共享时间和版本，全部成功只增加一次版本 |
 | GET、POST `/api/v1/social` | Bearer | [好友、屏蔽和聊天](social.md)，独立于玩家存档版本 |
 | GET `/api/v1/protocol` | 无 | 当前编解码范围和已注册处理器 |
 | POST `/api/v1/packet` | Bearer，写存档时加版本 | [Protobuf 请求](packets.md)，正文为一帧二进制数据 |
+
+预演执行和正式提交相同的权限检查、规则和任务联动。它只计算玩家私有副本，返回的版本与 ETag 均为原值。预演不锁定物品，也不保留领取资格。确认后请用原版本提交同一请求。若遇到版本冲突、活动到期或跨过每日结算时刻，请重新读取并核对。
 
 修改存档时带上 `If-Match`，值是包含双引号的 ETag。JSON 也允许在最外层提供整数 `version`，两者同时出现时要一致。成功会返回新版本。若响应丢失，保留原版本重试，然后根据 409 和最新存档判断执行结果。**不要在冲突后自动换用新版本重新扣费。** 社交操作不使用此版本，私聊发送结果不明时先检查历史。
 

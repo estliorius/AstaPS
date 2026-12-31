@@ -110,6 +110,12 @@ const Json& Players::Transaction::apply_many(std::string_view action, const Json
     return state();
 }
 
+storage::Player Players::Transaction::preview() {
+    if (closed_ || !count_) throw Error("TRANSACTION_CLOSED");
+    closed_ = true;
+    return std::move(player_);
+}
+
 storage::Player Players::Transaction::commit() {
     if (closed_ || !count_) throw Error("TRANSACTION_CLOSED");
     closed_ = true;

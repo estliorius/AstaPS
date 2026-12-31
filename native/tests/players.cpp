@@ -69,6 +69,15 @@ int main() {
         abandoned.apply("profile.update", {{"nickname", "pending"}});
     }
     check(players.get(uid).state == smaller.state);
+    {
+        domain::Players::Transaction planned(players, uid, smaller.version);
+        planned.apply("inventory.discard", {{"items", {{"7", 2}}}});
+        auto preview = planned.preview();
+        check(preview.version == smaller.version && preview.state.at("inventory").at("7") == 2);
+        check(players.get(uid).state == smaller.state);
+        rejects<domain::Error>([&]{ planned.commit(); });
+        rejects<domain::Error>([&]{ planned.preview(); });
+    }
     domain::Players::Transaction winner(players, uid, smaller.version);
     domain::Players::Transaction late(players, uid, smaller.version);
     winner.apply("profile.update", {{"nickname", "winner"}});

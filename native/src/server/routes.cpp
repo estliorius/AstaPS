@@ -58,9 +58,10 @@ void set_version(Response& response, std::int64_t version) {
     response.set_header("ETag", "\"" + std::to_string(version) + "\"");
 }
 
-void send_record(Response& response, storage::Player record) {
+void send_record(Response& response, storage::Player record, bool preview = false) {
     set_version(response, record.version);
     Json data = {{"uid", record.uid}, {"version", record.version}};
+    if (preview) data["preview"] = true;
     data["state"] = std::move(record.state);
     success(response, std::move(data));
 }
@@ -77,7 +78,7 @@ std::optional<std::int64_t> revision(const Request& request) {
     return result;
 }
 
-storage::Player transact(domain::Players& players, std::int32_t uid, const Request& request) {
+storage::Player transact(domain::Players& players, std::int32_t uid, const Request& request, bool preview) {
     const auto body = input(request);
     auto version = revision(request);
     if (body.contains("version")) {
@@ -95,7 +96,7 @@ storage::Player transact(domain::Players& players, std::int32_t uid, const Reque
         }
         pending.apply(action.at("action").get_ref<const std::string&>(), action.value("args", Json::object()));
     };
-    if (request.path == "/api/v1/actions/batch") {
+    if (request.path == "/api/v1/actions/batch" || (preview && body.contains("actions"))) {
         if (!body.contains("actions") || body.size() != 1u + body.contains("version"))
             throw domain::Error("INVALID_BATCH");
         const auto& list = body.at("actions");
@@ -104,7 +105,7 @@ storage::Player transact(domain::Players& players, std::int32_t uid, const Reque
     } else {
         stage(body, false);
     }
-    return pending.commit();
+    return preview ? pending.preview() : pending.commit();
 }
 
 } // namespace
@@ -189,10 +190,12 @@ bool Node::player_route(const Request& request, Response& response) {
         authenticate(request);
         success(response, players_->catalog());
     } else if (request.method == "POST" &&
-               (request.path == "/api/v1/actions" || request.path == "/api/v1/actions/batch")) {
-        auto player = transact(*players_, authenticate(request).uid, request);
-        ++counters_.mutations;
-        send_record(response, std::move(player));
+               (request.path == "/api/v1/actions" || request.path == "/api/v1/actions/batch" ||
+                request.path == "/api/v1/actions/preview")) {
+        const bool preview = request.path == "/api/v1/actions/preview";
+        auto player = transact(*players_, authenticate(request).uid, request, preview);
+        if (!preview) ++counters_.mutations;
+        send_record(response, std::move(player), preview);
     } else if (request.method == "GET" && request.path == "/api/v1/protocol") {
         success(response, {{"version", "7.3.0"}, {"commands", registry_->command_count()},
                            {"files", registry_->file_count()}, {"handlers", packets_->supported()}});
@@ -229,7 +232,8 @@ void Node::handle(Role role, const Request& request, Response& response) {
         }
         if (options_.has_game()) {
             for (auto route : {"/api/v1/player", "/api/v1/social", "/api/v1/catalog", "/api/v1/actions",
-                               "/api/v1/actions/batch", "/api/v1/packet", "/api/v1/protocol"}) endpoints.push_back(route);
+                               "/api/v1/actions/batch", "/api/v1/actions/preview", "/api/v1/packet",
+                               "/api/v1/protocol"}) endpoints.push_back(route);
         }
         success(response, {{"server", "io.xiaohua.astaps"}, {"endpoints", std::move(endpoints)}});
         return;

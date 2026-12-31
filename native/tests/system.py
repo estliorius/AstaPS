@@ -446,7 +446,25 @@ class Native(unittest.TestCase):
                 self.assertEqual(post(invalid)[0], 422)
             self.assertEqual(post(actions + [{"action": "inventory.give", "args": {"items": {"17": 1}}}])[0], 403)
             self.assertEqual(self.call("/api/v1/player", token=token)[2]["data"]["version"], 0)
+            preview = "/api/v1/actions/preview"
+            plan = {"actions": actions, "version": 0}
+            self.assertEqual(self.call(preview, plan)[0], 401)
+            self.assertEqual(self.call(preview, {"actions":actions}, token=token)[0], 428)
+            self.assertEqual(self.call(preview, {**plan, "action":"daily.claim"}, token=token)[0], 422)
+            self.assertEqual(self.call(preview, {"version":0, "action":"inventory.give",
+                                                "args":{"items":{"17":1}}}, token=token)[0], 403)
+            status, etags, result = self.call(preview, plan, token=token, port=self.game)
+            self.assertEqual((status, etags["ETag"], result["data"]["version"]), (200, '"0"', 0))
+            self.assertIs(result["data"]["preview"], True)
+            self.assertEqual(result["data"]["state"]["inventory"], {"102": 4})
+            self.assertEqual(result["data"]["state"]["world"]["quests"]["1"]["progress"], 2)
+            self.assertEqual(self.call(preview, {"action":"daily.claim"}, token=token,
+                                       headers={"If-Match":'"0"'})[2]["data"]["state"]["inventory"], {"101": 6})
+            live = self.call("/api/v1/player", token=token)[2]["data"]
+            self.assertEqual((live["version"], live["state"]["inventory"]), (0, {}))
             code, headers, body = post(actions)
+            self.assertNotIn("preview", body["data"])
+            self.assertEqual(self.call(preview, plan, token=token)[0], 409)
             self.assertEqual((code, headers["ETag"], body["data"]["version"]), (200, '"1"', 1))
             self.assertEqual(body["data"]["state"]["inventory"], {"102": 4})
             self.assertEqual(body["data"]["state"]["world"]["quests"]["1"]["progress"], 2)
