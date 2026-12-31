@@ -45,7 +45,7 @@ game.items.insertMany([
     {ownerId: NumberInt(99), itemId: NumberInt(45), count: NumberLong("2"), level: NumberInt(0),
      flags: canary},
     {ownerId: NumberInt(99), itemId: NumberInt(46), count: NumberInt(1), level: NumberInt(1),
-     affixes: [NumberInt(1)]}
+     affixes: [NumberInt(1)], locked: true, equipCharacter: NumberInt(20)}
 ]);
 print(game.runCommand({dbHash: 1}).md5, dispatch.runCommand({dbHash: 1}).md5);
 """)
@@ -95,6 +95,9 @@ def exercise(container, uri, root, exporter, astaps, original):
         assert player["_id"] == {"$numberLong": "99"}
         assert player["properties"] == {"10013": {"$numberInt": "55"}, "10015": {"$numberLong": "8"}}
         assert player["teamManager"]["teams"]["2"]["name"] == "探索"
+        items = [json.loads(line) for line in (target / "items.jsonl").read_text().splitlines()]
+        gear = next(item for item in items if item["itemId"] == {"$numberInt": "46"})
+        assert gear["locked"] is True and gear["equipCharacter"] == {"$numberInt": "20"}
         validation = result["validation"]
         assert validation["dryRun"] and not validation["published"]
         assert validation["counts"]["teams"] == validation["counts"]["balances"] == 1
@@ -140,6 +143,26 @@ game.players.updateOne({}, {$set:{transPointRewardSnapshots:{"3:9":{privateData:
     report = json.loads(migrated.stdout)
     assert migrated.returncode == 0 and report["published"], report
     assert report["counts"] == validation["counts"]
+
+    def native(*args):
+        result = subprocess.run([astaps, "--config=native.json", *args, "--json"], cwd=root,
+                                text=True, capture_output=True, check=True, timeout=30)
+        return json.loads(result.stdout)
+
+    native("--init-config")
+    settings = json.loads((root / "native.json").read_text())
+    settings["native"].update(database="equipment.sqlite3", rules="rules.json")
+    (root / "native.json").write_text(json.dumps(settings))
+    (root / "rules.json").write_text(json.dumps({"equipment": {"types": {"46": {"slot": 2}}}}))
+    dry = native("migrate", "HYBRID")
+    assert dry["dryRun"] and dry["counts"]["equipmentRows"] == 1 and dry["skipped"]["equipmentRows"] == 0
+    assert not (root / "equipment.sqlite3").exists()
+    run = native("migrate", "HYBRID", "equipment.sqlite3")
+    assert run["published"] and run["counts"] == dry["counts"]
+    state = native("player", "show", "99")["state"]
+    assert state["equipment"] == {"lastId": 1, "items": {
+        "1": {"itemId": 46, "slot": 2, "avatarId": 20, "locked": True, "level": 1}}}
+    assert "46" not in state["inventory"]
 
 
 def main():

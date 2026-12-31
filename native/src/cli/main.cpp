@@ -42,7 +42,8 @@ Usage: astaps [--root=DIR] [--config=FILE] [--mode=MODE] [command] [--json]
   backup DESTINATION            Create a new, consistent SQLite backup
   verify-backup FILE            Check an offline backup without changing it
   restore FILE NEW_DATABASE     Restore to a fresh file and revoke saved sessions
-  migrate EXPORT_DIR [DEST]     Check mongoexport JSON lines, or create a new database
+  migrate EXPORT_DIR [DEST]     Check offline exports, or create a new database
+                                Pass --config to use an equipment type mapping
   kcp-ping [PORT]               Check local KCP with a session token from stdin
   kcp-packet PORT               Read a JSON object with token, hex frame and optional version
   protocol verify|list          Verify schemas or list command numbers
@@ -114,8 +115,16 @@ int command(const Options& options) {
         else storage::Repository::verify_backup(source);
         print({{"ok",true}, {"action",w[0] == "restore" ? "DATABASE_RESTORED" : "BACKUP_VERIFIED"}}, options.json);
     } else if (w[0] == "migrate") {
+        // A file in the current directory must never silently opt an operator
+        // into projecting additional save data during an offline migration.
+        auto rules = json::object();
+        if (options.explicit_config) {
+            auto document = configuration::preview_native(options.root / options.config, options.mode);
+            rules = server::load_rules(server::settings(options.root, document));
+            (void)domain::Rules(rules);
+        }
         auto result = migration::import_records(options.root / as_path(w[1]),
-            w.size() > 2 ? std::optional(options.root / as_path(w[2])) : std::nullopt);
+            w.size() > 2 ? std::optional(options.root / as_path(w[2])) : std::nullopt, rules);
         print(result, options.json);
         return result.at("ok").get<bool>() ? 0 : 1;
     } else {

@@ -90,15 +90,15 @@ struct Source {
 };
 
 // Build one read-only $project stage. Reject malformed BSON types with a
-// nonmatching boolean value instead of passing arbitrary subdocuments through
+// nonmatching value instead of passing arbitrary subdocuments through
 // or dropping a bad field and letting the importer silently apply a default.
 Json choose(const Json& condition, const Json& yes, const Json& no) {
     return {{"$cond", Json::array({condition, yes, no})}};
 }
 
-Json scalar(const std::string& path, Json types = {"int", "long"}) {
+Json scalar(const std::string& path, Json types = {"int", "long"}, const Json& invalid = false) {
     types.push_back("missing");
-    return choose({{"$in", Json::array({Json{{"$type", path}}, types})}}, path, false);
+    return choose({{"$in", Json::array({Json{{"$type", path}}, types})}}, path, invalid);
 }
 
 Json container(const std::string& path, const char* type, const Json& value, bool nullable = false) {
@@ -163,6 +163,8 @@ Json projection(std::string_view name) {
         for (auto key : {"ownerId", "itemId", "count", "level", "exp", "totalExp", "promoteLevel",
                          "refinement", "mainPropId", "equipCharacter"})
             p[key] = scalar(std::string("$") + key);
+        // False is a valid lock state. Preserve missing fields and flag malformed ones with null.
+        p["locked"] = scalar("$locked", {"bool"}, nullptr);
         for (auto key : {"affixes", "appendPropIdList", "purchasedAppendPropIdList",
                          "definiteAppendPropIdList", "tpsAccessoryIds"})
             p[key] = numbers(std::string("$") + key, true);

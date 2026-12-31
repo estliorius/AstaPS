@@ -12,6 +12,7 @@ struct Options {
     std::filesystem::path config = "config.json";
     std::filesystem::path source;
     std::optional<configuration::Mode> mode;
+    bool explicit_config = false;
     bool json = false;
     bool metrics = false;
     std::vector<std::string> words;

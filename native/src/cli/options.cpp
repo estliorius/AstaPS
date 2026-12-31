@@ -35,7 +35,10 @@ Options parse(const std::vector<std::string>& args) {
             else if (++i < args.size() && !args[i].starts_with('-')) value = args[i];
             if (value.empty() || value.find('\0') != value.npos) throw UsageError{};
             const std::filesystem::path path(std::u8string(value.begin(), value.end()));
-            if (key == "--config") options.config = path;
+            if (key == "--config") {
+                options.config = path;
+                options.explicit_config = true;
+            }
             if (key == "--root") options.root = path;
             if (key == "--mode") mode(value);
             if (key == "--import-config") {

@@ -56,6 +56,8 @@ build-native/astaps migrate private/export --json
 
 退出码为 0 且顶层 `ok` 为真表示导出成功。`records` 给出四个集合各自写出的行数。`validation` 是内置迁移预演报告，因此其中的 `dryRun` 为真、`published` 为假。第二条命令可独立复核该报告。请逐项对照旧库记录数，并核查跳过的装备、试用角色、空队伍和其他未迁移的内容。
 
+导出文件保留装备的 `level`、`locked` 和 `equipCharacter`。内置预演不读原生规则，所有装备均计入 `skipped.equipmentRows`。需要迁入装备时，请按[可选的装备迁移](migration.md#可选的装备迁移)设置型号和槽位，再用原生配置单独预演，例如 `build-native/astaps --config=config.json migrate private/export --json`。核对 `counts.equipmentRows` 后使用同一配置正式迁移。
+
 失败时退出码为 1。`error` 提供错误码、阶段或集合名及行号。读源失败时请检查地址、认证、权限和 MongoDB 版本。`MISSING_COLLECTION` 表示未找到可见的普通集合。`validation.error` 表示投影未通过迁移校验，请查阅[拒绝导入的情况](migration.md#拒绝导入的情况)。驱动日志及原始错误文本不会写入报告。
 
 每个集合的查询执行时间上限为 5 分钟，每批至多 128 条。单行至多 1 MiB，四个文件合计至多 1 GiB、100 万条记录、25000 个账号。通过预演后再按[创建独立新库并激活账号](migration.md#3-创建独立新库并激活账号)执行正式迁移。迁入账号默认禁用，须另行核实身份并重设密码。

@@ -1,4 +1,5 @@
 #include <io/xiaohua/migration/migration.hpp>
+#include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/domain/values.hpp>
 #include <io/xiaohua/storage/storage.hpp>
 #include <io/xiaohua/support/json.hpp>
@@ -45,7 +46,8 @@ struct Report {
     std::size_t line = 0, bytes = 0, rows = 0;
     std::size_t accounts = 0, players = 0, avatars = 0, items = 0, stacks = 0;
     std::size_t teams = 0, default_teams = 0, waypoints = 0, balances = 0;
-    std::size_t equipment = 0, trial = 0, empty_teams = 0, extra_fields = 0, other_properties = 0;
+    std::size_t skipped_equipment = 0, trial = 0, empty_teams = 0, extra_fields = 0, other_properties = 0;
+    std::optional<std::size_t> imported_equipment;
 
     void fields(const Json& row, std::initializer_list<std::string_view> allowed) {
         for (const auto& [name, value] : row.items()) {
@@ -58,13 +60,17 @@ struct Report {
                     {"counts", {{"accounts", accounts}, {"players", players}, {"avatars", avatars},
                                 {"stackRows", items}, {"stacks", stacks}, {"balances", balances},
                                 {"teams", teams}, {"defaultTeams", default_teams}, {"waypoints", waypoints}}},
-                    {"skipped", {{"equipmentRows", equipment}, {"trialAvatars", trial},
+                    {"skipped", {{"equipmentRows", skipped_equipment}, {"trialAvatars", trial},
                                  {"emptyTeams", empty_teams}, {"otherProperties", other_properties},
                                  {"extraFields", extra_fields}}},
                     {"excludedCategories", {"credentials", "sessions", "permissions", "bans", "mail",
                                             "social", "quests", "achievements", "combat", "rewardHistory",
                                             "shopLimits", "otherCollections"}},
                     {"accountsRequireResetAndEnable", true}};
+        if (imported_equipment) {
+            out["counts"]["equipmentRows"] = *imported_equipment;
+            out["excludedCategories"].push_back("equipmentDetails");
+        }
         if (error) out["error"] = {{"code", error}, {"collection", collection}, {"line", line}};
         return out;
     }
@@ -142,12 +148,19 @@ struct Avatar {
     Id born, level, exp, promotion, friendship, friendship_exp;
 };
 
+struct Equipment {
+    Id item, slot, level, avatar;
+    bool locked;
+};
+
 struct Player {
     std::size_t line = 0;
     std::string projected;
     std::map<Id, Avatar> avatars;
     std::map<Id, Id> items;
     std::set<Id> virtual_items;
+    std::vector<Equipment> equipment;
+    std::set<std::pair<Id, Id>> occupied;
 };
 
 struct Account {
@@ -275,16 +288,55 @@ void avatar(const Json& row, Player& player, Report& report) {
     ++report.avatars;
 }
 
-void item(const Json& row, Player& player, Report& report) {
+// One legacy itemId denotes one kind of item across all owners, even when the
+// operator hasn't mapped its slot. Reject mixed stack/gear evidence in either order.
+struct ItemTypes {
+    std::size_t capacity = 0;
+    std::map<Id, Id> slots;
+    std::map<Id, bool> observed;
+
+    void observe(Id id, bool equipment) {
+        if (!capacity) return;
+        check(observed.emplace(id, equipment).first->second == equipment, "AMBIGUOUS_ITEM_TYPE");
+    }
+};
+
+ItemTypes item_types(const Json& rules, Report& report) {
+    report.collection = "rules";
+    ItemTypes types;
+    try {
+        domain::equipment::validate(rules);
+        if (rules.contains("equipment") && rules.at("equipment").contains("types")) {
+            const auto catalog = domain::equipment::catalog(rules);
+            types.capacity = catalog.at("capacity").get<std::size_t>();
+            for (const auto& [key, type] : catalog.at("types").items()) {
+                const auto id = domain::identifier(key);
+                types.slots.emplace(id, domain::positive(type.at("slot")));
+                types.observe(id, true);
+            }
+            report.imported_equipment = 0;
+        }
+    } catch (const domain::Error&) {
+        throw Failure{"INVALID_EQUIPMENT_RULES"};
+    }
+    report.collection = "input";
+    return types;
+}
+
+void item(const Json& row, Player& player, Report& report, ItemTypes& types) {
     report.fields(row, {"_id", "ownerId", "itemId", "count", "level", "exp", "totalExp", "promoteLevel",
-                        "refinement", "mainPropId", "equipCharacter", "affixes", "appendPropIdList",
+                        "refinement", "mainPropId", "equipCharacter", "locked", "affixes", "appendPropIdList",
                         "purchasedAppendPropIdList", "definiteAppendPropIdList", "tpsAccessoryIds"});
-    auto id = integer(row.at("itemId"), 1);
-    auto count = integer(row.at("count"), 1);
+    const auto id = integer(row.at("itemId"), 1);
+    const auto count = integer(row.at("count"), 1);
     // Java GameItem initializes all weapons, TPS weapons and relics at level 1.
     // Require the discriminator so an incomplete projection cannot convert gear into currency.
-    bool equipment = integer(row.at("level")) != 0;
-    for (auto key : {"exp", "totalExp", "promoteLevel", "refinement", "mainPropId", "equipCharacter"})
+    const auto level = integer(row.at("level"));
+    const auto avatar_id = field(row, "equipCharacter");
+    check(!row.contains("locked") || row.at("locked").is_boolean(), "INVALID_EQUIPMENT_LOCK");
+    const bool locked = row.value("locked", false);
+    bool equipment = level || avatar_id || locked;
+    for (auto key : {"exp", "totalExp", "promoteLevel", "refinement", "mainPropId"})
         equipment |= field(row, key) != 0;
     for (auto key : {"affixes", "appendPropIdList", "purchasedAppendPropIdList",
                      "definiteAppendPropIdList", "tpsAccessoryIds"}) {
@@ -292,8 +344,22 @@ void item(const Json& row, Player& player, Report& report) {
         check(row.at(key).is_array(), "INVALID_ITEM");
         equipment |= !row.at(key).empty();
     }
+    if (const auto type = types.slots.find(id); type != types.slots.end()) {
+        check(count == 1, "INVALID_EQUIPMENT_COUNT");
+        check(level >= 1 && level <= 255, "INVALID_EQUIPMENT_LEVEL");
+        check(player.equipment.size() < types.capacity, "EQUIPMENT_LIMIT");
+        // Avatar.equipItem stores getAvatarId(), not the avatar's MongoDB _id.
+        if (avatar_id) {
+            check(player.avatars.contains(avatar_id), "UNOWNED_EQUIPMENT_AVATAR");
+            check(player.occupied.emplace(avatar_id, type->second).second, "DUPLICATE_EQUIPMENT_SLOT");
+        }
+        player.equipment.push_back({id, type->second, level, avatar_id, locked});
+        ++*report.imported_equipment;
+        return;
+    }
+    types.observe(id, equipment);
     if (equipment) {
-        ++report.equipment;
+        ++report.skipped_equipment;
         return;
     }
     check(!player.virtual_items.contains(id), "AMBIGUOUS_BALANCE");
@@ -335,15 +401,28 @@ void complete(Player& player, Report& report, std::size_t& bytes) {
     }
     for (const auto& [id, count] : player.items) state["inventory"][std::to_string(id)] = count;
     report.stacks += player.items.size();
+    if (!player.equipment.empty()) {
+        auto& equipment = state["equipment"];
+        equipment["lastId"] = player.equipment.size();
+        auto& items = equipment["items"];
+        std::size_t instance = 0;
+        for (const auto& gear : player.equipment) {
+            items[std::to_string(++instance)] = {
+                {"itemId", gear.item}, {"slot", gear.slot}, {"level", gear.level},
+                {"avatarId", gear.avatar}, {"locked", gear.locked}};
+        }
+    }
     project(player, state, bytes);
     player.avatars.clear();
     player.items.clear();
     player.virtual_items.clear();
+    player.equipment.clear();
+    player.occupied.clear();
 }
 
 using Accounts = std::map<std::string, Account>;
 
-Accounts read_export(const fs::path& directory, Report& report) {
+Accounts read_export(const fs::path& directory, Report& report, ItemTypes types) {
     check(!directory.empty() && directory.native().find(fs::path::value_type{}) == fs::path::string_type::npos &&
           fs::is_directory(fs::symlink_status(directory)), "INVALID_DIRECTORY");
     for (const auto& entry : fs::directory_iterator(directory)) {
@@ -387,6 +466,7 @@ Accounts read_export(const fs::path& directory, Report& report) {
         players.emplace(uid, &player);
         Json state = {{"schema", 1}, {"profile", profile(row, player, uid, report)},
                       {"mail", Json::array()}, {"inventory", Json::object()}, {"world", Json::object()}};
+        for (const auto id : player.virtual_items) types.observe(id, false);
         teams(row, state.at("world"), report);
         waypoints(row, state.at("world"), report);
         project(player, state, bytes);
@@ -410,7 +490,9 @@ Accounts read_export(const fs::path& directory, Report& report) {
         });
     };
     owned("avatars", avatar);
-    owned("items", item);
+    owned("items", [&](const Json& row, Player& player, Report& counts) {
+        item(row, player, counts, types);
+    });
     report.collection = "players";
     for (const auto& [uid, player] : players) {
         report.line = player->line;
@@ -452,7 +534,7 @@ void publish(const Accounts& accounts, const fs::path& destination) {
 }
 } // namespace
 
-Json import_records(const fs::path& directory, std::optional<fs::path> destination) {
+Json import_records(const fs::path& directory, std::optional<fs::path> destination, const Json& rules) {
     Report report;
     try {
         if (destination) {
@@ -460,7 +542,7 @@ Json import_records(const fs::path& directory, std::optional<fs::path> destinati
             check(!fs::exists(fs::symlink_status(*destination)), "DESTINATION_EXISTS");
             report.collection = "input";
         }
-        auto accounts = read_export(directory, report);
+        auto accounts = read_export(directory, report, item_types(rules, report));
         if (!destination) return report.result(true);
         report.collection = "destination";
         report.line = 0;

@@ -11,6 +11,8 @@ int main() {
     check(parse({"--mode=game_only","--init-config"}).mode == Mode::GAME_ONLY);
     auto custom = parse({"--doctor","--config","用户名.json","--root=/srv/asta","--json"});
     check(custom.json && custom.config == "用户名.json" && custom.root == "/srv/asta");
+    check(!parse({"migrate", "export"}).explicit_config);
+    check(parse({"migrate", "export", "--config=config.json"}).explicit_config);
     auto convert = parse({"--import-config=old.json","--config=new.json"});
     check(convert.source == "old.json" && convert.action == Action::convert);
     auto cmd = parse({"--root","some path","account","create","student","7000","--json"});

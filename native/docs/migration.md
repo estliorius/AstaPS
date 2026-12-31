@@ -1,6 +1,6 @@
 # 从 Java 版 MongoDB 离线迁移到 SQLite
 
-`astaps migrate` 只读本地的四个 JSON Lines 文件。它可以迁移账号、玩家资料、货币和背包中的堆叠物品、常驻角色、队伍及已解锁的传送点。**这是一部分游戏进度，不能用导出文件代替完整备份。** 请先让旧服停止写入，保留可回滚的 MongoDB 一致性备份。先在独立目录试迁，核对预演报告和玩家存档，再切换服务。
+`astaps migrate` 从本地四个 JSON Lines 文件迁移账号、玩家资料、货币和背包中的堆叠物品、常驻角色、队伍及已解锁的传送点。显式配置型号和槽位后还可以[迁移装备](#可选的装备迁移)。**这是一部分游戏进度，不能用导出文件代替完整备份。** 请先让旧服停止写入，保留可回滚的 MongoDB 一致性备份。先在独立目录试迁，核对预演报告和玩家存档，再切换服务。
 
 ## 1. 从同一份快照导出
 
@@ -19,7 +19,7 @@ mongoexport --db grasscutter --collection avatars --jsonFormat=canonical \
   --fields '_id,ownerId,avatarId,trialAvatarId,bornTime,level,exp,promoteLevel,fetterLevel,fetterExp' \
   --out export/avatars.jsonl
 mongoexport --db grasscutter --collection items --jsonFormat=canonical \
-  --fields '_id,ownerId,itemId,count,level,exp,totalExp,promoteLevel,refinement,mainPropId,equipCharacter,affixes,appendPropIdList,purchasedAppendPropIdList,definiteAppendPropIdList,tpsAccessoryIds' \
+  --fields '_id,ownerId,itemId,count,level,exp,totalExp,promoteLevel,refinement,mainPropId,equipCharacter,locked,affixes,appendPropIdList,purchasedAppendPropIdList,definiteAppendPropIdList,tpsAccessoryIds' \
   --out export/items.jsonl
 ```
 
@@ -33,18 +33,39 @@ mongoexport --db grasscutter --collection items --jsonFormat=canonical \
 astaps migrate export --json
 ```
 
-省略目标路径时，`dryRun` 为真，不打开数据库。请核对四次导出的记录数与下表。预演无法识别导出前已过滤或遗漏的记录和字段，也不检查生产服的自定义规则。
+省略目标路径时，`dryRun` 为真，不打开数据库。请核对四次导出的记录数与下表。预演无法识别导出前已过滤或遗漏的记录和字段。默认不读取生产服规则，跳过所有装备。
 
 | MongoDB 集合 | 预演结果 |
 | --- | --- |
 | accounts | `counts.accounts` |
 | players | `counts.players` |
 | avatars | `counts.avatars + skipped.trialAvatars` |
-| items | `counts.stackRows + skipped.equipmentRows` |
+| items | `counts.stackRows + counts.equipmentRows + skipped.equipmentRows`，未启用装备迁移时省略的 `counts.equipmentRows` 按 0 计 |
 
 `counts.stacks` 是合并同类物品并加入货币后的总格数。`counts.balances` 是从玩家属性转换的正余额种类数之和。`counts.teams` 只统计来自原始数据的非空队伍，自动补建的队伍另计入 `counts.defaultTeams`。`skipped.extraFields` 和 `skipped.otherProperties` 分别统计未映射的顶层字段与玩家属性条目。嵌套对象仅取下表列出的内容。请一并检查 `excludedCategories`，它列出本工具不迁移的类别。
 
-失败时退出码为 1，`error` 含固定错误码、集合和从 1 开始的行号。行号 0 表示文件或发布阶段错误。诊断不会输出路径、原始内容、账号标识或用户名。失败时只统计出错前已处理的部分，修复源数据并重新导出后再次预演。
+失败时退出码为 1，迁移报告的 `error` 含固定错误码、集合和从 1 开始的行号。行号 0 表示规则、文件或发布阶段错误。诊断不会输出路径、原始内容、账号标识或用户名。失败时只统计出错前已处理的部分，修复源数据并重新导出后再次预演。
+
+### 可选的装备迁移
+
+如需保留装备，在原生配置文件 `config.json` 的 `native` 对象内设置 `"rules": "rules.json"`。由管理员在 `rules.json` 里按旧服的 `itemId` 指定[装备槽位](equipment.md)。以下编号仅作演示。
+
+```json
+{"equipment":{"capacity":1024,"types":{"501":{"slot":1},"502":{"slot":1},"503":{"slot":2}}}}
+```
+
+预演和正式迁移都要显式指定同一份配置。第二条命令会创建新库，核对预演结果后再执行。使用这组命令时跳过第 3 步中的初始化和默认迁移命令。
+
+```sh
+astaps --config=config.json migrate export --json
+astaps --config=config.json migrate export astaps.sqlite3 --json
+```
+
+仅当规则中存在 `equipment.types` 才启用。每名玩家按导出行序从 1 重新分配实例编号，同型号装备分别保留。迁入的实例计入 `counts.equipmentRows`，未映射的装备计入 `skipped.equipmentRows`，两者都不占普通背包格。
+
+- 每件已映射装备要求 `count` 为 1、`level` 为 1 至 255。`equipCharacter` 对应本玩家的常驻角色 `avatarId`，缺失或为 0 表示未穿戴。`locked` 必须为布尔值，缺失时按未锁定处理。旧导出若遗漏这两个字段，应重新导出。
+- 同一角色的同一槽位重复、穿戴者不存在或仅为试用角色、装备数超过 `capacity`（默认 1024），以及同一型号同时出现装备与堆叠或货币记录时，整批拒绝导入。
+- `excludedCategories` 中的 `equipmentDetails` 包括经验、突破、精炼、主副属性、词缀、配件和收藏标记。这些细节不迁移。请在启用强化和分解前核对新服规则。
 
 ### 映射和取舍
 
@@ -53,8 +74,8 @@ astaps migrate export --json
 | 身份 | 用 `accounts._id` 关联 `players.accountId`，保留区分大小写的用户名和精确的 `players._id` 作为 UID。SQLite 内部账号 ID 重新分配。无玩家存档的账号必须有正的 `reservedPlayerId`，保留该 UID，暂不创建玩家存档。 |
 | 资料 | 迁移昵称、签名、头像 `headImage`、名片 `nameCardId`、生日和 `properties.10013` 冒险等级。生日 0 月 0 日表示未设置。缺少昵称时用 Player 加 UID，缺少签名时留空，缺少头像或名片时填 0，缺少等级时填 1。 |
 | 货币 | 按 Java `Inventory.getVirtualItemCount` 将属性 10015、10016、10025、10020、10027、10042 分别转成物品 201、202、203、106、107、204。零余额不占格。负余额及同一货币同时来自属性和背包的情况需要人工核实。原版树脂恢复、消费限制等逻辑不会继承。 |
-| 物品 | 用 `ownerId` 关联玩家 UID。同一玩家、同一物品 ID 的不同文档累加。等级非零或含装备属性的记录计入 `skipped.equipmentRows`，不转换成普通物品。武器、圣遗物、装备实例及其强化、锁定、收藏等数据不迁移。 |
-| 角色 | 迁移常驻角色 ID，`bornTime` 对应 `obtainedAt`，缺失时为 0。保留等级、经验、突破等级和好感等级、经验作为存档字段。原生队伍功能只使用角色 ID。试用角色计入 `skipped.trialAvatars`，不授予永久所有权。技能、命座、战斗属性、外观和穿戴关系不迁移。 |
+| 物品 | 用 `ownerId` 关联玩家 UID。同一玩家、同一物品 ID 的普通堆叠文档累加。等级非零或含装备属性的记录按[装备迁移规则](#可选的装备迁移)处理，默认跳过。 |
+| 角色 | 迁移常驻角色 ID，`bornTime` 对应 `obtainedAt`，缺失时为 0。保留等级、经验、突破等级和好感等级、经验作为存档字段。原生队伍功能只使用角色 ID。试用角色计入 `skipped.trialAvatars`，不授予永久所有权。技能、命座、战斗属性和外观不迁移。 |
 | 队伍 | 读取 `teamManager.teams` 中的名称和角色顺序。`currentTeamIndex` 是队伍编号，`currentCharacterIndex` 从 0 开始。忽略空槽并计入 `skipped.emptyTeams`。未指定队伍时选编号最小的非空队，未指定成员时选首位。有角色但没有非空队伍时，取最小角色 ID 创建一队。 |
 | 传送点 | 读取 `unlockedScenePoints`，把未知解锁时间和已结算标记写为 0，避免再次发奖。须在新服规则中存在对应场景和点位才可传送。探索度在下次新解锁时重算。旧服有强制锁定点、待结算奖励或奖励快照时拒绝迁移，先在旧服核查锁定条件和发奖流水。 |
 

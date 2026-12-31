@@ -1,4 +1,5 @@
 #include <io/xiaohua/migration/migration.hpp>
+#include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/storage/storage.hpp>
 
 #include <fstream>
@@ -53,9 +54,10 @@ struct Fixture {
         fs::remove_all(root, ignored);
     }
 
-    void rejects(std::string_view code, std::source_location at = std::source_location::current()) const {
-        auto dry = import_records(input);
-        auto run = import_records(input, target);
+    void rejects(std::string_view code, const Json& rules = Json::object(),
+                 std::source_location at = std::source_location::current()) const {
+        auto dry = import_records(input, std::nullopt, rules);
+        auto run = import_records(input, target, rules);
         require(dry.at("dryRun") && !run.at("dryRun"), at);
         for (const auto& report : {dry, run}) {
             require(!report.at("ok") && !report.at("published"), at);
@@ -129,6 +131,117 @@ void round_trip() {
     require(reopened.login("not-for-logs", "test replacement")->account.uid == 99);
     require(reopened.load_player(99)->state.at("inventory").at("45") == 7);
     require(reopened.find_by_uid(101)->disabled);
+}
+
+Json equipment_rules() {
+    return {{"equipment", {{"capacity", 3}, {"types", {
+        {"501", {{"slot", 1}}}, {"502", {{"slot", 1}}}, {"503", {{"slot", 2}}}}}}}};
+}
+
+void equipment_round_trip() {
+    Fixture f;
+    write(f.accounts, read(f.accounts) + "\n" + R"({"_id":"18","username":"100"})");
+    write(f.players, read(f.players) + "\n" + R"({"_id":100,"accountId":"18"})");
+    write(f.avatars, R"({"_id":1,"ownerId":99,"avatarId":7,"trialAvatarId":0})" "\n"
+                     R"({"_id":2,"ownerId":100,"avatarId":7,"trialAvatarId":0})");
+    write(f.items, R"({"_id":90,"ownerId":99,"itemId":501,"count":1,"level":{"$numberInt":"255"},"locked":true,"equipCharacter":{"$numberLong":"7"},"exp":34,"affixes":[7],"refinement":4,"slot":99})" "\n"
+                   R"({"_id":11,"ownerId":100,"itemId":502,"count":1,"level":3,"locked":false,"equipCharacter":7})" "\n"
+                   R"({"_id":12,"ownerId":99,"itemId":45,"count":6,"level":0,"locked":false})" "\n"
+                   R"({"_id":13,"ownerId":99,"itemId":504,"count":1,"level":3,"equipCharacter":8})" "\n"
+                   R"({"_id":14,"ownerId":99,"itemId":505,"count":1,"level":0,"mainPropId":3})" "\n"
+                   R"({"_id":15,"ownerId":99,"itemId":506,"count":1,"level":0,"locked":true})" "\n"
+                   R"({"_id":16,"ownerId":99,"itemId":501,"count":1,"level":1})" "\n"
+                   R"({"_id":17,"ownerId":99,"itemId":503,"count":1,"level":10,"equipCharacter":7})");
+    auto plain = import_records(f.input);
+    require(plain.at("ok") && !plain.at("counts").contains("equipmentRows"));
+    require(plain.at("skipped").at("equipmentRows") == 7);
+    require(import_records(f.input, std::nullopt, {{"equipment", {{"capacity", 1}}}}) == plain);
+    const auto empty = import_records(f.input, std::nullopt, {{"equipment", {{"types", Json::object()}}}});
+    require(empty.at("ok") && empty.at("counts").at("equipmentRows") == 0);
+    require(empty.at("skipped") == plain.at("skipped"));
+
+    const auto rules = equipment_rules();
+    const auto dry = import_records(f.input, std::nullopt, rules);
+    require(dry.at("ok") && dry.at("dryRun") && !dry.at("published") && !fs::exists(f.target));
+    require(dry.at("counts").at("equipmentRows") == 4 && dry.at("skipped").at("equipmentRows") == 3);
+    require(dry.at("counts").at("stacks") == 1 && dry.at("counts").at("stackRows") == 1);
+    require(dry.at("skipped").at("extraFields") == 1);
+    require(dry.at("excludedCategories").back() == "equipmentDetails");
+    auto result = import_records(f.input, f.target, rules);
+    require(result.at("ok") && !result.at("dryRun") && result.at("published"));
+    require(result.dump().find("not-for-logs") == std::string::npos);
+    result["dryRun"] = true;
+    result["published"] = false;
+    require(result == dry);
+    Repository db(f.target);
+    require(db.find_by_uid(99)->disabled && db.find_by_uid(100)->disabled && !db.active_sessions());
+    auto state = db.load_player(99)->state;
+    require(state.at("inventory") == Json({{"45", 6}}));
+    const auto expected = Json::parse(R"({"lastId":3,"items":{
+        "1":{"itemId":501,"slot":1,"level":255,"avatarId":7,"locked":true},
+        "2":{"itemId":501,"slot":1,"level":1,"avatarId":0,"locked":false},
+        "3":{"itemId":503,"slot":2,"level":10,"avatarId":7,"locked":false}
+    }})");
+    require(state.at("equipment") == expected);
+    auto other = db.load_player(100)->state;
+    require(other.at("inventory").empty());
+    require(other.at("equipment") == Json::parse(R"({"lastId":1,"items":{
+        "1":{"itemId":502,"slot":1,"level":3,"avatarId":7,"locked":false}
+    }})"));
+    // Exercise the actual domain validator and the next per-player grant.
+    using io::xiaohua::domain::equipment::apply;
+    require(apply(state, "equipment.unequip", {{"id", 1}}, rules, 10, false));
+    require(apply(other, "equipment.grant", {{"itemId", 503}}, rules, 10, true));
+    require(other.at("equipment").at("lastId") == 2 && other.at("equipment").at("items").size() == 2);
+}
+
+void equipment_rejections() {
+    Fixture f;
+    const auto rules = equipment_rules();
+    write(f.avatars, R"({"_id":1,"ownerId":99,"avatarId":7,"trialAvatarId":0})" "\n"
+                     R"({"_id":2,"ownerId":99,"avatarId":8,"trialAvatarId":3})");
+    const Json first = {{"_id", 9}, {"ownerId", 99}, {"itemId", 501}, {"count", 1}, {"level", 1}};
+    auto invalid = [&](std::string key, Json value, std::string_view code) {
+        auto row = first;
+        row[key] = value;
+        write(f.items, row.dump());
+        f.rejects(code, rules);
+    };
+    invalid("count", 2, "INVALID_EQUIPMENT_COUNT");
+    invalid("level", 0, "INVALID_EQUIPMENT_LEVEL");
+    invalid("level", 256, "INVALID_EQUIPMENT_LEVEL");
+    invalid("locked", 0, "INVALID_EQUIPMENT_LOCK");
+    invalid("locked", nullptr, "INVALID_EQUIPMENT_LOCK");
+    invalid("locked", "not-for-logs", "INVALID_EQUIPMENT_LOCK");
+    invalid("equipCharacter", 8, "UNOWNED_EQUIPMENT_AVATAR");
+    invalid("equipCharacter", 1, "UNOWNED_EQUIPMENT_AVATAR");
+
+    const std::string equipped = R"({"_id":1,"ownerId":99,"itemId":501,"count":1,"level":1,"equipCharacter":7})";
+    write(f.items, equipped + "\n" + R"({"_id":2,"ownerId":99,"itemId":502,"count":1,"level":2,"equipCharacter":7})");
+    f.rejects("DUPLICATE_EQUIPMENT_SLOT", rules);
+    const auto conflict = import_records(f.input, std::nullopt, rules);
+    require(conflict.at("error").at("line") == 2 && conflict.at("error").at("collection") == "items");
+    require(conflict.at("counts").at("equipmentRows") == 1);
+    write(f.items, equipped + "\n" + first.dump());
+    auto limited = rules;
+    limited["equipment"]["capacity"] = 1;
+    f.rejects("EQUIPMENT_LIMIT", limited);
+    auto bad = rules;
+    bad["equipment"]["types"]["501"]["slot"] = "not-for-logs";
+    f.rejects("INVALID_EQUIPMENT_RULES", bad);
+    f.rejects("INVALID_EQUIPMENT_RULES", {{"equipment", {{"types", Json::array()}}}});
+
+    const std::string gear = R"({"_id":1,"ownerId":99,"itemId":504,"count":1,"level":1})";
+    const std::string stack = R"({"_id":2,"ownerId":99,"itemId":504,"count":2,"level":0})";
+    write(f.items, gear + "\n" + stack);
+    f.rejects("AMBIGUOUS_ITEM_TYPE", rules);
+    write(f.items, stack + "\n" + gear);
+    f.rejects("AMBIGUOUS_ITEM_TYPE", rules);
+    write(f.items, "");
+    write(f.players, R"({"_id":99,"accountId":"17","properties":{"10016":0}})");
+    auto currency = rules;
+    currency["equipment"]["types"]["202"] = {{"slot", 1}};
+    f.rejects("AMBIGUOUS_ITEM_TYPE", currency);
 }
 
 void rejection_cases() {
@@ -226,6 +339,8 @@ void publication() {
 int main() {
     try {
         round_trip();
+        equipment_round_trip();
+        equipment_rejections();
         rejection_cases();
         publication();
         return 0;
