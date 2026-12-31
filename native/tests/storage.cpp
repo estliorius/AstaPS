@@ -1,3 +1,4 @@
+#include "private_directory.hpp"
 #include "io/xiaohua/storage/storage.hpp"
 
 #include <sqlite3.h>
@@ -33,7 +34,7 @@ void expect(F&& action, std::source_location where = std::source_location::curre
 
 struct Temporary {
     fs::path root = fs::temp_directory_path() / ("astaps-storage-" + std::to_string(std::random_device{}()));
-    Temporary() { require(fs::create_directory(root)); }
+    Temporary() { require(io::xiaohua::test::create_private_directory(root)); }
     ~Temporary() {
         std::error_code ignored;
         fs::remove_all(root, ignored);

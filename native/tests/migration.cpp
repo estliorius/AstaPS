@@ -1,3 +1,4 @@
+#include "private_directory.hpp"
 #include <io/xiaohua/migration/migration.hpp>
 #include <io/xiaohua/domain/equipment.hpp>
 #include <io/xiaohua/storage/storage.hpp>
@@ -42,7 +43,7 @@ struct Fixture {
     fs::path items = input / "items.jsonl";
 
     Fixture() {
-        require(fs::create_directory(root) && fs::create_directory(input));
+        require(io::xiaohua::test::create_private_directory(root) && fs::create_directory(input));
         write(accounts, R"({"_id":"17","username":"not-for-logs","reservedPlayerId":0})");
         write(players, R"({"_id":99,"accountId":"17"})");
         write(avatars, "");

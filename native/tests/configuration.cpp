@@ -1,3 +1,4 @@
+#include "private_directory.hpp"
 #include <io/xiaohua/configuration/configuration.hpp>
 
 #include <algorithm>
@@ -26,7 +27,7 @@ struct Sandbox {
         ("astaps-config-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::path file = root / "config.json";
 
-    Sandbox() { require(fs::create_directory(root), "create test directory"); }
+    Sandbox() { require(io::xiaohua::test::create_private_directory(root), "create test directory"); }
     ~Sandbox() {
         std::error_code ec;
         fs::remove_all(root, ec);

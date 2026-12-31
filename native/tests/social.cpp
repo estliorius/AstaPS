@@ -1,3 +1,4 @@
+#include "private_directory.hpp"
 #include <io/xiaohua/domain/values.hpp>
 #include <io/xiaohua/social/service.hpp>
 #include <io/xiaohua/storage/storage.hpp>
@@ -46,7 +47,7 @@ void database_error(F&& action) {
 
 struct Temporary {
     fs::path root = fs::temp_directory_path() / ("astaps-social-" + std::to_string(std::random_device{}()));
-    Temporary() { require(fs::create_directory(root)); }
+    Temporary() { require(io::xiaohua::test::create_private_directory(root)); }
     ~Temporary() {
         std::error_code ignored;
         fs::remove_all(root, ignored);
