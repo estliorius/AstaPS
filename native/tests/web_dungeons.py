@@ -1,4 +1,5 @@
 """Drive two isolated Chromium sessions against a disposable local co-op server."""
+import json
 import os
 from pathlib import Path
 import re
@@ -168,6 +169,29 @@ def exercise(test, browser, guest_password):
     click(guest, "离开房间")
     click(host, "同步房间")
     click(host, "离开房间")
+    host.get_by_label("选择副本", exact=True).select_option("4")
+    host.get_by_label("房间可见性", exact=True).select_option("private")
+    click(host, "创建房间")
+    click(host, "准备就绪")
+    click(host, "开始副本")
+    expect(host.locator("#room-status")).to_contain_text("第 1 / 2 关")
+    click(host, "绑定复活点 #301")
+    click(host, "火花 强化攻击 · 灼烧")
+    expect(host.locator("#room-status")).to_contain_text("第 2 / 2 关")
+    expect(host.get_by_role("button", name="绑定复活点 #302")).to_have_count(0)
+    click(host, "激活团队中继 #303")
+    click(host, "绑定复活点 #302")
+    click(host, "普攻 单体攻击")
+    expect(host.locator("#content")).to_contain_text("限时自救")
+    host.set_viewport_size({"width": 320, "height": 840})
+    check_page(host, "dungeon-rescue-mobile")
+    click(host, "立即复活")
+    expect(host.locator("#content")).to_contain_text("剩余 1 / 2 次")
+    click(host, "普攻 单体攻击")
+    expect(host.locator("#room-status")).to_contain_text("副本通关")
+    record = test.cli("player", "show", "7001")["state"]["dungeons"]["4"]
+    test.assertEqual((record["clears"], record["bestTurns"]), (1, 3))
+    click(host, "离开房间")
     for page in [host, guest]:
         click(page, "退出登录")
         expect(page.locator("#content")).to_be_empty()
@@ -181,6 +205,16 @@ def main():
     try:
         test.setUp()
         test.seed_demo()
+        # An isolated two-stage drill guarantees the second encounter knocks
+        # out the solo fighter, without changing the regular demo rooms.
+        path = test.root / "rules.json"
+        rules = json.loads(path.read_bytes())
+        rules["combat"]["encounters"]["4"] = {
+            "name": "自救演练", "turnLimit": 8, "waves": [[{"name": "反击木偶", "hp": 32, "attack": 120}]]}
+        drill = rules["dungeons"]["3"]
+        rules["dungeons"]["4"] = {**drill, "name": "中继演练",
+                                  "nextStages": [{**drill["nextStages"][0], "encounterId": 4}]}
+        path.write_text(json.dumps(rules), encoding="utf-8")
         password = secrets.token_hex(16)
         test.cli("account", "create", "guest", "7002", stdin=password)
         test.cli("player", "apply", "7002", "avatar.grant", stdin='{"avatarId":7}')
@@ -194,7 +228,7 @@ def main():
                 browser.close()
     finally:
         test.doCleanups()
-    print("Verified private, public and approval lobbies, conditional polling, stale versions, drafts, turns, shared loot and host transfer.")
+    print("Verified lobbies, approvals, conditional polling, stale versions, drafts, turns, shared loot, host transfer, relays and revival.")
 
 
 if __name__ == "__main__":

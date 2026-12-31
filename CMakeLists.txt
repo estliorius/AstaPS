@@ -168,6 +168,7 @@ foreach(name IN ITEMS equipment progression expeditions navigation seasons housi
     target_link_libraries(astaps_${name} PUBLIC io::xiaohua::economy)
     astaps_test(${name})
 endforeach()
+target_sources(astaps_scenes PRIVATE native/src/domain/scenarios.cpp)
 target_link_libraries(astaps_tower PUBLIC io::xiaohua::combat)
 target_link_libraries(astaps_gear PUBLIC io::xiaohua::equipment)
 astaps_module(onboarding native/src/domain/onboarding.cpp)
@@ -178,6 +179,10 @@ astaps_module(field native/src/domain/field.cpp)
 target_link_libraries(astaps_field PUBLIC io::xiaohua::combat)
 astaps_module(challenge native/src/domain/challenge.cpp)
 target_link_libraries(astaps_challenge PUBLIC io::xiaohua::combat)
+astaps_module(civic native/src/domain/civic.cpp)
+target_link_libraries(astaps_civic PUBLIC io::xiaohua::economy)
+astaps_module(presets native/src/domain/presets.cpp)
+target_link_libraries(astaps_presets PUBLIC io::xiaohua::equipment)
 astaps_module(players native/src/domain/players.cpp native/src/domain/rules.cpp
     native/src/domain/dungeons.cpp native/src/domain/rooms.cpp)
 target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::events
@@ -192,6 +197,8 @@ target_link_libraries(astaps_players PUBLIC io::xiaohua::storage io::xiaohua::ev
             io::xiaohua::field io::xiaohua::onboarding
             io::xiaohua::supplies
             io::xiaohua::challenge
+            io::xiaohua::civic
+            io::xiaohua::presets
             io::xiaohua::investigation
             io::xiaohua::combat io::xiaohua::scenes io::xiaohua::stories)
 astaps_test(economy)
@@ -241,8 +248,11 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
     native/src/protocol/onboarding.cpp
     native/src/protocol/supplies.cpp
     native/src/protocol/story.cpp
+    native/src/protocol/scenarios.cpp
     native/src/protocol/field.cpp
     native/src/protocol/challenge.cpp
+    native/src/protocol/civic.cpp
+    native/src/protocol/presets.cpp
     native/src/protocol/investigation.cpp
     native/src/protocol/connection.cpp native/src/protocol/snapshot.cpp native/src/protocol/areas.cpp
     native/src/protocol/forge.cpp native/src/protocol/roster.cpp native/src/protocol/profile.cpp
@@ -250,7 +260,7 @@ astaps_module(dispatcher native/src/protocol/dispatcher.cpp native/src/protocol/
 target_link_libraries(astaps_dispatcher PUBLIC io::xiaohua::protocol io::xiaohua::players PRIVATE io::xiaohua::social OpenSSL::Crypto)
 target_link_libraries(astaps_server PRIVATE io::xiaohua::assets io::xiaohua::dispatcher io::xiaohua::kcp io::xiaohua::social)
 
-astaps_module(client native/src/client/session.cpp)
+astaps_module(client native/src/client/session.cpp native/src/client/play.cpp)
 target_link_libraries(astaps_client PUBLIC io::xiaohua::protocol
     PRIVATE io::xiaohua::kcp io::xiaohua::support io::xiaohua::transport)
 astaps_module(operator native/src/cli/operator.cpp native/src/cli/protocol.cpp)
@@ -281,10 +291,17 @@ astaps_suite(onboarding_packets io::xiaohua::dispatcher)
 astaps_test(supplies)
 astaps_suite(supplies_packets io::xiaohua::dispatcher)
 astaps_suite(story_packets io::xiaohua::dispatcher)
+astaps_suite(scenarios io::xiaohua::players)
+astaps_suite(scenario_packets io::xiaohua::dispatcher)
+astaps_suite(dungeon_stages io::xiaohua::players Threads::Threads)
 astaps_suite(field io::xiaohua::players)
 astaps_suite(field_packets io::xiaohua::dispatcher OpenSSL::Crypto)
 astaps_test(challenge)
 astaps_suite(challenge_packets io::xiaohua::dispatcher)
+astaps_test(civic)
+astaps_suite(civic_packets io::xiaohua::dispatcher)
+astaps_suite(presets_packets io::xiaohua::dispatcher)
+astaps_suite(presets io::xiaohua::presets io::xiaohua::gear io::xiaohua::combat)
 astaps_suite(areas io::xiaohua::dispatcher)
 astaps_suite(investigation_packets io::xiaohua::dispatcher)
 astaps_suite(coop io::xiaohua::dispatcher)

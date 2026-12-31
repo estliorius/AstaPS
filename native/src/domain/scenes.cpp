@@ -130,7 +130,7 @@ void validate_entity(const Json& scenes, const std::string& scene_id, const Json
                      const Json& rules, References& refs) {
     fields(entity, {"name", "kind", "position", "range", "initialState", "states"},
            {"once", "cooldownSeconds", "requiresFlags", "requiresQuest", "requiresState", "onInteract",
-            "rewards", "destination", "options"});
+            "rewards", "destination", "options", "storyRole"});
     text(entity.at("name"), 64);
     check_area(scenes.at(scene_id), entity);
     const auto& states = entity.at("states");
@@ -161,6 +161,23 @@ void validate_entity(const Json& scenes, const std::string& scene_id, const Json
     }
 }
 
+// A temporary actor can only be instantiated during the one stage that
+// consumes its interaction. Binding the stage to the actual signal prevents
+// a configuration in which the actor is hidden until after it is needed.
+void validate_role(const Json& entity, const std::string& entity_id, const Json& rules) {
+    if (!entity.contains("storyRole")) return;
+    const auto& role = entity.at("storyRole");
+    fields(role, {"storyId", "stageId"});
+    const auto& story = section(section(rules, "stories"), key(role.at("storyId")));
+    const auto& stage = section(section(story, "stages"), key(role.at("stageId")));
+    const auto& kind = entity.at("kind");
+    if ((kind != "npc" && kind != "switch") || !entity.contains("once") ||
+        stage.value("type", "") != "objective" || stage.value("signal", "") != "scene.interact" ||
+        !stage.contains("id") || key(stage.at("id")) != entity_id || !stage.contains("target") ||
+        stage.at("target") != 1 || stage.value("retroactive", false))
+        throw Error("ACTOR_MISMATCH");
+}
+
 void validate_scene(const Json& scenes, const std::string& id, const Json& rules, References& refs) {
     identifier(id);
     const auto& scene = scenes.at(id);
@@ -181,6 +198,7 @@ void validate_scene(const Json& scenes, const std::string& id, const Json& rules
     for (const auto& [entity_id, entity] : entities.items()) {
         if (!refs.entities.insert(identifier(entity_id)).second) throw Error("DUPLICATE_SCENE_ENTITY");
         validate_entity(scenes, id, entity, rules, refs);
+        validate_role(entity, entity_id, rules);
         obstacles.require_free(entity.at("position"));
     }
     for (const auto& entity : entities) {
@@ -271,7 +289,8 @@ void validate_record(const Json& record, std::int64_t now) {
     }
     for (const auto& [id, entry] : entities.items()) {
         identifier(id);
-        fields(entry, {}, {"state", "usedAt", "readyAt", "optionId"});
+        fields(entry, {}, {"state", "usedAt", "readyAt", "optionId", "spawnedAt"});
+        if (entry.contains("spawnedAt")) number(entry.at("spawnedAt"), 0, last);
         if (entry.contains("optionId")) positive(entry.at("optionId"));
         if (entry.contains("state")) text(entry.at("state"), 32);
         if (entry.contains("usedAt")) number(entry.at("usedAt"), 0, last);
@@ -302,6 +321,7 @@ Json& entry(Json& table, const std::string& id, std::size_t limit) {
 struct Engine {
     const Json& scenes;
     const Json& quests;
+    const Json& stories;
     std::int64_t now;
     Json record;
     Signals signals;
@@ -309,7 +329,7 @@ struct Engine {
 
     Engine(const Json& state, const Json& rules, std::int64_t time)
         : scenes(section(rules, "scenes")), quests(section(section(state, "world"), "quests")),
-          now(time), record(section(state, "scene")) {
+          stories(section(state, "stories")), now(time), record(section(state, "scene")) {
         if (now < 0 || now > last_second) throw Error("INVALID_TIME");
         if (state.contains("scene")) {
             validate_record(record, now);
@@ -452,18 +472,59 @@ struct Engine {
         record["position"] = target;
     }
 
-    void interact(const Json& id, const Json* choice = nullptr) {
-        const auto& scene = current();
-        const auto& table = scene.at("entities");
+    void require_actor_stage(const Json& role, const Json& id) const {
+        const auto& progress = section(stories, key(role.at("storyId")));
+        if (!progress.contains("stageId") || progress.at("stageId") != role.at("stageId") ||
+            progress.contains("completedAt")) throw Error("ACTOR_STAGE_REQUIRED");
+        // Starting a story freezes the script. A changed rule set cannot
+        // silently turn a previously saved objective into another actor.
+        const auto& steps = section(section(progress, "script"), "stages");
+        const auto& step = section(steps, key(role.at("stageId")));
+        if (step.value("signal", "") != "scene.interact" || !step.contains("id") || step.at("id") != id)
+            throw Error("ACTOR_MISMATCH");
+    }
+
+    const Json& resolve(const Json& id) const {
+        const auto& table = current().at("entities");
         const auto entity_id = key(id);
         if (!table.contains(entity_id)) throw Error("UNKNOWN_SCENE_ENTITY");
         const auto& entity = table.at(entity_id);
+        if (entity.contains("storyRole")) require_actor_stage(entity.at("storyRole"), id);
+        return entity;
+    }
+
+    void require_reach(const Json& entity) const {
+        const auto& scene = current();
         if (!near(record.at("position"), entity.at("position"), entity.at("range"))) throw Error("ENTITY_TOO_FAR");
         if (scene.contains("obstacles") && collision::Obstacles(scene).blocked(
                 collision::point(record.at("position")), collision::point(entity.at("position"))))
             throw Error("SCENE_OBSTRUCTED");
         check_flags(entity);
+    }
+
+    void actor(const Json& args, bool spawn) {
+        const auto& id = args.at("entityId");
+        const auto& entity = resolve(id);
+        const auto& role = section(entity, "storyRole");
+        if (role.empty() || role.at("storyId") != positive(args.at("storyId")) ||
+            role.at("stageId") != positive(args.at("stageId"))) throw Error("ACTOR_MISMATCH");
+        auto& history = entry(record.at("entities"), key(id), max_entities);
+        if (!spawn) {
+            if (!history.erase("spawnedAt")) throw Error("ACTOR_NOT_SPAWNED");
+            return;
+        }
+        if (history.contains("usedAt")) throw Error("ENTITY_ALREADY_USED");
+        if (history.contains("spawnedAt")) throw Error("ACTOR_ALREADY_SPAWNED");
+        require_reach(entity);
+        history["spawnedAt"] = now;
+    }
+
+    void interact(const Json& id, const Json* choice = nullptr) {
+        const auto& entity = resolve(id);
+        const auto entity_id = key(id);
+        require_reach(entity);
         auto& history = entry(record.at("entities"), entity_id, max_entities);
+        if (entity.contains("storyRole") && !history.erase("spawnedAt")) throw Error("ACTOR_NOT_SPAWNED");
         if (history.contains("usedAt") && entity.contains("once")) throw Error("ENTITY_ALREADY_USED");
         if (history.contains("readyAt") && number(history.at("readyAt"), 1, last_second) > now)
             throw Error("ENTITY_COOLDOWN");
@@ -540,7 +601,7 @@ Json catalog(const Json& rules) {
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules,
            std::int64_t now, bool admin, Signals& signals) {
     if (action != "scene.enter" && action != "scene.move" && action != "scene.interact" &&
-        action != "scene.choose" && action != "scene.tick")
+        action != "scene.choose" && action != "scene.tick" && action != "scene.spawn" && action != "scene.despawn")
         return false;
     Engine engine(state, rules, now);
     if (action == "scene.enter") {
@@ -549,6 +610,9 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
     } else if (action == "scene.move") {
         fields(args, {"position"});
         engine.move(args.at("position"));
+    } else if (action == "scene.spawn" || action == "scene.despawn") {
+        fields(args, {"entityId", "storyId", "stageId"});
+        engine.actor(args, action == "scene.spawn");
     } else if (action == "scene.interact") {
         fields(args, {"entityId"});
         engine.interact(args.at("entityId"));

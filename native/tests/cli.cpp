@@ -7,6 +7,8 @@ int main() {
     auto check = [](bool ok) { if (!ok) throw std::runtime_error("command parsing failed"); };
     check(parse({"probe", "OS", "local", "127.0.0.1", "8088", "22101", "test"}).words.size() == 7);
     check(parse({"probe", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp"}).words.size() == 8);
+    check(parse({"play", "OS", "local", "127.0.0.1", "8088", "22101", "test"}).words.size() == 7);
+    check(parse({"play", "CN", "local", "127.0.0.1", "8088", "22101", "test", "kcp"}).words.size() == 8);
     check(parse({"kcp-stream","22101"}).words.size() == 2);
     check(parse({}).action == Action::serve);
     check(parse({"serve","--metrics"}).metrics);
@@ -25,6 +27,8 @@ int main() {
     for (const auto& bad : std::vector<std::vector<std::string>>{
             {"probe"}, {"probe", "CN", "local", "127.0.0.1", "8088", "22101"},
             {"probe", "OS", "local", "127.0.0.1", "8088", "22101", "test", "unknown"},
+            {"play"}, {"play", "CN", "local", "127.0.0.1", "8088", "22101"},
+            {"play", "OS", "local", "127.0.0.1", "8088", "22101", "test", "password"},
             {"--init-config","--plan"},{"--doctr"},{"--config"},{"--mode=console"},{"-game","-dispatch"},
             {"--include-mail"}, {"--include-mail","serve"}, {"--include-mail","account","list"},
             {"--include-mail","migrate","--include-mail","export"},{"migrate","export","--include-mail=true"},

@@ -3,6 +3,9 @@
 #include <io/xiaohua/domain/signals.hpp>
 
 namespace io::xiaohua::domain::scenes {
+// Resolve optional scenario bundles into ordinary stories and scene actors
+// before validating cross-references and constructing the public catalogue.
+Json expand_scenarios(Json rules);
 void validate(const Json& rules);
 Json catalog(const Json& rules);
 

@@ -13,4 +13,12 @@ void settle(Json& state, std::int32_t dungeon, const Json& definition, std::int6
             std::int64_t attempt, std::int32_t turns, const Json& rules, std::int64_t now);
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules);
 
+// Internal room transitions. The caller owns the room revision and has already
+// checked membership. The authored route is frozen before the first turn.
+void prepare_run(Json& room, const Json& catalog);
+bool advance_stage(Json& room, std::int64_t now);
+void rescue_window(Json& room, std::int64_t now);
+void checkpoint(Json& room, std::int32_t uid, std::string_view action, const Json& args, std::int64_t now);
+void reset_run(Json& room);
+
 } // namespace io::xiaohua::domain::dungeons

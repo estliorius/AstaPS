@@ -4,9 +4,12 @@
 #include <io/xiaohua/protocol/connection.hpp>
 #include "handlers.hpp"
 #include "areas.hpp"
+#include "presets.hpp"
+#include "civic.hpp"
 #include "field.hpp"
 #include "challenge.hpp"
 #include "story.hpp"
+#include "scenarios.hpp"
 #include "supplies.hpp"
 #include "onboarding.hpp"
 #include "investigation.hpp"
@@ -457,6 +460,12 @@ constexpr Route routes[] = {
     {"SetUpLunchBoxWidgetReq", "SetUpLunchBoxWidgetRsp", supplies_packet, true},
     {"QuickUseWidgetReq", "QuickUseWidgetRsp", supplies_packet, true},
     {"WidgetDoBagReq", "WidgetDoBagRsp", supplies_packet, true},
+    {"QuestCreateEntityReq", "QuestCreateEntityRsp", scenario_packet, true},
+    {"QuestDestroyEntityReq", "QuestDestroyEntityRsp", scenario_packet, true},
+    {"QuestDestroyNpcReq", "QuestDestroyNpcRsp", scenario_packet, true},
+    {"ClientScriptEventNotify", "ClientScriptEventNotify", scenario_packet, true},
+    {"ExecuteGadgetLuaReq", "ExecuteGadgetLuaRsp", scenario_packet, true},
+    {"CutSceneFinishNotify", "CutSceneFinishNotify", scenario_packet, true},
     {"PersonalLineAllDataReq", "PersonalLineAllDataRsp", story_packet, false},
     {"UnlockPersonalLineReq", "UnlockPersonalLineRsp", story_packet, true},
     {"GetQuestLackingResourceReq", "GetQuestLackingResourceRsp", story_packet, false},
@@ -482,6 +491,20 @@ constexpr Route routes[] = {
     {"SeeMonsterReq", "SeeMonsterRsp", field_packet, true},
     {"MonsterAlertChangeNotify", "MonsterAlertChangeNotify", field_packet, true},
     {"CombatInvocationsNotify", "CombatInvocationsNotify", field_packet, true},
+    {"PlayerOfferingReq", "PlayerOfferingRsp", civic_packet, true},
+    {"TakeOfferingLevelRewardReq", "TakeOfferingLevelRewardRsp", civic_packet, true},
+    {"LevelupCityReq", "LevelupCityRsp", civic_packet, true},
+    {"GetCityReputationMapInfoReq", "GetCityReputationMapInfoRsp", civic_packet, false},
+    {"GetCityReputationInfoReq", "GetCityReputationInfoRsp", civic_packet, false},
+    {"TakeCityReputationLevelRewardReq", "TakeCityReputationLevelRewardRsp", civic_packet, true},
+    {"TakeCityReputationExploreRewardReq", "TakeCityReputationExploreRewardRsp", civic_packet, true},
+    {"TakeCityReputationParentQuestReq", "TakeCityReputationParentQuestRsp", civic_packet, true},
+    {"GetReliquarySetSchemeReq", "GetReliquarySetSchemeRsp", presets_packet, false},
+    {"SaveReliquarySetSchemeReq", "SaveReliquarySetSchemeRsp", presets_packet, true},
+    {"SetReliquaryDefaultSchemeReq", "GetReliquaryLockGeneralOptionRsp", presets_packet, true},
+    {"GetReliquaryLockGeneralOptionReq", "GetReliquaryLockGeneralOptionRsp", presets_packet, false},
+    {"SetReliquaryLockGeneralOptionReq", "GetReliquaryLockGeneralOptionRsp", presets_packet, true},
+    {"ReliquaryFilterStateSaveNotify", "ReliquaryFilterStateNotify", presets_packet, true},
     {"GetSceneAreaReq", "GetSceneAreaRsp", scene_area, false},
     {"GetMapAreaReq", "GetMapAreaRsp", map_areas, false},
     {"GetAreaExplorePointReq", "GetAreaExplorePointRsp", area_exploration, false},

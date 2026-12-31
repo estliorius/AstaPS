@@ -1,13 +1,13 @@
 # 旧服请求移植对照
 
-原生版实际注册 **208** 个请求处理器，其中 188 个与旧版同名，20 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
+原生版实际注册 **231** 个请求处理器，其中 207 个与旧版同名，24 个来自协议表的其他请求。旧版有 344 个不同的请求或通知声明，含禁用项。
 同名表示可以路由到原生处理器。字段限制、授权和返回值以[原生协议说明](packets.md)为准。本表不验证客户端登录、完整行为或推送兼容性。
 
 对照范围包括旧版接收目录中的有效源码注解、做饭请求的间接常量和装备系统动态注册表。忽略注释、重复注册和命令号为零的别名。没有命令号的请求无法按名称从命令表分发。
 
 完整仓库中可运行 `python3 -B native/tools/coverage.py build/native/astaps --update` 重新生成。省略 `--update` 只作检查。独立源码包保留生成结果，无需旧版 Java 文件。
 
-## 原生版已注册同名处理器（188）
+## 原生版已注册同名处理器（207）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -45,17 +45,22 @@
 | `ChangeTeamNameReq` | 1300 | `HandlerChangeTeamNameReq` | `ChangeTeamNameRsp` |
 | `ChooseCurAvatarTeamReq` | 22396 | `HandlerChooseCurAvatarTeamReq` | `ChooseCurAvatarTeamRsp` |
 | `ClientLockGameTimeNotify` | 26346 | `HandlerClientLockGameTimeNotify` | `PlayerGameTimeNotify` |
+| `ClientScriptEventNotify` | 7754 | `HandlerClientScriptEventNotify` | `ClientScriptEventNotify` |
 | `ClientSetGameTimeReq` | 385 | `HandlerClientSetGameTimeReq` | `ClientSetGameTimeRsp` |
 | `CombatInvocationsNotify` | 4369 | `HandlerCombatInvocationsNotify` | `CombatInvocationsNotify` |
 | `CombineReq` | 20213 | `HandlerCombineReq` | `CombineRsp` |
+| `CutSceneFinishNotify` | 23579 | `HandlerCutSceneFinishNotify` | `CutSceneFinishNotify` |
 | `DealAddFriendReq` | 22967 | `HandlerDealAddFriendReq` | `DealAddFriendRsp` |
 | `DelBackupAvatarTeamReq` | 994 | `HandlerDelBackupAvatarTeamReq` | `DelBackupAvatarTeamRsp` |
 | `DeleteFriendReq` | 6520 | `HandlerDeleteFriendReq` | `DeleteFriendRsp` |
 | `DeleteReliquaryWearCustomDataReq` | 1496 | `HandlerReliquaryRequests` | `DeleteReliquaryWearCustomDataRsp` |
 | `DelMailReq` | 1314 | `HandlerDelMailReq` | `DelMailRsp` |
 | `DestroyMaterialReq` | 3980 | `HandlerDestroyMaterialReq` | `DestroyMaterialRsp` |
+| `DungeonDieOptionReq` | 4013 | `HandlerDungeonDieOptionReq` | `DungeonDieOptionRsp` |
 | `DungeonEntryInfoReq` | 282 | `HandlerDungeonEntryInfoReq` | `DungeonEntryInfoRsp` |
 | `DungeonRestartReq` | 27338 | `HandlerDungeonRestartReq` | `DungeonRestartRsp` |
+| `DungeonSlipRevivePointActivateReq` | 4306 | `HandlerDungeonSlipRevivePointActivateReq` | `DungeonSlipRevivePointActivateRsp` |
+| `DungeonWayPointActivateReq` | 28706 | `HandlerDungeonWayPointActivateReq` | `DungeonWayPointActivateRsp` |
 | `EnterSceneDoneReq` | 4107 | `HandlerEnterSceneDoneReq` | `EnterSceneDoneRsp` |
 | `EnterSceneReadyReq` | 4492 | `HandlerEnterSceneReadyReq` | `EnterSceneReadyRsp` |
 | `EnterTransPointRegionNotify` | 27327 | `HandlerEnterTransPointRegionNotify` | `ScenePointUnlockNotify` |
@@ -65,6 +70,7 @@
 | `EvtAvatarExitFocusNotify` | 9480 | `HandlerEvtAvatarExitFocusNotify` | `EvtAvatarExitFocusNotify` |
 | `EvtAvatarUpdateFocusNotify` | 4395 | `HandlerEvtAvatarUpdateFocusNotify` | `EvtAvatarUpdateFocusNotify` |
 | `EvtDoSkillSuccNotify` | 20286 | `HandlerEvtDoSkillSuccNotify` | `EvtDoSkillSuccNotify` |
+| `ExecuteGadgetLuaReq` | 5839 | `HandlerExecuteGadgetLuaReq` | `ExecuteGadgetLuaRsp` |
 | `ForgeGetQueueDataReq` | 3343 | `HandlerForgeGetQueueDataReq` | `ForgeGetQueueDataRsp` |
 | `ForgeQueueManipulateReq` | 6981 | `HandlerForgeQueueManipulateReq` | `ForgeQueueManipulateRsp` |
 | `ForgeStartReq` | 7715 | `HandlerForgeStartReq` | `ForgeStartRsp` |
@@ -77,6 +83,7 @@
 | `GetAreaExplorePointReq` | 4213 | `HandlerGetAreaExplorePointReq` | `GetAreaExplorePointRsp` |
 | `GetAvatarReliquaryFilterReq` | 28516 | `HandlerReliquaryRequests` | `GetAvatarReliquaryFilterRsp` |
 | `GetChatEmojiCollectionReq` | 28737 | `HandlerGetChatEmojiCollectionReq` | `GetChatEmojiCollectionRsp` |
+| `GetCityReputationMapInfoReq` | 9730 | `HandlerGetCityReputationMapInfoReq` | `GetCityReputationMapInfoRsp` |
 | `GetCompoundDataReq` | 4801 | `HandlerGetCompoundDataReq` | `GetCompoundDataRsp` |
 | `GetDailyDungeonEntryInfoReq` | 23795 | `HandlerGetDailyDungeonEntryInfoReq` | `GetDailyDungeonEntryInfoRsp` |
 | `GetDungeonEntryExploreConditionReq` | 23138 | `HandlerGetDungeonEntryExploreConditionReq` | `GetDungeonEntryExploreConditionRsp` |
@@ -94,6 +101,8 @@
 | `GetProfilePictureDataReq` | 3943 | `HandlerGetProfilePictureDataReq` | `GetProfilePictureDataRsp` |
 | `GetQuestLackingResourceReq` | 4815 | `HandlerGetQuestLackingResourceReq` | `GetQuestLackingResourceRsp` |
 | `GetRegionSearchReq` | 9861 | `HandlerGetRegionSearchReq` | `RegionSearchNotify` |
+| `GetReliquaryLockGeneralOptionReq` | 26978 | `HandlerReliquaryRequests` | `GetReliquaryLockGeneralOptionRsp` |
+| `GetReliquarySetSchemeReq` | 22447 | `HandlerReliquaryRequests` | `GetReliquarySetSchemeRsp` |
 | `GetReliquaryWearCustomDataReq` | 25860 | `HandlerReliquaryRequests` | `GetReliquaryWearCustomDataRsp` |
 | `GetSceneAreaReq` | 21330 | `HandlerGetSceneAreaReq` | `GetSceneAreaRsp` |
 | `GetScenePointReq` | 4810 | `HandlerGetScenePointReq` | `GetScenePointRsp` |
@@ -106,6 +115,7 @@
 | `HomeResourceTakeHomeCoinReq` | 2613 | `HandlerHomeResourceTakeHomeCoinReq` | `HomeResourceTakeHomeCoinRsp` |
 | `HomeUpdateArrangementInfoReq` | 26204 | `HandlerHomeUpdateArrangementInfoReq` | `HomeUpdateArrangementInfoRsp` |
 | `ItemGivingReq` | 28329 | `HandlerItemGivingReq` | `ItemGivingRsp` |
+| `LevelupCityReq` | 3066 | `HandlerLevelupCityReq` | `LevelupCityRsp` |
 | `LeyLineChallengeEnterReq` | 27148 | `HandlerStygianStartChallengeReq` | `LeyLineChallengeEnterRsp` |
 | `LeyLineChallengeGetDataReq` | 5368 | `HandlerStygianGetDataReq` | `LeyLineChallengeGetDataRsp` |
 | `LeyLineChallengeRetryReq` | 6596 | `HandlerStygianRetryReq` | `LeyLineChallengeRetryRsp` |
@@ -131,6 +141,7 @@
 | `PlayerEnterDungeonReq` | 26399 | `HandlerPlayerEnterDungeonReq` | `PlayerEnterDungeonRsp` |
 | `PlayerGuestConfirmMatchReq` | 2017 | `HandlerPlayerGuestConfirmMatchReq` | `PlayerGuestConfirmMatchRsp` |
 | `PlayerLoginReq` | 27993 | `HandlerPlayerLoginReq` | `PlayerLoginRsp` |
+| `PlayerOfferingReq` | 29960 | `HandlerPlayerOfferingReq` | `PlayerOfferingRsp` |
 | `PlayerQuitDungeonReq` | 2798 | `HandlerPlayerQuitDungeonReq` | `PlayerQuitDungeonRsp` |
 | `PlayerSetPauseReq` | 830 | `HandlerPlayerSetPauseReq` | `PlayerSetPauseRsp` |
 | `PlayerStartMatchReq` | 8810 | `HandlerPlayerStartMatchReq` | `PlayerStartMatchRsp` |
@@ -141,14 +152,19 @@
 | `PushTipsReadFinishReq` | 5176 | `HandlerPushTipsReadFinishReq` | `PushTipsReadFinishRsp` |
 | `QueryCodexMonsterBeKilledNumReq` | 5873 | `HandlerQueryCodexMonsterBeKilledNumReq` | `QueryCodexMonsterBeKilledNumRsp` |
 | `QueryPathReq` | 2357 | `HandlerQueryPathReq` | `QueryPathRsp` |
+| `QuestCreateEntityReq` | 22780 | `HandlerQuestCreateEntityReq` | `QuestCreateEntityRsp` |
+| `QuestDestroyEntityReq` | 23218 | `HandlerQuestDestroyEntityReq` | `QuestDestroyEntityRsp` |
+| `QuestDestroyNpcReq` | 21946 | `HandlerQuestDestroyNpcReq` | `QuestDestroyNpcRsp` |
 | `QuestTransmitReq` | 9943 | `HandlerQuestTransmitReq` | `QuestTransmitRsp` |
 | `QuestUpdateQuestVarReq` | 9637 | `HandlerQuestUpdateQuestVarReq` | `QuestUpdateQuestVarRsp` |
 | `QuickUseWidgetReq` | 20929 | `HandlerQuickUseWidgetReq` | `QuickUseWidgetRsp` |
 | `ReadMailNotify` | 8844 | `HandlerReadMailNotify` | `MailChangeNotify` |
 | `ReadPrivateChatReq` | 5257 | `HandlerReadPrivateChatReq` | `ReadPrivateChatRsp` |
 | `ReliquaryDecomposeReq` | 26606 | `HandlerReliquaryDecomposeReq` | `ReliquaryDecomposeRsp` |
+| `ReliquaryFilterStateSaveNotify` | 8956 | `HandlerReliquaryRequests` | `ReliquaryFilterStateNotify` |
 | `ReliquaryUpgradeReq` | 6313 | `HandlerReliquaryUpgradeReq` | `ReliquaryUpgradeRsp` |
 | `SaveAvatarReliquaryFilterReq` | 8727 | `HandlerReliquaryRequests` | `SaveAvatarReliquaryFilterRsp` |
+| `SaveReliquarySetSchemeReq` | 28064 | `HandlerReliquaryRequests` | `SaveReliquarySetSchemeRsp` |
 | `SaveReliquaryWearCustomDataReq` | 333 | `HandlerReliquaryRequests` | `SaveReliquaryWearCustomDataRsp` |
 | `SceneInitFinishReq` | 29835 | `HandlerSceneInitFinishReq` | `SceneInitFinishRsp` |
 | `SceneKickPlayerReq` | 25426 | `HandlerSceneKickPlayerReq` | `SceneKickPlayerRsp` |
@@ -168,6 +184,8 @@
 | `SetPlayerNameReq` | 27790 | `HandlerSetPlayerNameReq` | `SetPlayerNameRsp` |
 | `SetPlayerProfileFrameReq` | 9867 | `HandlerSetPlayerProfileFrameReq` | `SetPlayerProfileFrameRsp` |
 | `SetPlayerSignatureReq` | 20939 | `HandlerSetPlayerSignatureReq` | `SetPlayerSignatureRsp` |
+| `SetReliquaryDefaultSchemeReq` | 27611 | `HandlerReliquaryRequests` | `GetReliquaryLockGeneralOptionRsp` |
+| `SetReliquaryLockGeneralOptionReq` | 5963 | `HandlerReliquaryRequests` | `GetReliquaryLockGeneralOptionRsp` |
 | `SetUpAvatarTeamReq` | 26193 | `HandlerSetUpAvatarTeamReq` | `SetUpAvatarTeamRsp` |
 | `SetUpLunchBoxWidgetReq` | 8180 | `HandlerSetUpLunchBoxWidgetReq` | `SetUpLunchBoxWidgetRsp` |
 | `SetWidgetSlotReq` | 26578 | `HandlerSetWidgetSlotReq` | `SetWidgetSlotRsp` |
@@ -179,6 +197,7 @@
 | `TakeInvestigationRewardReq` | 20195 | `HandlerTakeInvestigationRewardReq` | `TakeInvestigationRewardRsp` |
 | `TakeInvestigationTargetRewardReq` | 3038 | `HandlerTakeInvestigationTargetRewardReq` | `TakeInvestigationTargetRewardRsp` |
 | `TakeoffEquipReq` | 9698 | `HandlerTakeoffEquipReq` | `TakeoffEquipRsp` |
+| `TakeOfferingLevelRewardReq` | 23189 | `HandlerTakeOfferingLevelRewardReq` | `TakeOfferingLevelRewardRsp` |
 | `TakePlayerLevelRewardReq` | 1739 | `HandlerTakePlayerLevelRewardReq` | `TakePlayerLevelRewardRsp` |
 | `ToTheMoonEnterSceneReq` | 6136 | `HandlerToTheMoonEnterSceneReq` | `ToTheMoonEnterSceneRsp` |
 | `TowerAllDataReq` | 23118 | `HandlerTowerAllDataReq` | `TowerAllDataRsp` |
@@ -200,7 +219,7 @@
 | `WearEquipReq` | 2171 | `HandlerWearEquipReq` | `WearEquipRsp` |
 | `WidgetDoBagReq` | 26758 | `HandlerWidgetDoBagReq` | `WidgetDoBagRsp` |
 
-## 原生版扩展请求（20）
+## 原生版扩展请求（24）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -213,6 +232,7 @@
 | `EvtSetAttackTargetNotify` | 5439 | — | `EvtSetAttackTargetNotify` |
 | `FurnitureMakeCancelReq` | 2001 | — | `FurnitureMakeCancelRsp` |
 | `GetAllMailReq` | 3276 | — | `GetAllMailRsp` |
+| `GetCityReputationInfoReq` | 27847 | — | `GetCityReputationInfoRsp` |
 | `GetOnlinePlayerInfoReq` | 9298 | — | `GetOnlinePlayerInfoRsp` |
 | `GetSceneNpcPositionReq` | 800 | — | `GetSceneNpcPositionRsp` |
 | `HomeCreateBlueprintReq` | 29509 | — | `HomeCreateBlueprintRsp` |
@@ -223,9 +243,12 @@
 | `LeyLineChallengeTakeRewardReq` | 4618 | — | `LeyLineChallengeTakeRewardRsp` |
 | `ReliquaryPromoteReq` | 25523 | — | `ReliquaryPromoteRsp` |
 | `SceneEntityMoveReq` | 283 | — | `SceneEntityMoveRsp` |
+| `TakeCityReputationExploreRewardReq` | 21525 | — | `TakeCityReputationExploreRewardRsp` |
+| `TakeCityReputationLevelRewardReq` | 5233 | — | `TakeCityReputationLevelRewardRsp` |
+| `TakeCityReputationParentQuestReq` | 9816 | — | `TakeCityReputationParentQuestRsp` |
 | `ToTheMoonQueryPathReq` | 6114 | — | `ToTheMoonQueryPathRsp` |
 
-## 原生版仅有编解码（140）
+## 原生版仅有编解码（121）
 
 | 请求或通知 | 命令号 | Java 接收类 | 原生应答或通知 |
 | --- | ---: | --- | --- |
@@ -255,14 +278,9 @@
 | `ClientAbilityChangeNotify` | 27029 | `HandlerClientAbilityChangeNotify` | — |
 | `ClientAbilityInitFinishNotify` | 22324 | `HandlerClientAbilityInitFinishNotify` | — |
 | `ClientLoadingCostumeVerificationNotify` | 27994 | `HandlerClientLoadingCostumeVerificationNotify` | — |
-| `ClientScriptEventNotify` | 7754 | `HandlerClientScriptEventNotify` | — |
 | `CreateVehicleReq` | 6405 | `HandlerCreateVehicleReq` | — |
-| `CutSceneFinishNotify` | 23579 | `HandlerCutSceneFinishNotify` | — |
 | `DoGachaReq` | 23198 | `HandlerDoGachaReq` | — |
-| `DungeonDieOptionReq` | 4013 | `HandlerDungeonDieOptionReq` | — |
 | `DungeonPlayerDieReq` | 29293 | `HandlerDungeonPlayerDieReq` | — |
-| `DungeonSlipRevivePointActivateReq` | 4306 | `HandlerDungeonSlipRevivePointActivateReq` | — |
-| `DungeonWayPointActivateReq` | 28706 | `HandlerDungeonWayPointActivateReq` | — |
 | `EnterTrialAvatarActivityDungeonReq` | 20106 | `HandlerEnterTrialAvatarActivityDungeonReq` | — |
 | `EntityAiSyncNotify` | 20522 | `HandlerEntityAiSyncNotify` | — |
 | `EvtAiSyncCombatThreatInfoNotify` | 118 | `HandlerEvtAiSyncCombatThreatInfoNotify` | — |
@@ -276,7 +294,6 @@
 | `EvtCreateGadgetNotify` | 20129 | `HandlerEvtCreateGadgetNotify` | — |
 | `EvtDestroyGadgetNotify` | 22959 | `HandlerEvtDestroyGadgetNotify` | — |
 | `EvtEntityRenderersChangedNotify` | 21832 | `HandlerEvtEntityRenderersChangedNotify` | — |
-| `ExecuteGadgetLuaReq` | 5839 | `HandlerExecuteGadgetLuaReq` | — |
 | `ExecuteGroupTriggerReq` | 837 | `HandlerExecuteGroupTriggerReq` | — |
 | `ExitTransPointRegionNotify` | 8155 | `HandlerExitTransPointRegionNotify` | — |
 | `GachaOpenWishNotify` | 1675 | `HandlerGachaOpenWishNotify` | — |
@@ -288,7 +305,6 @@
 | `GetBargainDataReq` | 1809 | `HandlerGetBargainDataReq` | — |
 | `GetBattlePassProductReq` | 5719 | `HandlerGetBattlePassProductReq` | — |
 | `GetBeyondGachaInfoReq` | 26042 | `HandlerGetBeyondGachaInfoReq` | — |
-| `GetCityReputationMapInfoReq` | 9730 | `HandlerGetCityReputationMapInfoReq` | — |
 | `GetGachaInfoReq` | 27996 | `HandlerGetGachaInfoReq` | — |
 | `GetGameplayRecommendationReq` | 20404 | `HandlerReliquaryRequests` | — |
 | `GetHomeExchangeWoodInfoReq` | 25064 | `HandlerGetHomeExchangeWoodInfoReq` | — |
@@ -298,11 +314,9 @@
 | `GetPushTipsRewardReq` | 1112 | `HandlerGetPushTipsRewardReq` | — |
 | `GetReliquaryDustReq` | 27753 | `HandlerReliquaryRequests` | — |
 | `GetReliquaryDustSelectReq` | 28859 | `HandlerReliquaryRequests` | — |
-| `GetReliquaryLockGeneralOptionReq` | 26978 | `HandlerReliquaryRequests` | — |
 | `GetReliquaryOfferingReq` | 27350 | `HandlerReliquaryRequests` | — |
 | `GetReliquaryPurchaseReq` | 23804 | `HandlerReliquaryRequests` | — |
 | `GetReliquaryRecommendationReq` | 29982 | `HandlerReliquaryRequests` | — |
-| `GetReliquarySetSchemeReq` | 22447 | `HandlerReliquaryRequests` | — |
 | `GetReliquaryTransferReq` | 26572 | `HandlerReliquaryRequests` | — |
 | `GetShopmallDataReq` | 29180 | `HandlerGetShopmallDataReq` | — |
 | `GetUgcBriefInfoReq` | 25620 | `HandlerGetUgcBriefInfoReq` | — |
@@ -327,7 +341,6 @@
 | `IceCreatureLikeReq` | 27442 | `HandlerIceCreatureLikeReq` | — |
 | `IceCreatureSetTypeGadgetReq` | 29930 | `HandlerIceCreatureSetTypeGadgetReq` | — |
 | `LaunchFireworksReq` | 28398 | `HandlerLaunchFireworksReq` | — |
-| `LevelupCityReq` | 3066 | `HandlerLevelupCityReq` | — |
 | `MassiveEntityElementOpBatchNotify` | 5415 | `HandlerMassiveEntityElementOpBatchNotify` | — |
 | `McoinExchangeHcoinReq` | 25128 | `HandlerMcoinExchangeHcoinReq` | — |
 | `MonsterAIConfigHashNotify` | 5848 | `HandlerMonsterAIConfigHashNotify` | — |
@@ -336,15 +349,9 @@
 | `PersonalSceneJumpReq` | 9407 | `HandlerPersonalSceneJumpReq` | — |
 | `PlayerApplyEnterHomeResultReq` | 2451 | `HandlerPlayerApplyEnterHomeResultReq` | — |
 | `PlayerGetForceQuitBanInfoReq` | 26157 | `HandlerPlayerGetForceQuitBanInfoReq` | — |
-| `PlayerOfferingReq` | 29960 | `HandlerPlayerOfferingReq` | — |
-| `QuestCreateEntityReq` | 22780 | `HandlerQuestCreateEntityReq` | — |
-| `QuestDestroyEntityReq` | 23218 | `HandlerQuestDestroyEntityReq` | — |
-| `QuestDestroyNpcReq` | 21946 | `HandlerQuestDestroyNpcReq` | — |
 | `ReceivedTrialAvatarActivityRewardReq` | 20887 | `HandlerReceivedTrialAvatarActivityRewardReq` | — |
 | `ReformFireworksReq` | 21494 | `HandlerReformFireworksReq` | — |
-| `ReliquaryFilterStateSaveNotify` | 8956 | `HandlerReliquaryRequests` | — |
 | `ReunionBriefInfoReq` | 22239 | `HandlerReunionBriefInfoReq` | — |
-| `SaveReliquarySetSchemeReq` | 28064 | `HandlerReliquaryRequests` | — |
 | `SceneAudioNotify` | 4834 | `HandlerSceneAudioNotify` | — |
 | `SceneEntityDrownReq` | 5203 | `HandlerSceneEntityDrownReq` | — |
 | `SetBeyondProfilePictureReq` | 1687 | `HandlerSetBeyondProfilePictureReq` | — |
@@ -353,14 +360,11 @@
 | `SetFriendEnterHomeOptionReq` | 23655 | `HandlerSetFriendEnterHomeOptionReq` | — |
 | `SetOpenStateReq` | 1019 | `HandlerSetOpenStateReq` | — |
 | `SetPlayerPropReq` | 4527 | `HandlerSetPlayerPropReq` | — |
-| `SetReliquaryDefaultSchemeReq` | 27611 | `HandlerReliquaryRequests` | — |
-| `SetReliquaryLockGeneralOptionReq` | 5963 | `HandlerReliquaryRequests` | — |
 | `SnezhnayaTrainCallReq` | 9454 | `HandlerSnezhnayaTrainCallReq` | — |
 | `SnezhnayaTrainSetDestReq` | 7096 | `HandlerSnezhnayaTrainSetRouteReq` | — |
 | `StartCoopPointReq` | 25848 | `HandlerStartCoopPointReq` | — |
 | `TakeAchievementGoalRewardReq` | 22499 | `HandlerTakeAchievementGoalRewardReq` | — |
 | `TakeMaterialDeleteReturnReq` | 28970 | `HandlerTakeMaterialDeleteReturnReq` | — |
-| `TakeOfferingLevelRewardReq` | 23189 | `HandlerTakeOfferingLevelRewardReq` | — |
 | `UnionCmdNotify` | 4746 | `HandlerUnionCmdNotify` | — |
 | `UpdateAbilityCreatedMovingPlatformNotify` | 29822 | `HandlerUpdateAbilityCreatedMovingPlatformNotify` | — |
 | `VehicleInteractReq` | 5564 | `HandlerVehicleInteractReq` | — |

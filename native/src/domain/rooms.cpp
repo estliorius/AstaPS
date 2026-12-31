@@ -14,6 +14,22 @@ using storage::Player;
 using storage::Room;
 constexpr std::int64_t lifetime = 1800;
 constexpr std::int64_t max_revision = 9007199254740991LL;
+constexpr int staged_version = 2;
+
+// Legacy room workers pass fight directly to combat::party_turn, which
+// rejects unknown keys. Keeping the version inside that strict document
+// prevents a legacy worker from awarding the whole dungeon on stage one.
+void check_run_format(const Json& state) {
+    const bool staged = state.contains("stageIndex");
+    const bool configured = state.contains("definition") &&
+        (state.at("definition").contains("nextStages") || state.at("definition").contains("revive"));
+    const bool marked = state.contains("fight") && state.at("fight").contains("roomRulesVersion");
+    if (staged != configured || staged != marked) throw Error("UNSUPPORTED_ROOM_VERSION");
+    if (marked) {
+        const auto& version = state.at("fight").at("roomRulesVersion");
+        if (!version.is_number_integer() || version != staged_version) throw Error("UNSUPPORTED_ROOM_VERSION");
+    }
+}
 
 std::int64_t wall_clock() {
     using namespace std::chrono;
@@ -53,7 +69,10 @@ void remove_member(Json& state, std::int32_t uid) {
     auto& members = state.at("members");
     auto it = seat(members, uid);
     if (it == members.end()) throw Error("NOT_IN_ROOM");
-    if (state.at("phase") == "active") end_battle(state, "abandoned");
+    if (state.at("phase") == "active" || state.contains("rescueUntil")) {
+        end_battle(state, "abandoned");
+        state.erase("rescueUntil");
+    }
     members.erase(it);
     if (state.at("hostUid") == uid && !members.empty()) {
         state.at("hostUid") = members.front().at("uid");
@@ -101,6 +120,7 @@ const Json& Rooms::encounter(const Json& def) const {
 }
 
 Json Rooms::describe(const Room& room, std::int32_t uid, std::int64_t now) const {
+    check_run_format(room.state);
     auto state = room.state;
     state["id"] = room.id;
     state["version"] = room.version;
@@ -114,6 +134,7 @@ Json Rooms::describe(const Room& room, std::int32_t uid, std::int64_t now) const
         }
     }
     if (state.contains("fight")) {
+        state.at("fight").erase("roomRulesVersion");
         state.at("fight")["waveCount"] = state.at("fight").at("waves").size();
         state.at("fight").erase("waves");
         state.at("fight").erase("rewards");
@@ -189,6 +210,7 @@ void Rooms::begin(Json& state, std::vector<Player>& snapshots, std::int64_t now)
     }
     state["definition"] = def;
     state["fight"] = combat::party_start(encounter(def), positive(def.at("encounterId")), team, now);
+    dungeons::prepare_run(state, players_.catalog());
     state["phase"] = "active";
     state["attempt"] = number(state.at("attempt"), 0, max_revision-1) + 1;
     state["turnUid"] = state.at("members").front().at("uid");
@@ -210,16 +232,24 @@ bool Rooms::turn(Room& room, std::int32_t uid, const Json& args, bool skip,
         if (now >= deadline) throw Error("TURN_EXPIRED");
     }
     auto& fight = state.at("fight");
+    // update checked the marker. Only the private working copy is unwrapped.
+    fight.erase("roomRulesVersion");
     const auto result = combat::party_turn(fight, actor, skip ? Json{{"skill", "guard"}} : args, now);
+    if (state.contains("totalTurns")) state.at("totalTurns") = number(state.at("totalTurns"), 0, 199) + 1;
     if (result.empty()) {
         rotate(state, actor, now);
         return false;
     }
     if (result == "defeat") {
         end_battle(state, "defeat");
+        dungeons::rescue_window(state, now);
         return false;
     }
     if (result != "win") throw Error("INVALID_ROOM_STATE");
+    if (dungeons::advance_stage(state, now)) {
+        rotate(state, actor, now);
+        return false;
+    }
     // Each run has one durable room revision. No member's record is published
     // until the room and all players can commit together, including loot,
     // retroactive scene flags and quest progress.
@@ -232,7 +262,7 @@ bool Rooms::turn(Room& room, std::int32_t uid, const Json& args, bool skip,
     for (auto& player : snapshots) {
         players_.rules_.clear_dungeon(player.state, positive(state.at("dungeonId")),
                                       state.at("definition"), room.id, number(state.at("attempt"), 1, max_revision),
-                                      positive(fight.at("turn")), now);
+                                      positive(state.value("totalTurns", fight.at("turn"))), now);
     }
     end_battle(state, "cleared");
     return true;
@@ -334,6 +364,7 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
         } else if (self == members.end()) throw Error("NOT_IN_ROOM");
         if (room.version != expected) throw storage::Conflict("Stale room version");
         if (now < number(state.at("updatedAt"), 0, 253402300799)) throw Error("CLOCK_ROLLBACK");
+        check_run_format(state);
 
         if (application) {
             if (action == "apply") {
@@ -418,6 +449,8 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
             require_phase(state, "lobby");
             require_host(state, uid);
             begin(state, snapshots, now);
+        } else if (action == "relay" || action == "bindRevive" || action == "revive") {
+            dungeons::checkpoint(state, uid, action, args, now);
         } else if (action == "turn" || action == "skip") {
             settle = turn(room, uid, args, action == "skip", snapshots, now);
         } else if (action == "restart") {
@@ -428,6 +461,7 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
             state["phase"] = "lobby";
             state.erase("fight");
             state.erase("definition");
+            dungeons::reset_run(state);
             for (auto& m : members) m.at("ready") = false;
         } else if (action == "chat") {
             fields(args, {"text"});
@@ -442,6 +476,8 @@ Json Rooms::update(std::int32_t uid, const Json& command, std::int32_t match_cap
         } else throw Error("UNKNOWN_ROOM_ACTION");
     }
     state["updatedAt"] = now;
+    if (state.contains("stageIndex")) state.at("fight")["roomRulesVersion"] = staged_version;
+    check_run_format(state);
     room.expires = now + lifetime;
     store_.publish(room, uid, now, snapshots, settle, match_capacity, responding_to);
     if (action == "leave") return {{"room", nullptr}, {"lobbies", Json::array()}};

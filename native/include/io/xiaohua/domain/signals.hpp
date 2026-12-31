@@ -46,11 +46,15 @@ public:
             add("scene.interact", entities);
             for (const auto& [id, entity] : entities.items()) {
                 if (entity.contains("onInteract")) flags(entity.at("onInteract"));
+                for (const auto& option : section(entity, "options"))
+                    if (option.contains("steps")) flags(option.at("steps"));
                 if (entity.contains("once")) single_entities_.insert(identifier(id));
             }
             if (scene.contains("onEnter")) flags(scene.at("onEnter"));
             if (scene.contains("zones")) {
-                for (const auto& zone : scene.at("zones")) if (zone.contains("onEnter")) flags(zone.at("onEnter"));
+                for (const auto& zone : scene.at("zones"))
+                    for (const auto* hook : {"onEnter", "onLeave", "onComplete"})
+                        if (zone.contains(hook)) flags(zone.at(hook));
             }
             for (const auto& timer : section(scene, "timers")) if (timer.contains("steps")) flags(timer.at("steps"));
             for (auto event : {"onWin", "onClear", "onFieldClear"}) {
@@ -78,6 +82,10 @@ private:
         for (const auto& step : steps) {
             if (step.contains("op") && step.at("op") == "flag" && step.contains("flagId"))
                 ids_["scene.flag"].insert(positive(step.at("flagId")));
+            if (step.contains("op") && step.at("op") == "quest") {
+                for (const auto* branch : {"then", "else"})
+                    if (step.contains(branch)) flags(step.at(branch));
+            }
         }
     }
 

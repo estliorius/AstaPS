@@ -77,6 +77,9 @@ constexpr RoomRoute routes[] = {
     {"PlayerGuestConfirmMatchReq", "PlayerGuestConfirmMatchRsp", true},
     {"ChangeMpTeamAvatarReq", "ChangeMpTeamAvatarRsp", true},
     {"PlayerEnterDungeonReq", "PlayerEnterDungeonRsp", true},
+    {"DungeonWayPointActivateReq", "DungeonWayPointActivateRsp", true},
+    {"DungeonSlipRevivePointActivateReq", "DungeonSlipRevivePointActivateRsp", true},
+    {"DungeonDieOptionReq", "DungeonDieOptionRsp", true},
     {"DungeonRestartReq", "DungeonRestartRsp", true},
     {"PlayerQuitDungeonReq", "PlayerQuitDungeonRsp", true},
     {"BackMyWorldReq", "BackMyWorldRsp", true},
@@ -233,6 +236,29 @@ Reply dispatch_room(const Registry& registry, domain::Players& players, domain::
                 action = "restart";
             }
             reply = {{"point_id", point}, {"dungeon_id", dungeon}};
+        } else if (name == "DungeonWayPointActivateReq") {
+            fields(in, {"way_point_id"});
+            action = "relay";
+            args = {{"pointId", id(in, "way_point_id")}};
+            reply = in;
+        } else if (name == "DungeonSlipRevivePointActivateReq") {
+            fields(in, {"slip_revive_point_id"});
+            action = "bindRevive";
+            args = {{"pointId", id(in, "slip_revive_point_id")}};
+            reply = in;
+        } else if (name == "DungeonDieOptionReq") {
+            fields(in, {"die_option"}, {"is_quit_immediately"});
+            if (in.at("die_option") != "PlayerDieOption_DIE_OPT_REVIVE" || in.value("is_quit_immediately", false))
+                throw Error("INVALID_DIE_OPTION");
+            action = "revive";
+            // Encode before commit. The same revision is required by execute,
+            // which checks the server-side HP, binding, budget and deadline.
+            for (const auto& member : room.at("members")) {
+                if (member.at("uid") != uid) continue;
+                const auto left = domain::number(member.value("revivesLeft", Json(0)), 0, 3);
+                reply = {{"die_option", in.at("die_option")}, {"revive_count", left ? left - 1 : 0}};
+                break;
+            }
         } else if (name == "PlayerQuitDungeonReq") {
             fields(in, {}, {"point_id", "is_quit_immediately"});
             const auto point = location(dungeon, definition(players.catalog(), dungeon)).second;

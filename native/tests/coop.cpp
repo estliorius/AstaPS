@@ -17,11 +17,17 @@ void require(bool truth, std::source_location source = std::source_location::cur
 
 const Json rules = Json::parse(R"({
   "world":{"scenes":{"3":{"points":{"9":{"position":[1,2,3]}}}}},
-  "combat":{"encounters":{"1":{"name":"drill","turnLimit":4,"waves":[[{"name":"sample","hp":32,"attack":2}]]}}},
+  "combat":{"encounters":{
+    "1":{"name":"drill","turnLimit":4,"waves":[[{"name":"sample","hp":32,"attack":2}]]},
+    "2":{"name":"relay","turnLimit":4,"waves":[[{"name":"watch","hp":32,"attack":5000}]]}
+  }},
   "dungeons":{
     "1":{"name":"ladder","sceneId":3,"pointId":9,"encounterId":1,"minPlayers":2,"maxPlayers":4,"turnSeconds":10},
     "2":{"name":"hill","sceneId":3,"pointId":9,"encounterId":1,"minLevel":2,"minPlayers":1,"maxPlayers":2,"turnSeconds":10},
-    "3":{"name":"bridge","encounterId":1,"requiresStory":7,"minPlayers":1,"maxPlayers":2,"turnSeconds":10}
+    "3":{"name":"bridge","encounterId":1,"requiresStory":7,"minPlayers":1,"maxPlayers":2,"turnSeconds":10},
+    "4":{"name":"bank","encounterId":1,"minPlayers":1,"maxPlayers":4,"turnSeconds":10,
+         "revive":{"pointId":301,"perPlayer":2,"hpPercent":60},
+         "nextStages":[{"encounterId":2,"revivePointId":302,"relayPointId":303}]}
   },
   "stories":{"7":{"title":"Prerequisite","start":1,"stages":{
     "1":{"type":"objective","text":"Attack","signal":"combat.win","id":1,"target":1,"next":2},
@@ -186,6 +192,43 @@ void run() {
     f.execute(42, apply, target, f.version(41));
     require(f.send(41, respond, {{"apply_uid", 42}}) == Json{{"apply_uid", 42}});
     require(f.rooms.current(41).at("invites").empty() && f.rooms.current(41).at("applications").empty());
+    f.send(41, "BackMyWorldReq");
+
+    constexpr auto relay = "DungeonWayPointActivateReq", bind = "DungeonSlipRevivePointActivateReq";
+    constexpr auto revive = "DungeonDieOptionReq";
+    const Json waypoint{{"way_point_id", 303}}, point2{{"slip_revive_point_id", 302}}, choice{{"die_option", 3}};
+    f.rooms.execute(41, {{"action", "create"}, {"args", {{"dungeonId", 4}, {"avatarId", 7}}}});
+    f.send(41, "PlayerConfirmMatchReq", agreed);
+    f.send(41, "PlayerEnterDungeonReq", {{"dungeon_id", 4}});
+    f.denied(41, relay, waypoint, f.version(41), "RELAY_POINT_MISMATCH");
+    f.denied(41, bind, point2, f.version(41), "REVIVE_POINT_MISMATCH");
+    auto basic = [&]() {
+        auto room = f.rooms.current(41);
+        f.rooms.execute(41, {{"action", "turn"}, {"roomId", room.at("id")}, {"version", room.at("version")},
+                              {"args", {{"skill", "basic"}}}});
+    };
+    basic();
+    basic();
+    require(f.rooms.current(41).at("stageIndex") == 2);
+    f.denied(41, bind, point2, f.version(41), "RELAY_REQUIRED");
+    f.denied(41, relay, empty, f.version(41), "MISSING_FIELD");
+    require(f.send(41, relay, waypoint) == waypoint);
+    f.denied(41, bind, empty, f.version(41), "MISSING_FIELD");
+    require(f.send(41, bind, point2) == point2);
+    f.denied(41, revive, choice, f.version(41), "PLAYER_NOT_DOWN");
+    basic();
+    require(f.rooms.current(41).at("phase") == "defeat");
+    auto down = f.version(41);
+    f.denied(41, revive, empty, down, "MISSING_FIELD");
+    f.denied(41, revive, {{"die_option", 1}}, down, "INVALID_DIE_OPTION");
+    f.denied(41, revive, {{"die_option", 3}, {"is_quit_immediately", true}}, down, "INVALID_DIE_OPTION");
+    const auto revived = f.send(41, revive, choice);
+    require(revived.at("revive_count") == 1 && revived.at("die_option") == "PlayerDieOption_DIE_OPT_REVIVE");
+    require(f.rooms.current(41).at("phase") == "active");
+    f.denied(41, revive, choice, down, "CONFLICT");
+    f.denied(41, revive, choice, f.version(41), "PLAYER_NOT_DOWN");
+    basic();
+    require(f.rooms.current(41).at("phase") == "cleared");
     require(f.db.healthy());
 
     for (const auto& route : protocol::room_routes()) require(f.exercised.erase(route.request) == 1);

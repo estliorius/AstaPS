@@ -1,4 +1,6 @@
 #include <io/xiaohua/domain/players.hpp>
+#include <io/xiaohua/domain/presets.hpp>
+#include <io/xiaohua/domain/civic.hpp>
 #include <io/xiaohua/domain/challenge.hpp>
 #include <io/xiaohua/domain/supplies.hpp>
 #include <io/xiaohua/domain/onboarding.hpp>
@@ -54,6 +56,7 @@ constexpr Section sections[] = {
     {"onboarding", onboarding::validate, onboarding::catalog},
     {"supplies", supplies::validate, supplies::catalog},
     {"challenge", challenge::validate, challenge::catalog},
+    {"civic", civic::validate, civic::catalog},
     {"investigation", investigation::validate, investigation::catalog},
     {"gear", gear::validate, gear::catalog},
     {"housing", housing::validate, housing::catalog},
@@ -101,6 +104,7 @@ constexpr Route routes[] = {
     {"achievement", apply<world::apply>},
     {"avatar", avatar_action},
     {"challenge", apply<challenge::apply>},
+    {"civic", apply<civic::apply>},
     {"clock", apply<navigation::apply>},
     {"combat", emit<combat::apply>},
     {"compound", apply<production::apply>},
@@ -120,6 +124,7 @@ constexpr Route routes[] = {
     {"map", [](const Action& a) { return markers::apply(a.state, a.name, a.args); }},
     {"onboarding", apply<onboarding::apply>},
     {"player", apply<progression::apply>},
+    {"presets", apply<presets::apply>},
     {"profile", profile_action},
     {"quest", apply<world::apply>},
     {"scene", emit<scenes::apply>},
@@ -170,7 +175,7 @@ void progress(Json& state, std::string_view action, const Json& args, const Json
 }
 } // namespace
 
-Rules::Rules(Json data) : data_(std::move(data)), events_(data_) {
+Rules::Rules(Json data) : data_(scenes::expand_scenarios(std::move(data))), events_(data_) {
     if (!data_.is_object()) throw Error("INVALID_RULES");
     for (const auto& [key, value] : data_.items()) {
         if (key != "events" && std::ranges::find(sections, key, &Section::name) == std::end(sections))

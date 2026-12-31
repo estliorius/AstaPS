@@ -1,4 +1,5 @@
 #include <io/xiaohua/client/session.hpp>
+#include "play.hpp"
 #include <io/xiaohua/kcp/local.hpp>
 #include <io/xiaohua/protocol/frame.hpp>
 #include <io/xiaohua/protocol/registry.hpp>
@@ -7,6 +8,7 @@
 #include <httplib.h>
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -26,10 +28,8 @@ constexpr auto json_type = "application/json";
 constexpr std::size_t frame_limit = protocol::max_body_bytes + 4096 + 12;
 constexpr std::size_t snapshot_limit = 4 * protocol::max_body_bytes;
 
-struct Failure { const char* code; };
-void require(bool condition, const char* code = "INVALID_RESPONSE") {
-    if (!condition) throw Failure{code};
-}
+using detail::Failure;
+using detail::require;
 
 bool positive(const Json& value, std::uint64_t limit) {
     return value.is_number_unsigned() && value > 0 && value.get<std::uint64_t>() <= limit;
@@ -52,12 +52,14 @@ public:
     }
 
     std::string request(const char* method, const char* path, const std::string& token,
-                        std::string body, const char* type, std::size_t limit) {
+                        std::string body, const char* type, std::size_t limit,
+                        std::int64_t* returned = nullptr, std::optional<std::int64_t> expected = {}) {
         httplib::Request req;
         req.method = method;
         req.path = std::string("/api/v1/") + path;
         req.headers.emplace("Accept", type);
         if (!token.empty()) req.headers.emplace("Authorization", "Bearer " + token);
+        if (expected) req.headers.emplace("If-Match", "\"" + std::to_string(*expected) + "\"");
         if (!body.empty()) {
             req.headers.emplace("Content-Type", type);
             req.body = std::move(body);
@@ -72,10 +74,26 @@ public:
         };
         const auto result = client_.send(req);
         require(bool(result), "TRANSPORT_FAILED");
+        if (returned && result->status != 200 && req.method == "POST") {
+            std::string code;
+            if (result->status == 422 && bytes.size() <= 4096) {
+                auto problem = support::document(bytes, 4096);
+                code = problem.value("error", "");
+            }
+            detail::rejected(result->status, code);
+        }
         require(result->status == 200, result->status == 401 ? "UNAUTHORIZED" : "HTTP_REJECTED");
         const auto media = result->get_header_value("Content-Type");
         require(result->get_header_value_count("Content-Type") == 1 &&
                 media.substr(0, media.find(';')) == type && !result->has_header("Content-Encoding"));
+        if (returned) {
+            const auto tag = result->get_header_value("ETag");
+            require(result->get_header_value_count("ETag") == 1 && tag.size() >= 3 && tag.front() == '"' &&
+                    tag.back() == '"', "INVALID_REVISION");
+            const auto end = tag.data() + tag.size() - 1;
+            const auto [pos, ec] = std::from_chars(tag.data() + 1, end, *returned);
+            require(ec == std::errc{} && pos == end && *returned >= 0, "INVALID_REVISION");
+        }
         return bytes;
     }
 
@@ -196,14 +214,13 @@ struct Handshake {
         require(bytes.empty(), "TRAILING_SNAPSHOT");
     }
 };
-} // namespace
-
-Json probe(std::string_view edition, std::string_view region, std::string_view host,
-           int dispatch_port, int game_port, std::string_view username,
-           std::string_view password, bool local_kcp) {
+Json session(std::string_view edition, std::string_view region, std::string_view host,
+             int dispatch_port, int game_port, std::string_view username,
+             std::string_view password, bool local_kcp, const detail::Console* console) {
     const char* stage = "input";
     const char* error = nullptr;
     Json result{{"ok", false}, {"application", application}, {"transport", local_kcp ? "kcp" : "http"}};
+    if (console) result["event"] = "session";
     std::optional<Endpoint> dispatch, game;
     std::string token;
     bool attempted = false;
@@ -250,17 +267,34 @@ Json probe(std::string_view edition, std::string_view region, std::string_view h
         handshake.run(*game, token, game_port, local_kcp);
         result["packets"] = std::size(steps);
         stage = "ready";
-        const auto ready = game->api("GET", "connect", token);
-        require(matches(ready) && ready.at("phase") == "ready" && !ready.contains("next"));
+        auto check_connection = [&] {
+            const auto ready = game->api("GET", "connect", token);
+            require(matches(ready) && ready.at("phase") == "ready" && !ready.contains("next"), "CONNECTION_LOST");
+        };
+        check_connection();
         result["phase"] = "ready";
         stage = "snapshot";
-        handshake.snapshot(game->request("GET", "connect/snapshot", token, {}, binary, snapshot_limit));
+        std::int64_t revision{};
+        handshake.snapshot(game->request("GET", "connect/snapshot", token, {}, binary, snapshot_limit,
+                                         console ? &revision : nullptr));
         result["snapshotFrames"] = notifications.size();
+        if (console) {
+            stage = "play";
+            auto post = [&](bool packet, std::string body, std::optional<std::int64_t> expected) {
+                std::int64_t current{};
+                auto bytes = game->request("POST", packet ? "packet" : "actions", token, std::move(body),
+                                           packet ? binary : json_type, packet ? frame_limit : snapshot_limit,
+                                           &current, expected);
+                return kcp::Response{200, current, std::move(bytes)};
+            };
+            console->run(handshake.schema, handshake.uid, token, local_kcp ? game_port : 0, revision,
+                         post, check_connection, result);
+        }
     } catch (const Failure& failure) {
         error = failure.code;
     } catch (...) {
         // 外部库异常可能包含响应原文或输入，禁止将异常文本写进报告。
-        error = "PROBE_FAILED";
+        error = console ? "PLAY_FAILED" : "PROBE_FAILED";
     }
 
     // 分离节点需先关闭游戏连接。即使此步骤失败，也继续向调度节点撤销会话。
@@ -279,5 +313,19 @@ Json probe(std::string_view edition, std::string_view region, std::string_view h
         result["ok"] = true;
     }
     return result;
+}
+} // namespace
+
+Json probe(std::string_view edition, std::string_view region, std::string_view host,
+           int dispatch_port, int game_port, std::string_view username,
+           std::string_view password, bool local_kcp) {
+    return session(edition, region, host, dispatch_port, game_port, username, password, local_kcp, nullptr);
+}
+
+Json play(std::string_view edition, std::string_view region, std::string_view host,
+          int dispatch_port, int game_port, std::string_view username,
+          std::string_view password, bool local_kcp, std::istream& input, const EventSink& emit) {
+    const detail::Console console{input, emit};
+    return session(edition, region, host, dispatch_port, game_port, username, password, local_kcp, &console);
 }
 } // namespace io::xiaohua::client

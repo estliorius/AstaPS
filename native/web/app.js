@@ -81,11 +81,28 @@
     DUPLICATE_AVATAR: "每名角色只能出战一次，请检查各轮阵容。",
     CONNECTION_REQUIRED: "连接已失效，请重新连接。", SCENE_NOT_READY: "进场尚未完成，请重新连接。",
     CONNECTION_IN_USE: "已有其他分区的连接。", REGION_UNAVAILABLE: "该地区暂时不可用。",
-    UNKNOWN_EDITION: "分区已调整，请重新选择。", CLIENT_VERSION_MISMATCH: "服务版本已变更，请重新加载。"
+    UNKNOWN_EDITION: "分区已调整，请重新选择。", CLIENT_VERSION_MISMATCH: "服务版本已变更，请重新加载。",
+    WRONG_SCENE: "请先进入建设项目所在场景。", SCENE_NOT_VISITED: "请先到访该场景。",
+    CIVIC_OVERPAY: "不能超出本阶段所需数量。", CIVIC_COMPLETE: "全部建设阶段已完成。",
+    UNKNOWN_CIVIC_CITY: "当前场景未开放建设。", UNKNOWN_CIVIC_REWARD: "奖励配置已变化，请刷新后查看。",
+    REVIVE_UNAVAILABLE: "本关暂时无法复活。", REVIVE_EXHAUSTED: "本次副本的复活次数已用完。",
+    REVIVE_NOT_BOUND: "需要先绑定本关复活点。", REVIVE_ALREADY_BOUND: "已绑定本关复活点。",
+    REVIVE_POINT_MISMATCH: "复活点已变化，请同步房间。", RELAY_REQUIRED: "请先激活团队中继。",
+    RELAY_ALREADY_ACTIVE: "团队中继已激活。", RELAY_POINT_MISMATCH: "中继点已变化，请同步房间。",
+    PLAYER_NOT_DOWN: "角色仍在战斗中。", PLAYER_DOWN: "角色已倒下。", RESCUE_EXPIRED: "自救时间已过。",
+    ACTOR_NOT_SPAWNED: "请先召入剧情目标。", ACTOR_ALREADY_SPAWNED: "剧情目标已在场景中。",
+    ACTOR_STAGE_REQUIRED: "请先推进到对应的故事阶段。", ACTOR_MISMATCH: "剧情目标已变化，请刷新后查看。",
+    INTERLUDE_NOT_READY: "请稍候再继续故事。", NOT_AN_INTERLUDE: "当前剧情已变化，请刷新后查看。",
+    UNKNOWN_LOADOUT: "该方案不存在，请刷新后查看。", STALE_LOADOUT: "装备已变化，请重新保存方案。",
+    NO_LOCK_POLICY: "请先启用锁定策略。", NO_LOCK_MATCH: "当前没有需要锁定的装备。",
+    INVALID_LOCK_OPTION: "该锁定策略不可用。", INVALID_LOCK_FILTER: "请检查槽位筛选。",
+    INVALID_LOCK_SCHEME: "请检查套装与主属性条件。", UNKNOWN_GEAR_SET: "套装已变化，请刷新后查看。",
+    UNKNOWN_LOCK_SCHEME: "没有找到指定规则。", GEAR_PREFERENCES_FULL: "装备偏好记录已满。"
   };
   let token = "", etag = "", page = "overview", busy = false, toast;
   let player, catalog, contacts, chat, queueTimer, clockTimer, trainedAvatar = "", cookingAvatar = "";
   let journey = {};
+  let interludeTimer;
   let finder = null;
   let fieldTimer, fieldPaused = false;
   let rooms, roomDraft = {};
@@ -218,6 +235,7 @@
     $("content").replaceChildren();
     clearInterval(queueTimer);
     clearInterval(clockTimer);
+    clearInterval(interludeTimer);
     trainedAvatar = cookingAvatar = "";
     journey = {};
     rooms = null;
@@ -295,6 +313,7 @@
   function render() {
     clearInterval(queueTimer);
     clearInterval(clockTimer);
+    clearInterval(interludeTimer);
     $("who").textContent = "UID " + player.uid;
     $("revision").textContent = "存档 v" + player.version;
     $("heading").textContent = names[page];
@@ -789,6 +808,7 @@
     const stage = record?.script?.stages[record.stageId];
     const status = !record ? "未开始" : record.completedAt ? "已完成" :
       stage.type === "dialogue" ? stage.speaker : stage.type === "delivery" ? "物品交付" :
+      stage.type === "interlude" ? "幕间故事" :
       "目标 " + record.progress + " / " + stage.target;
     book.append(div("tools", make("h2", "", "故事手册"), tag(status)), picker);
     const act = (action, args, feedback) => explore(action, {storyId, ...args}, feedback, book.id);
@@ -815,6 +835,19 @@
           act("story.choose", {stageId: record.stageId, choiceId: +key}, "选择已保存")))));
       } else if (stage.type === "delivery") {
         delivery(book, stage, state, () => act("story.deliver", {stageId: record.stageId, items: stage.cost}, "物品已交付"));
+      } else if (stage.type === "interlude") {
+        for (const line of stage.lines) book.append(make("p", "", make("strong", "", line.speaker + "　"), line.text));
+        const next = button("继续故事", () => act("story.continue", {stageId: record.stageId}, "已推进故事"));
+        const readyAt = (record.stageStartedAt ?? record.startedAt) + (stage.minSeconds || 0);
+        const update = () => {
+          const left = readyAt - now();
+          next.disabled = left > 0;
+          next.textContent = left > 0 ? "继续故事 · " + left + " 秒" : "继续故事";
+          if (!next.disabled) clearInterval(interludeTimer);
+        };
+        update();
+        if (next.disabled) interludeTimer = setInterval(update, 1000);
+        book.append(next);
       } else book.append(storyGuide(stage, state));
     }
     return book;
@@ -954,7 +987,13 @@
     const entered = live?.sceneId === +scene.value;
     const pos = entered ? live.position : layout.spawn;
     const icons = {switch: "refresh", gate: "arrow", chest: "inventory", npc: "friends"};
-    const points = entries(layout.entities).map(([id, entity]) =>
+    const entities = entries(layout.entities);
+    const permanent = entities.filter(([, entity]) => !entity.storyRole);
+    const points = entities.filter(([, {storyRole}]) => {
+      if (!storyRole) return true;
+      const record = state.stories?.[storyRole.storyId];
+      return record?.stageId === storyRole.stageId && record.completedAt == null;
+    }).map(([id, entity]) =>
       ({...entity, key: "e" + id, entityId: +id, symbol: icons[entity.kind]}));
     for (const [i, zone] of (layout.zones || []).entries()) {
       if (!points.some(p => !distance(p.position, zone.position))) {
@@ -984,9 +1023,9 @@
     if (phase) details.push(phaseName.get(phase) || phase);
     side.append(text(details.join(" · ")));
     const visited = Number(!!live?.visited?.[scene.value] || entered);
-    const explored = entries(layout.entities).filter(([id]) => live?.entities[id]?.usedAt != null).length;
+    const explored = permanent.filter(([id]) => live?.entities[id]?.usedAt != null).length;
     const container = make("section", "panel", div("scene-heading", make("h2", "", entered ? "当前场景" : "场景预览"), scene,
-      tag("探索 " + (visited + explored) + " / " + (entries(layout.entities).length + 1))));
+      tag("探索 " + (visited + explored) + " / " + (permanent.length + 1))));
     const updates = [];
     if (!entered) {
       if (layout.gateOnly) {
@@ -1002,8 +1041,14 @@
       const used = target.once && saved?.usedAt != null;
       const locked = !unlocked(state, target) || (target.requiresState && target.requiresState !== phase);
       const canReach = meters <= (target.range || 0);
+      const role = target.storyRole;
+      const actor = role && {entityId: target.entityId, storyId: role.storyId, stageId: role.stageId};
       if (target.fieldId && meters <= catalog.field[target.fieldId].enterRange) {
         side.append(button("查看实时遭遇", () => navigateAdventure({mode: "field", field: target.fieldId})));
+      } else if (role && saved?.spawnedAt == null && !used) {
+        if (locked) side.append(small("请先完成剧情所需条件。"));
+        else if (!canReach) side.append(small("请先靠近剧情目标。"));
+        else side.append(button("召入" + target.name, () => explore("scene.spawn", actor, "剧情目标已出现"), "primary"));
       } else if (used) side.append(tag("已探索"));
       else if (target.entityId && canReach && !locked && target.options) {
         for (const [key, option] of entries(target.options)) {
@@ -1030,6 +1075,9 @@
         });
         side.append(interact);
       } else if (locked) side.append(small("尚未解锁，请靠近目标或先探索其他地标。"));
+      if (role && saved?.spawnedAt != null && !used) {
+        side.append(button("移出" + target.name, () => explore("scene.despawn", actor, "剧情目标已移出，可重新召入"), "quiet"));
+      }
       if (meters > 0) {
         const position = nextPoint(layout, pos, target.position);
         if (position) side.append(button("靠近" + target.name, () =>
@@ -1065,7 +1113,63 @@
       }
       container.append(routePlanner(state, layout));
     }
+    const project = state.civic?.[scene.value]?.definition || catalog.civic?.[scene.value];
+    if (project) container.append(civic(state, +scene.value, project, entered));
     return container;
+  }
+
+  function civic(state, cityId, project, entered) {
+    const saved = state.civic?.[cityId] || {};
+    const done = saved.stage || 0, paid = saved.paid || 0, level = saved.level || 0;
+    const stage = project.stages[done + 1];
+    const seen = entered || state.scene?.visited?.[cityId];
+    const points = project.entityIds || [];
+    const used = points.filter(id => state.scene?.entities?.[id]?.usedAt != null).length;
+    const percent = Math.floor(100 * ((seen ? 1 : 0) + used) / (1 + points.length));
+    const body = div("stack", text("区域探索 " + percent + "% · 声望 " + (saved.exp || 0) + " · 等级 " + level));
+    const title = project.name + " · 建设 " + done + " / " + entries(project.stages).length;
+    const pane = make("details", "route-planner", make("summary", "", title), body);
+    pane.id = "civic-" + cityId;
+    pane.open = $(pane.id)?.open || false;
+    const act = async (action, args, message) => {
+      await change("civic." + action, {cityId, ...args}, message);
+      $(pane.id)?.querySelector("summary").focus({preventScroll: true});
+    };
+    if (!stage) body.append(tag("建设已全部完成"));
+    else if (!entered) body.append(text("请进入本场景后提交建设材料。"));
+    else if (stage.requiresQuest && state.world?.quests?.[stage.requiresQuest]?.completedAt == null) {
+      body.append(text("请先完成任务 #" + stage.requiresQuest + "。"));
+    } else {
+      const owned = state.inventory[project.itemId] || 0;
+      const limit = Math.min(owned, stage.amount - paid);
+      const count = integerField("提交数量", 1, 1, Math.max(1, limit));
+      const details = info("第 " + (done + 1) + " 阶段 · 物品 #" + project.itemId,
+        "已提交 " + paid + " / " + stage.amount + " · 持有 " + owned + " · 完工后声望 +" + stage.exp);
+      const submit = button("提交材料", () => {
+        if (!count.reportValidity()) return;
+        if (confirm("确定提交 " + count.value + " 件物品 #" + project.itemId + " 用于建设吗？")) {
+          return act("offer", {count: count.valueAsNumber}, "已提交建设材料");
+        }
+      });
+      body.append(limit ? row(details, label("提交数量", count), submit) : row(details, tag("材料不足")));
+    }
+    const grants = div("");
+    const reward = (kind, id, label, definition, eligible, title) => {
+      const taken = saved.claimed?.[kind]?.[id] != null;
+      const exp = ["quest", "explore"].includes(kind) ? " · 声望 +" + definition.exp : "";
+      const claim = button("领取" + label + " #" + id, () =>
+        act("claim", {kind, id: +id}, "建设与声望奖励已领取"));
+      grants.append(row(info(title, items(definition.rewards) + exp),
+        taken ? tag("已领取") : !seen ? tag("需先到访") : eligible ? claim : tag("未达成")));
+    };
+    for (const [id, def] of entries(project.stages)) reward("stage", id, "建设", def, done >= +id, "完成第 " + id + " 阶段");
+    for (const [id, def] of entries(project.levels)) reward("level", id, "声望", def, level >= +id, "声望达到 " + def.threshold);
+    for (const [id, def] of entries(project.quests)) reward("quest", id, "地区任务", def,
+      state.world?.quests?.[id]?.completedAt != null, "完成任务 #" + id);
+    for (const [id, def] of entries(project.explore)) reward("explore", id, "探索", def, percent >= def.percent,
+      "探索达到 " + def.percent + "%");
+    body.append(grants);
+    return pane;
   }
 
   const skills = {
@@ -1334,7 +1438,15 @@
         cell.className = hero ? "hero-cell" : enemy ? "enemy-cell" : wall ? "wall" : "";
         if (enemy && selected === enemy.entityId) cell.classList.add("selected");
         if (danger) cell.classList.add("warning");
-        cell.append(make("span", "", hero ? "我" : enemy ? String(enemies.indexOf(enemy) + 1) : danger ? "!" : ""));
+        if (enemy) {
+          const key = "field-cell-" + enemy.entityId;
+          const pick = button(make("span", "", String(enemies.indexOf(enemy) + 1)), () =>
+            navigateAdventure({fieldTarget: enemy.entityId}, key));
+          pick.id = key;
+          pick.setAttribute("aria-label", "地图选敌 · " + enemy.name + " " + x + ", " + z);
+          pick.setAttribute("aria-pressed", String(selected === enemy.entityId));
+          cell.append(pick);
+        } else cell.append(make("span", "", hero ? "我" : danger ? "!" : ""));
       }
     }
     return div("field-chart", grid, small("我 · 当前位置　数字 · 敌人　深灰 · 障碍　橙框 · 预警"));
@@ -1534,7 +1646,8 @@
       roomDraft = {};
       if (room) journey.roomAvatar = String(room.members.find(m => m.uid === player.uid).avatarId);
     }
-    if (room?.fight?.wave !== rooms?.room?.fight?.wave || room?.attempt !== rooms?.room?.attempt) {
+    if (room?.fight?.wave !== rooms?.room?.fight?.wave || room?.attempt !== rooms?.room?.attempt ||
+        room?.stageIndex !== rooms?.room?.stageIndex) {
       roomDraft.target = 0;
     }
     rooms = data;
@@ -1595,7 +1708,11 @@
     const size = def.minPlayers === def.maxPlayers ? def.minPlayers : def.minPlayers + " 至 " + def.maxPlayers;
     const preview = div("dungeon-preview", div("tools", icon("dungeons"), make("h3", "", encounter?.name || def.name)),
       text(size + " 人 · 每回合 " + def.turnSeconds + " 秒"));
-    if (encounter) preview.append(small("共 " + encounter.waves.length + " 波敌人 · 限 " + encounter.turnLimit + " 回合"));
+    if (def.nextStages?.length) {
+      const levels = [def, ...def.nextStages].map(stage => catalog.combat.encounters[stage.encounterId].name);
+      preview.append(small("共 " + levels.length + " 关 · " + levels.join(" → ")));
+    } else if (encounter) preview.append(small("共 " + encounter.waves.length + " 波敌人 · 限 " + encounter.turnLimit + " 回合"));
+    if (def.revive) preview.append(small("每人可复活 " + def.revive.perPlayer + " 次，每关需要重新绑定。"));
     if (def.rewards) preview.append(text("通关奖励　" + items(def.rewards)));
     if (!history?.clears && def.firstRewards) preview.append(text("首胜额外　" + items(def.firstRewards)));
     if (history) preview.append(small("通关 " + history.clears + " 次 · 最快 " + history.bestTurns + " 回合"));
@@ -1799,6 +1916,42 @@
     return pane;
   }
 
+  function roomRevive(room) {
+    const settings = room.revive;
+    const member = room.members.find(m => m.uid === player.uid);
+    const actor = room.fight?.members.find(m => m.avatarId === player.uid);
+    if (!settings || !member || !actor) return null;
+    const panel = make("section", "panel stack");
+    const status = info("复活点 #" + settings.pointId + (member.reviveBound ? " · 已绑定" : " · 未绑定"),
+      "剩余 " + member.revivesLeft + " / " + settings.perPlayer + " 次 · 每次恢复 " + settings.hpPercent + "% 生命");
+    const controls = [];
+    if (actor.hp && room.phase === "active") {
+      if (settings.relayPointId && !settings.relayActive) {
+        controls.push(button("激活团队中继 #" + settings.relayPointId, () =>
+          roomAction("relay", {pointId: settings.relayPointId}, "团队中继已激活，请绑定复活点")));
+      } else if (!member.reviveBound && member.revivesLeft > 0) {
+        controls.push(button("绑定复活点 #" + settings.pointId, () =>
+          roomAction("bindRevive", {pointId: settings.pointId}, "已绑定本关复活点")));
+      }
+    } else if (actor.hp === 0 && member.reviveBound && member.revivesLeft > 0) {
+      const revive = button("立即复活", () => roomAction("revive", {}, "已复活"), "primary");
+      if (room.phase === "defeat") {
+        const timer = small("");
+        const update = () => {
+          const left = (room.rescueUntil || 0) - now();
+          revive.disabled = left <= 0;
+          timer.textContent = left > 0 ? "限时自救 · 剩余 " + left + " 秒" : "自救时间已过";
+        };
+        update();
+        clockTimer = setInterval(update, 1000);
+        controls.push(timer);
+      }
+      controls.push(revive);
+    }
+    panel.append(row(status, ...controls));
+    return panel;
+  }
+
   function roomPage(room, avatars) {
     const def = catalog.dungeons?.[room.dungeonId];
     const labels = {lobby: "集结中", active: "挑战中", cleared: "副本通关", defeat: "挑战失败", abandoned: "已中止"};
@@ -1814,6 +1967,13 @@
     top.id = "room-status";
     top.tabIndex = -1;
     const result = [top];
+    if (room.stageCount > 1 && room.phase !== "lobby") {
+      heading.append(small("第 " + room.stageIndex + " / " + room.stageCount + " 关 · 累计 " + room.totalTurns + " 回合"));
+    }
+    if (room.revive && (room.phase === "active" || room.phase === "defeat")) {
+      const revive = roomRevive(room);
+      if (revive) result.push(revive);
+    }
     if (room.phase === "active") result.push(roomFight(room));
     else if (room.phase !== "lobby") {
       const report = panel(labels[room.phase]);
@@ -2544,6 +2704,162 @@
     return result;
   }
 
+  async function previewGear(action, args, target, stillValid) {
+    const version = etag;
+    const response = await request("/api/v1/actions/preview", "POST", {action, args}, version);
+    const valid = () => target.isConnected && version === etag && stillValid();
+    if (!valid()) return;
+    const proposed = response.data;
+    if (!proposed.preview || proposed.version !== player.version) throw new Error("Invalid preview");
+    const owner = id => id ? "角色 #" + id : "仓库";
+    const lock = action === "presets.protect";
+    const changes = [];
+    for (const [id, item] of entries(player.state.equipment.items)) {
+      const next = proposed.state.equipment.items[id];
+      if (lock && next.locked && !item.locked) changes.push("装备 #" + id + " · 型号 " + item.itemId + " · " + owner(item.avatarId));
+      if (!lock && item.avatarId !== next.avatarId) {
+        changes.push("装备 #" + id + "　" + owner(item.avatarId) + " → " + owner(next.avatarId));
+      }
+    }
+    if (!changes.length) return target.replaceChildren(hint("当前装备无需变更。"));
+    const summary = div("proposal", make("strong", "", (lock ? "锁定预览" : "换装预览") + " · " + changes.length + " 件 · 尚未保存"));
+    list(summary, changes, text);
+    const confirmName = lock ? "确认批量锁定" : action === "presets.use" ? "确认应用方案" : "确认换装";
+    const submit = button(confirmName, () => {
+      if (!valid()) return target.replaceChildren();
+      return change(action, args, lock ? "已锁定所选装备" : "已保存换装方案");
+    }, "primary");
+    summary.append(div("tools", submit, button("取消预览", () => target.replaceChildren(), "quiet")));
+    target.replaceChildren(summary);
+  }
+
+  function loadoutManager(member, gear, requestArgs) {
+    const box = make("details", "route-planner", make("summary", "", "保存与应用换装方案"));
+    box.id = "loadouts";
+    box.open = $(box.id)?.open || false;
+    const body = div("stack");
+    const changes = div("");
+    box.append(body, changes);
+    function fill() {
+      const avatarId = +member.value;
+      const saved = player.state.presets?.loadouts?.[avatarId] || {};
+      const pick = select("方案编号", Array.from({length: 8}, (_, i) =>
+        [i + 1, "方案 " + (i + 1) + " · " + (saved[i + 1]?.name || "空")]));
+      pick.value = journey.loadout || "1";
+      const editor = div("stack");
+      function choose() {
+        changes.replaceChildren();
+        journey.loadout = pick.value;
+        const args = {avatarId, index: +pick.value};
+        const existing = saved[pick.value];
+        const name = profileField("方案名称", existing?.name || "", 32, true);
+        const save = button("保存换装方案", () => {
+          if (!name.reportValidity()) return;
+          const chosen = requestArgs().ids;
+          const changed = new Set(chosen.map(id => gear[id].slot));
+          const held = entries(gear).filter(([, item]) => item.avatarId === avatarId && !changed.has(item.slot));
+          const ids = [...chosen, ...held.map(([id]) => +id)];
+          if (!ids.length) return message("请先选择装备。", true);
+          if (existing && !confirm("确定覆盖「" + existing.name + "」吗？")) return;
+          return change("presets.save", {...args, name: name.value, ids}, "换装方案已保存");
+        });
+        const actions = div("tools", save);
+        editor.replaceChildren(text("保存当前试穿的组合，未调整的槽位沿用现有装备。保存时不改变穿戴。"),
+          label("方案名称", name), actions);
+        if (!existing) return;
+        editor.prepend(text("已保存　" + existing.ids.map(id => "装备 #" + id).join("、")));
+        actions.append(button("预览方案", () => previewGear("presets.use", args, changes,
+          () => avatarId === +member.value && args.index === +pick.value), "primary"),
+          button("删除换装方案", () => {
+            if (confirm("确定删除「" + existing.name + "」吗？")) return change("presets.delete", args, "方案已删除");
+          }, "danger"));
+      }
+      pick.addEventListener("change", choose);
+      choose();
+      body.replaceChildren(label("方案编号", pick), editor);
+    }
+    member.addEventListener("change", fill);
+    fill();
+    return box;
+  }
+
+  function lockManager() {
+    const saved = player.state.presets || {};
+    const pane = make("details", "route-planner", make("summary", "", "批量锁定装备"));
+    pane.id = "lock-manager";
+    pane.open = $(pane.id)?.open || false;
+    const options = div("tools"), preview = div("");
+    for (const [i, label] of ["正在穿戴", "已强化或升阶", "换装方案引用", "已收藏"].entries()) {
+      const enabled = !!saved.options?.[i + 1];
+      const toggle = button((enabled ? "停用" : "启用") + " · " + label, () =>
+        change("presets.option", {optionId: i + 1, enabled: !enabled}, "锁定策略已更新"), enabled ? "" : "quiet");
+      toggle.setAttribute("aria-pressed", String(enabled));
+      options.append(toggle);
+    }
+    const selectors = div("grid");
+    const slots = new Set([...Object.values(catalog.equipment.types).map(item => item.slot),
+      ...Object.keys(saved.filters || {}).map(Number)]);
+    const filters = [...slots].sort((a,b) => a-b).map(slot => {
+      const title = "锁定槽位 " + slot;
+      const pick = select(title, [["", "全部"], ["1", "仅闲置"], ["2", "仅穿戴"], ["3", "忽略此槽"]]);
+      pick.value = String(saved.filters?.[slot] || "");
+      selectors.append(label(title, pick));
+      return [slot, pick];
+    });
+    const values = () => Object.fromEntries(filters.filter(([, field]) => field.value).map(([id, field]) => [id, +field.value]));
+    const save = button("保存锁定筛选", () => change("presets.filter", {slots: values()}, "锁定筛选已保存"));
+    const review = button("预览批量锁定", () => previewGear("presets.protect", {}, preview, () => !review.disabled), "primary");
+    selectors.addEventListener("change", () => {
+      preview.replaceChildren();
+      review.disabled = JSON.stringify(values()) !== JSON.stringify(saved.filters || {});
+    });
+    const body = div("stack", text("启用策略后，先保存槽位筛选，再预览并确认。锁定操作不会解锁已有装备。"),
+      options, selectors, div("tools", save, review), preview);
+    const sets = new Map();
+    for (const [id, type] of entries(catalog.gear?.types)) {
+      if (!type.setId) continue;
+      if (!sets.has(type.setId)) sets.set(type.setId, new Map());
+      const slot = catalog.equipment.types[id].slot;
+      for (const prop of type.properties || []) sets.get(type.setId).set(slot + "/" + prop, "槽位 " + slot + " · 主属性 #" + prop);
+    }
+    if (sets.size) {
+      const set = select("锁定套装", [...sets.keys()].map(id => [id, "套装 #" + id]));
+      const controls = div("stack");
+      const fill = () => {
+        const setId = +set.value;
+        const disabled = saved.disabledSets?.[setId] === true;
+        const scheme = saved.schemes?.[setId] || {};
+        const index = select("规则位置", Array.from({length: 8}, (_, i) =>
+          [i + 1, "规则 " + (i + 1) + (scheme[i + 1] ? " · 已保存" : " · 空")]));
+        const main = select("主属性条件", [...sets.get(setId)]);
+        const remove = button("删除套装规则", () => {
+          if (confirm("确定删除所选套装规则吗？")) return change("presets.scheme.delete", {setId, index: +index.value}, "规则已删除");
+        }, "danger");
+        const pick = () => {
+          const current = scheme[index.value]?.main?.[0];
+          remove.disabled = !scheme[index.value];
+          if (current) main.value = current.slot + "/" + current.properties[0];
+        };
+        index.addEventListener("change", pick);
+        pick();
+        controls.replaceChildren(button(disabled ? "允许套装使用通用策略" : "套装停用通用策略", () =>
+          change("presets.default", {setId, enabled: !!disabled}, "套装通用策略已更新")),
+          div("grid", label("规则位置", index), label("主属性条件", main)),
+          div("tools", button("保存套装规则", () => {
+            if (!main.value) return message("请选择主属性。", true);
+            if (scheme[index.value] && !confirm("确定用所选主属性替换已有规则和附加条件吗？")) return;
+            const [slot, property] = main.value.split("/").map(Number);
+            return change("presets.scheme", {setId, index: +index.value, main: [{slot, properties: [property]}], append: []}, "套装规则已保存");
+          }), remove));
+      };
+      set.addEventListener("change", fill);
+      fill();
+      body.append(label("锁定套装", set), controls);
+    }
+    pane.append(body);
+    return pane;
+  }
+
   function fittingRoom(avatars, gear) {
     const roster = entries(avatars).map(([id]) => [id, "角色 #" + id]);
     if (!roster.length || !entries(gear).length) return null;
@@ -2556,32 +2872,17 @@
     }
     if (!slots.size) return null;
     const member = select("试穿角色", roster);
+    if (avatars[journey.fittingMember]) member.value = journey.fittingMember;
+    member.addEventListener("change", () => { journey.fittingMember = member.value; });
     const options = div(""), changes = div("");
     const picks = new Map();
     const requestArgs = () => ({
       avatarId: +member.value,
       ids: [...picks.values()].map(pick => +pick.value).filter(Boolean)
     });
-    const preview = button("预览换装", async () => {
+    const preview = button("预览换装", () => {
       const args = requestArgs();
-      const version = etag;
-      const response = await request("/api/v1/actions/preview", "POST", {action: "equipment.loadout", args}, version);
-      // A changed selection or a re-render makes this proposal obsolete.
-      if (version !== etag || JSON.stringify(requestArgs()) !== JSON.stringify(args)) return;
-      const proposed = response.data;
-      if (!proposed.preview || proposed.version !== player.version) throw new Error("Invalid preview");
-      const after = proposed.state.equipment.items;
-      const changed = entries(gear).filter(([id, item]) => item.avatarId !== after[id].avatarId);
-      const summary = div("proposal", make("strong", "", "换装预览 · 尚未保存"));
-      for (const [id, item] of changed) {
-        summary.append(text("装备 #" + id + "　" + owner(item.avatarId) + " → " + owner(after[id].avatarId)));
-      }
-      const submit = button("确认换装", () => {
-        if (version !== etag || JSON.stringify(requestArgs()) !== JSON.stringify(args)) return reset();
-        return change("equipment.loadout", args, "已保存换装方案");
-      }, "primary");
-      summary.append(div("tools", submit, button("取消预览", reset, "quiet")));
-      changes.replaceChildren(summary);
+      return previewGear("equipment.loadout", args, changes, () => JSON.stringify(requestArgs()) === JSON.stringify(args));
     });
     function reset() {
       changes.replaceChildren();
@@ -2610,7 +2911,8 @@
     }
     member.addEventListener("change", choose);
     choose();
-    return panel("批量换装", label("试穿角色", member), options, preview, changes);
+    return panel("批量换装", label("试穿角色", member), options, preview, changes,
+      loadoutManager(member, gear, requestArgs), lockManager());
   }
 
   function training(eligible) {

@@ -1,0 +1,28 @@
+#pragma once
+#include <io/xiaohua/client/session.hpp>
+#include <io/xiaohua/kcp/local.hpp>
+#include <io/xiaohua/protocol/registry.hpp>
+
+namespace io::xiaohua::client::detail {
+
+struct Failure { const char* code; };
+inline void require(bool condition, const char* code = "INVALID_RESPONSE") {
+    if (!condition) throw Failure{code};
+}
+
+// A known rejection is safe to present and does not imply a lost response.
+// Unknown outcomes terminate the session without retrying any commands.
+struct Rejected { const char* code; bool conflict = false; };
+[[noreturn]] void rejected(int status, std::string_view code);
+
+using Post = std::function<kcp::Response(bool packet, std::string body, std::optional<std::int64_t> revision)>;
+
+struct Console {
+    std::istream& input;
+    const EventSink& emit;
+    void run(const protocol::Registry& schema, std::uint32_t uid, const std::string& token, int kcp_port,
+             std::int64_t revision, const Post& post, const std::function<void()>& check_connection,
+             nlohmann::json& report) const;
+};
+
+} // namespace io::xiaohua::client::detail

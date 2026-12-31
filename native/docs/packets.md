@@ -238,6 +238,9 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `PlayerGuestConfirmMatchReq` | 是 | 其他成员设置自己的准备状态 |
 | `ChangeMpTeamAvatarReq` | 是 | 传自己的角色 GUID 及只包含同一 GUID 的列表，角色切换后需重新准备 |
 | `PlayerEnterDungeonReq` | 是 | 房主确认副本编号后开战，其他人必须已准备 |
+| `DungeonWayPointActivateReq` | 是 | 用 `way_point_id` 激活当前关的团队中继点 |
+| `DungeonSlipRevivePointActivateReq` | 是 | 传入当前关的 `slip_revive_point_id`，为自己绑定复活点 |
+| `DungeonDieOptionReq` | 是 | 仅支持 `die_option=3`，服务器检查自己的倒地状态和剩余次数 |
 | `DungeonRestartReq` | 是 | 房主在战斗结束后重置为大厅状态 |
 | `PlayerQuitDungeonReq` | 是 | 离队，可校验 `point_id`。进行中的试炼会被放弃 |
 | `BackMyWorldReq` | 是 | 主动离队，最后一位成员离开时关闭房间 |
@@ -282,6 +285,19 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `SetUpLunchBoxWidgetReq` | 是 | 保存餐盒中的料理选择 |
 | `QuickUseWidgetReq` | 是 | 使用当前选中的补给，检查数量和冷却 |
 | `WidgetDoBagReq` | 是 | 使用背包内指定的补给 |
+
+## 场景剧情与临时实体
+
+[场景剧情规则和消息字段](scenarios.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `QuestCreateEntityReq` | 是 | 按当前剧情与阶段在本场景召入一名已声明的角色或机关。位置来自脚本 |
+| `QuestDestroyEntityReq` | 是 | 按当前场景和阶段撤出指定的临时实体，保留使用记录 |
+| `QuestDestroyNpcReq` | 是 | 撤出正在参与该剧情的临时 NPC |
+| `ClientScriptEventNotify` | 是 | 操作当前任务演员，事件 1 交互，事件 2 选择已声明的选项 |
+| `ExecuteGadgetLuaReq` | 是 | 触发当前剧情开关的服务端配置步骤，可用 `param1` 指定选项。不接受代码 |
+| `CutSceneFinishNotify` | 是 | 确认唯一匹配的剧情过场，校验当前阶段和最短停留时间 |
 
 ## 剧情与交付
 
@@ -328,6 +344,34 @@ printf '%s' '600b6825' | astaps protocol decode 7921
 | `SeeMonsterReq` | 是 | 保存指定敌人在当前时刻的可见状态 |
 | `MonsterAlertChangeNotify` | 是 | 核对 1 至 8 名敌人的攻击预警，拒绝客户端改写仇恨 |
 | `CombatInvocationsNotify` | 是 | 同一事务中最多移动和选敌各一次，不接收命中、治疗或伤害结算 |
+
+## 区域建设和声望
+
+[规则与示例](civic.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `PlayerOfferingReq` | 是 | 按配置捐建当前区域，服务端计算材料和本阶段上限 |
+| `TakeOfferingLevelRewardReq` | 是 | 领取已达到的建设阶段奖励 |
+| `LevelupCityReq` | 是 | 提交当前城市的升级材料，最多推进到下一阶段 |
+| `GetCityReputationMapInfoReq` | 否 | 查询已配置区域的声望进度 |
+| `GetCityReputationInfoReq` | 否 | 查看对应区域任务、探索及声望等级 |
+| `TakeCityReputationLevelRewardReq` | 是 | 领取声望等级奖励 |
+| `TakeCityReputationExploreRewardReq` | 是 | 核验探索记录后领取区域奖励 |
+| `TakeCityReputationParentQuestReq` | 是 | 按已完成的任务领取声望与物品 |
+
+## 换装和物品保护
+
+[规则与示例](presets.md)
+
+| 请求 | 写存档 | 行为 |
+| --- | --- | --- |
+| `GetReliquarySetSchemeReq` | 否 | 读取套装筛选方案 |
+| `SaveReliquarySetSchemeReq` | 是 | 保存或删除套装筛选方案 |
+| `SetReliquaryDefaultSchemeReq` | 是 | 变更套装的默认方案，返回当前锁定选项 |
+| `GetReliquaryLockGeneralOptionReq` | 否 | 查询自动保护选项与默认方案 |
+| `SetReliquaryLockGeneralOptionReq` | 是 | 修改保护偏好，返回当前锁定选项 |
+| `ReliquaryFilterStateSaveNotify` | 是 | 保存筛选条件，返回确认后的过滤状态 |
 
 ## 已认证连接与进场
 

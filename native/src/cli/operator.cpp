@@ -56,7 +56,8 @@ public:
 
 struct Password {
     std::array<char, 1027> buffer{};
-    ~Password() { OPENSSL_cleanse(buffer.data(), buffer.size()); }
+    void clear() { OPENSSL_cleanse(buffer.data(), buffer.size()); }
+    ~Password() { clear(); }
     std::string_view read() {
         EchoGuard guard;
         if (!std::cin.getline(buffer.data(), buffer.size())) throw domain::Error("PASSWORD_INPUT_FAILED");
@@ -104,10 +105,18 @@ Json accounts(storage::Repository& db, const std::vector<std::string>& words) {
 }
 } // namespace
 
-nlohmann::json probe_command(const std::vector<std::string>& words) {
+nlohmann::json client_command(const std::vector<std::string>& words) {
     const auto dispatch = domain::identifier(words.at(4));
     const auto game = domain::identifier(words.at(5));
     Password password;
+    if (words.at(0) == "play")
+        return client::play(words.at(1), words.at(2), words.at(3), dispatch, game, words.at(6),
+                            password.read(), words.size() == 8 && words.at(7) == "kcp", std::cin,
+                            [&](const Json& event) {
+                                password.clear();
+                                std::cout << event.dump() << std::endl;
+                                if (!std::cout) throw std::runtime_error("output unavailable");
+                            });
     return client::probe(words.at(1), words.at(2), words.at(3), dispatch, game, words.at(6),
                          password.read(), words.size() == 8 && words.at(7) == "kcp");
 }

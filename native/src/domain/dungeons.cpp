@@ -1,6 +1,10 @@
 #include <io/xiaohua/domain/dungeons.hpp>
+#include <io/xiaohua/domain/combat.hpp>
 #include <io/xiaohua/domain/economy.hpp>
 #include <io/xiaohua/domain/rule_data.hpp>
+
+#include <algorithm>
+#include <set>
 
 namespace io::xiaohua::domain::dungeons {
 namespace {
@@ -18,6 +22,71 @@ Json rewards(const Json& definition, bool first) {
     }
     return items;
 }
+
+void validate_stages(const Json& def, const Json& encounters) {
+    std::set<std::int32_t> points;
+    const auto add_point = [&](const Json& point) {
+        if (!points.insert(positive(point)).second) throw Error("DUPLICATE_DUNGEON_POINT");
+    };
+    if (def.contains("revive")) {
+        const auto& revive = def.at("revive");
+        fields(revive, {"pointId", "perPlayer", "hpPercent"});
+        add_point(revive.at("pointId"));
+        number(revive.at("perPlayer"), 1, 3);
+        number(revive.at("hpPercent"), 1, 100);
+    }
+    if (!def.contains("nextStages")) return;
+    const auto& stages = def.at("nextStages");
+    if (!stages.is_array() || stages.empty() || stages.size() > 3) throw Error("INVALID_DUNGEON_STAGES");
+    std::int64_t turns = 0;
+    std::size_t bytes = 0;
+    const auto include = [&](const Json& stage) {
+        const auto key = std::to_string(positive(stage.at("encounterId")));
+        if (!encounters.contains(key)) throw Error("UNKNOWN_ENCOUNTER");
+        const auto& encounter = encounters.at(key);
+        turns += number(encounter.at("turnLimit"), 1, 200);
+        bytes += encounter.at("waves").dump().size();
+    };
+    include(def);
+    for (const auto& stage : stages) {
+        fields(stage, {"encounterId"}, {"revivePointId", "relayPointId"});
+        include(stage);
+        if (stage.contains("revivePointId")) {
+            if (!def.contains("revive")) throw Error("INVALID_DUNGEON_REVIVE");
+            add_point(stage.at("revivePointId"));
+        }
+        if (stage.contains("relayPointId")) {
+            if (!stage.contains("revivePointId")) throw Error("INVALID_DUNGEON_RELAY");
+            add_point(stage.at("relayPointId"));
+        }
+    }
+    // The durable clear record stores at most 200 turns. Leave room for the
+    // active wave, team, chat and combat log in the 256 KiB room document.
+    if (turns > 200 || bytes > (128U << 10)) throw Error("INVALID_DUNGEON_STAGES");
+}
+
+void enter_stage(Json& room, const Json& stage) {
+    for (auto& member : room.at("members")) member.erase("reviveBound");
+    room.erase("revive");
+    const auto& def = room.at("definition");
+    const bool first = room.at("stageIndex") == 1;
+    if (!def.contains("revive") || (!first && !stage.contains("revivePointId"))) return;
+    auto revive = def.at("revive");
+    if (!first) revive["pointId"] = stage.at("revivePointId");
+    if (stage.contains("relayPointId")) revive["relayPointId"] = stage.at("relayPointId");
+    revive["relayActive"] = !stage.contains("relayPointId");
+    for (auto& member : room.at("members")) {
+        member["reviveBound"] = false;
+        if (first) member["revivesLeft"] = revive.at("perPlayer");
+    }
+    room["revive"] = std::move(revive);
+}
+
+Json& participant(Json& entries, std::string_view field, std::int32_t uid) {
+    for (auto& entry : entries)
+        if (entry.at(field) == uid) return entry;
+    throw Error("INVALID_ROOM_STATE");
+}
 } // namespace
 
 void validate(const Json& rules) {
@@ -27,7 +96,8 @@ void validate(const Json& rules) {
     for (const auto& [key, def] : dungeons.items()) {
         identifier(key);
         fields(def, {"name", "encounterId", "minPlayers", "maxPlayers", "turnSeconds"},
-                    {"minLevel", "cooldownSeconds", "rewards", "firstRewards", "requiresStory", "sceneId", "pointId"});
+                    {"minLevel", "cooldownSeconds", "rewards", "firstRewards", "requiresStory", "sceneId", "pointId",
+                     "revive", "nextStages"});
         text(def.at("name"), 64);
         if (def.contains("sceneId") || def.contains("pointId")) {
             if (!def.contains("sceneId") || !def.contains("pointId")) throw Error("INVALID_DUNGEON_ENTRY");
@@ -37,6 +107,7 @@ void validate(const Json& rules) {
             if (!section(section(scenes, scene), "points").contains(point)) throw Error("UNKNOWN_DUNGEON_ENTRY");
         }
         if (!encounters.contains(std::to_string(positive(def.at("encounterId"))))) throw Error("UNKNOWN_ENCOUNTER");
+        validate_stages(def, encounters);
         const auto min = number(def.at("minPlayers"), 1, 4);
         number(def.at("maxPlayers"), min, 4);
         number(def.at("turnSeconds"), 5, 300);
@@ -51,7 +122,117 @@ void validate(const Json& rules) {
     }
 }
 
-Json catalog(const Json& rules) { return section(rules, "dungeons"); }
+Json catalog(const Json& rules) {
+    auto result = section(rules, "dungeons");
+    const auto& encounters = section(section(rules, "combat"), "encounters");
+    for (auto& def : result) {
+        if (!def.contains("nextStages")) continue;
+        const auto& first = encounters.at(std::to_string(positive(def.at("encounterId"))));
+        int level = std::max(def.value("minLevel", 1), first.value("minLevel", 1));
+        for (const auto& stage : def.at("nextStages")) {
+            const auto& encounter = encounters.at(std::to_string(positive(stage.at("encounterId"))));
+            level = std::max(level, encounter.value("minLevel", 1));
+        }
+        if (level > 1) def["minLevel"] = level;
+    }
+    return result;
+}
+
+void prepare_run(Json& room, const Json& catalog) {
+    auto& def = room.at("definition");
+    if (!def.contains("nextStages") && !def.contains("revive")) return;
+    room["stageIndex"] = 1;
+    room["stageCount"] = 1;
+    room["totalTurns"] = 0;
+    if (def.contains("nextStages")) {
+        const auto& encounters = catalog.at("combat").at("encounters");
+        room["stageCount"] = 1 + def.at("nextStages").size();
+        for (auto& stage : def.at("nextStages")) {
+            const auto& encounter = encounters.at(std::to_string(positive(stage.at("encounterId"))));
+            stage["turnLimit"] = encounter.at("turnLimit");
+            stage["waves"] = encounter.at("waves");
+        }
+    }
+    enter_stage(room, def);
+}
+
+bool advance_stage(Json& room, std::int64_t now) {
+    if (!room.contains("stageIndex") || room.at("stageIndex") == room.at("stageCount")) return false;
+    const auto index = positive(room.at("stageIndex"));
+    const auto& stage = room.at("definition").at("nextStages").at(index - 1);
+    // Keep the frozen fighters, including their equipment stats. Only combat
+    // health and skill timers reset, never the run-wide rescue counters.
+    auto team = room.at("fight").at("members");
+    for (auto& fighter : team) {
+        fighter["hp"] = fighter.at("maxHp");
+        for (auto& timer : fighter.at("cooldowns")) timer = 0;
+    }
+    room["fight"] = combat::party_start(stage, positive(stage.at("encounterId")), team, now);
+    room["stageIndex"] = index + 1;
+    enter_stage(room, stage);
+    return true;
+}
+
+void rescue_window(Json& room, std::int64_t now) {
+    const auto& fight = room.at("fight");
+    if (!room.contains("revive") || fight.at("turn") >= fight.at("turnLimit")) return;
+    for (const auto& member : room.at("members")) {
+        if (member.at("reviveBound") == true && member.at("revivesLeft") > 0) {
+            room["rescueUntil"] = now + positive(room.at("definition").at("turnSeconds"));
+            return;
+        }
+    }
+}
+
+void checkpoint(Json& room, std::int32_t uid, std::string_view action, const Json& args, std::int64_t now) {
+    auto& member = participant(room.at("members"), "uid", uid);
+    const bool rescue = room.at("phase") == "defeat" && room.contains("rescueUntil");
+    if (room.at("phase") != "active" && !(rescue && action == "revive")) throw Error("INVALID_ROOM_PHASE");
+    if (!room.contains("revive")) throw Error("REVIVE_UNAVAILABLE");
+    auto& point = room.at("revive");
+    auto& fighter = participant(room.at("fight").at("members"), "avatarId", uid);
+    if (action == "relay" || action == "bindRevive") {
+        fields(args, {"pointId"});
+        const auto id = positive(args.at("pointId"));
+        if (fighter.at("hp") == 0) throw Error("PLAYER_DOWN");
+        if (action == "relay") {
+            if (!point.contains("relayPointId") || point.at("relayPointId") != id) throw Error("RELAY_POINT_MISMATCH");
+            if (point.at("relayActive") == true) throw Error("RELAY_ALREADY_ACTIVE");
+            point["relayActive"] = true;
+            return;
+        }
+        if (point.at("pointId") != id) throw Error("REVIVE_POINT_MISMATCH");
+        if (point.at("relayActive") != true) throw Error("RELAY_REQUIRED");
+        if (member.at("reviveBound") == true) throw Error("REVIVE_ALREADY_BOUND");
+        if (member.at("revivesLeft") == 0) throw Error("REVIVE_EXHAUSTED");
+        member["reviveBound"] = true;
+        return;
+    }
+    if (action != "revive") throw Error("UNKNOWN_ROOM_ACTION");
+    fields(args, {});
+    if (fighter.at("hp") != 0) throw Error("PLAYER_NOT_DOWN");
+    if (member.at("reviveBound") != true) throw Error("REVIVE_NOT_BOUND");
+    if (member.at("revivesLeft") == 0) throw Error("REVIVE_EXHAUSTED");
+    if (rescue && now >= number(room.at("rescueUntil"), 1, 253402300799)) throw Error("RESCUE_EXPIRED");
+    const auto hp = number(fighter.at("maxHp"), 1) * number(point.at("hpPercent"), 1, 100);
+    fighter["hp"] = (hp + 99) / 100;
+    room.at("fight")["updatedAt"] = now;
+    member["revivesLeft"] = number(member.at("revivesLeft"), 1, 3) - 1;
+    if (rescue) {
+        room["phase"] = "active";
+        room.erase("rescueUntil");
+        room["turnUid"] = uid;
+        room["turnDeadline"] = now + positive(room.at("definition").at("turnSeconds"));
+    }
+}
+
+void reset_run(Json& room) {
+    for (const auto field : {"stageIndex", "stageCount", "totalTurns", "revive", "rescueUntil"}) room.erase(field);
+    for (auto& member : room.at("members")) {
+        member.erase("reviveBound");
+        member.erase("revivesLeft");
+    }
+}
 
 void eligible(const Json& state, std::int32_t dungeon, const Json& definition, std::int64_t now) {
     auto key = std::to_string(dungeon);

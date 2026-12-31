@@ -18,6 +18,19 @@
       "cooldownSeconds": 60,
       "rewards": {"102": 3},
       "firstRewards": {"109": 2}
+    },
+    "3": {
+      "name": "两岸接力",
+      "encounterId": 1,
+      "minPlayers": 1,
+      "maxPlayers": 4,
+      "turnSeconds": 30,
+      "revive": {"pointId": 301, "perPlayer": 2, "hpPercent": 60},
+      "nextStages": [
+        {"encounterId": 2, "revivePointId": 302, "relayPointId": 303}
+      ],
+      "rewards": {"103": 2},
+      "firstRewards": {"110": 1}
     }
   }
 }

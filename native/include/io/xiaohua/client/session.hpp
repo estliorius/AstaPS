@@ -1,6 +1,8 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <functional>
+#include <iosfwd>
 #include <string_view>
 
 namespace io::xiaohua::client {
@@ -11,5 +13,12 @@ namespace io::xiaohua::client {
                                    std::string_view host, int dispatch_port, int game_port,
                                    std::string_view username, std::string_view password,
                                    bool local_kcp = false);
+
+// 同一账号会话内执行受限的本服任务和战斗操作。只输出固定字段的事件摘要。
+using EventSink = std::function<void(const nlohmann::json&)>;
+[[nodiscard]] nlohmann::json play(std::string_view edition, std::string_view region,
+                                  std::string_view host, int dispatch_port, int game_port,
+                                  std::string_view username, std::string_view password,
+                                  bool local_kcp, std::istream& input, const EventSink& emit);
 
 } // namespace io::xiaohua::client

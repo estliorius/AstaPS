@@ -128,6 +128,18 @@ void check_stage(const Json& stage, std::vector<std::int32_t>& targets, const Js
         if (stage.value("retroactive", false) && (target != 1 || !historical))
             throw Error("INVALID_STORY_HISTORY");
         targets.push_back(positive(stage.at("next")));
+    } else if (type == "interlude") {
+        fields(stage, {"type", "text", "cutsceneId", "lines", "minSeconds", "next"});
+        positive(stage.at("cutsceneId"));
+        number(stage.at("minSeconds"), 0, 300);
+        const auto& lines = stage.at("lines");
+        if (!lines.is_array() || lines.empty() || lines.size() > 32) throw Error("INVALID_INTERLUDE");
+        for (const auto& line : lines) {
+            fields(line, {"speaker", "text"});
+            text(line.at("speaker"), 64);
+            text(line.at("text"), 512);
+        }
+        targets.push_back(positive(stage.at("next")));
     } else if (type == "delivery") {
         fields(stage, {"type", "text", "cost", "next"}, {"regionId"});
         economy::validate_bundle(stage.at("cost"), rules);
@@ -166,12 +178,14 @@ void start(Json& state, const std::string& key, const Json& rules, std::int64_t 
         if (!record.contains("completedAt") && ++active >= max_active) throw Error("TOO_MANY_ACTIVE_STORIES");
     }
     // A rule reload must never reinterpret a saved branch or alter its payout.
-    state["stories"][key] = {{"startedAt", now}, {"stageId", script.at("start")}, {"progress", 0},
+    state["stories"][key] = {{"startedAt", now}, {"stageStartedAt", now},
+                             {"stageId", script.at("start")}, {"progress", 0},
                              {"choices", Json::object()}, {"script", script}};
 }
 
 void advance(Json& record, std::int32_t next, std::int64_t now) {
     record["stageId"] = next;
+    record["stageStartedAt"] = now;
     record["progress"] = 0;
     const auto& stage = current_stage(record);
     if (stage.at("type") != "ending") return;
@@ -226,6 +240,17 @@ void choose(Json& record, const Json& args, std::int64_t now) {
     advance(record, positive(choice->at("next")), now);
 }
 
+void continue_story(Json& record, const Json& args, std::int64_t now) {
+    if (record.contains("completedAt") || record.at("stageId") != positive(args.at("stageId")))
+        throw Error("STALE_STORY_STAGE");
+    const auto& stage = current_stage(record);
+    if (stage.at("type") != "interlude") throw Error("NOT_AN_INTERLUDE");
+    const auto opened = number(record.at("stageStartedAt"), 0, last_second);
+    if (opened > now) throw Error("CLOCK_ROLLBACK");
+    if (now - opened < number(stage.at("minSeconds"), 0, 300)) throw Error("INTERLUDE_NOT_READY");
+    advance(record, positive(stage.at("next")), now);
+}
+
 void deliver(Json& state, Json& record, const Json& args, const Json& rules, std::int64_t now) {
     const auto stage_id = positive(args.at("stageId"));
     if (record.contains("completedAt") || record.at("stageId") != stage_id) throw Error("STALE_STORY_STAGE");
@@ -257,7 +282,7 @@ void validate(const Json& rules) {
     if (scripts.size() > max_stories) throw Error("TOO_MANY_STORIES");
     if (scripts.empty()) return;
     const SignalSources sources(rules);
-    std::set<std::int32_t> regions;
+    std::set<std::int32_t> regions, interludes;
     for (const auto& scene : section(rules, "scenes")) {
         if (!scene.contains("zones")) continue;
         for (const auto& zone : scene.at("zones"))
@@ -285,6 +310,8 @@ void validate(const Json& rules) {
         bool delivery = false;
         for (const auto& [key, stage] : stages.items()) {
             check_stage(stage, edges[identifier(key)], rules, sources, regions);
+            if (stage.at("type") == "interlude" && !interludes.insert(positive(stage.at("cutsceneId"))).second)
+                throw Error("DUPLICATE_INTERLUDE");
             if (stage.at("type") == "delivery") {
                 if (delivery) throw Error("DUPLICATE_STORY_DELIVERY");
                 delivery = true;
@@ -303,10 +330,12 @@ void validate(const Json& rules) {
 Json catalog(const Json& rules) { return section(rules, "stories"); }
 
 bool apply(Json& state, std::string_view action, const Json& args, const Json& rules, std::int64_t now, bool) {
-    if (action != "story.start" && action != "story.choose" && action != "story.deliver" && action != "story.claim")
+    if (action != "story.start" && action != "story.choose" && action != "story.deliver" &&
+        action != "story.continue" && action != "story.claim")
         return false;
     if (now < 0 || now > last_second) throw Error("INVALID_TIME");
     if (action == "story.choose") fields(args, {"storyId", "stageId", "choiceId"});
+    else if (action == "story.continue") fields(args, {"storyId", "stageId"});
     else if (action == "story.deliver") fields(args, {"storyId", "stageId", "items"});
     else fields(args, {"storyId"});
     const auto key = std::to_string(positive(args.at("storyId")));
@@ -317,6 +346,7 @@ bool apply(Json& state, std::string_view action, const Json& args, const Json& r
         claim(state, record, rules, now);
     } else {
         if (action == "story.choose") choose(record, args, now);
+        if (action == "story.continue") continue_story(record, args, now);
         if (action == "story.deliver") deliver(state, record, args, rules, now);
         check_history(state, record, now);
     }

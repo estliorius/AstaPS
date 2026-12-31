@@ -15,7 +15,7 @@ astaps / CLI
        ├─ rooms → dungeons / combat / SQLite
        └─ players → Rules
             ├─ economy / world / production / expeditions / supplies
-            ├─ equipment / gear / progression / training / profile / onboarding
+            ├─ equipment / gear / progression / training / profile / onboarding / civic
             ├─ combat / field / tower / challenge
             ├─ scenes / navigation / markers / housing
             ├─ events / stories / investigation / seasons
@@ -48,7 +48,8 @@ astaps / CLI
 
 | 示例 | 配套章节 |
 | --- | --- |
-| `field` | `scenes` |
+| `civic` | `scenes`、`world` |
+| `field`、`scenarios` | `scenes` |
 | `dungeons`、`tower`、`challenge` | `combat` |
 | `stories` | `scenes`、`combat`、`dungeons` |
 | `seasons` | 演示的 `economy`、`combat`、`dungeons` |

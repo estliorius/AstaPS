@@ -6,7 +6,7 @@ using namespace io::xiaohua::testing;
 using domain::Json;
 
 int main() {
-    PacketFixture<false> f(examples({"workshop.json", "stories.json"}));
+    PacketFixture<false> f(examples({"scenes.json", "combat.json", "dungeons.json", "stories.json"}));
     constexpr auto lines = "PersonalLineAllDataReq", start = "UnlockPersonalLineReq";
     constexpr auto gates = "GetQuestLackingResourceReq", data = "_AnecdoteGetDataReq", claim = "_AnecdoteFinishReq";
     constexpr auto choose = "QuestUpdateQuestVarReq", deliver = "ItemGivingReq";

@@ -111,6 +111,16 @@ docker compose -f compose.native.yaml down
 
 新建卷的容器同样提供 <http://127.0.0.1:8088/console/>。容器以 UID 10001 运行，文件系统只读，配置和数据库保存在命名卷的 `/var/lib/astaps`。首次创建卷时复制容器配置，以后升级镜像不会替换该卷内容。`down` 保留数据，**不要对需要保留的实例执行 `down -v`**。默认只发布到宿主机的回环地址。容器内部是明文 HTTP，请保持容器网络隔离。
 
+## 使用 C++ 终端客户端
+
+服务启动后，在第二个终端运行下面的命令，按提示输入本服测试密码。将 `CN` 改成 `OS` 可以验证另一分区。末尾传 `http` 可切换传输方式。登录会让这个测试账号已有的网页会话失效。
+
+```sh
+astaps play CN local 127.0.0.1 8088 22101 local-test kcp
+```
+
+使用 `help` 查看指令，`sync` 重新读取状态和版本，`quit` 退出。操作演示及传输限制见[终端客户端指南](docs/probe.md)。
+
 ## 按用途查阅
 
 | 需要做的事 | 入口 |
@@ -121,10 +131,10 @@ docker compose -f compose.native.yaml down
 | 接收和发送消息 | [二进制协议](docs/packets.md) · [本机 KCP](docs/kcp.md) · [好友与私聊](docs/social.md) |
 | 配置材料、商店、合成、邮件与定时订单 | [经济规则](docs/economy.md) · [锻造](docs/production.md) · [补给](docs/supplies.md) |
 | 配置队伍、离线派遣、传送点、任务、成就和升级 | [世界进度](docs/world.md) · [事件联动](docs/events.md) · [升级、突破与技能](docs/progression.md) · [装备](docs/equipment.md) |
-| 使用本服账号登录并进入场景 | [新玩家初始角色](docs/onboarding.md) · [分区与进场](docs/connections.md) · [本机连通性测试](docs/probe.md) · [区域交互](docs/areas.md) · [时钟和路线](docs/navigation.md) |
-| 编写场景和任务 | [脚本与区域](docs/scenes.md) · [分支剧情](docs/stories.md) · [赛季活动](docs/seasons.md) · [调查目标](docs/investigation.md) |
+| 使用本服账号登录并进入场景 | [新玩家初始角色](docs/onboarding.md) · [分区与进场](docs/connections.md) · [终端客户端与连通性测试](docs/probe.md) · [区域交互](docs/areas.md) · [时钟和路线](docs/navigation.md) |
+| 编写场景和任务 | [脚本与区域](docs/scenes.md) · [临时实体](docs/scenarios.md) · [分支剧情](docs/stories.md) · [赛季活动](docs/seasons.md) · [调查目标](docs/investigation.md) · [区域声望](docs/civic.md) |
 | 配置战斗与多人房间 | [实时遭遇](docs/field.md) · [回合战斗](docs/combat.md) · [联机副本](docs/dungeons.md) · [周期挑战](docs/tower.md) · [多轮连战](docs/challenge.md) |
-| 管理家园与进阶装备 | [家园与家具](docs/housing.md) · [装备突破与筛选](docs/gear.md) |
+| 管理家园与进阶装备 | [家园与家具](docs/housing.md) · [装备突破与筛选](docs/gear.md) · [换装和保护方案](docs/presets.md) |
 | 读取数据表和 ZIP | [表格工具](docs/tables.md) |
 
 本项目保留上游 GPL-3.0 许可和作者署名。KCP 参考实现遵循 MIT 许可，随发行包提供独立许可证。

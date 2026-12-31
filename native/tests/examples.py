@@ -34,11 +34,13 @@ workshop = all_files["workshop"]
 # The small standalone economy and equipment examples use other item IDs
 # or quotas. The campaign fragments below share a single content catalogue.
 for name in ("combat", "scenes", "dungeons", "stories", "field", "tower", "challenge", "navigation",
-             "onboarding", "supplies", "housing", "gear", "seasons", "investigation"):
+             "onboarding", "supplies", "scenarios", "civic", "housing", "gear", "seasons", "investigation"):
     if all_files[name][name] != workshop[name]:
         raise SystemExit(f"workshop.json diverges from {name}.json")
 
 needs = {
+    "civic": ("scenes", "world"),
+    "scenarios": ("scenes",),
     "field": ("scenes",),
     "dungeons": ("combat",),
     "tower": ("combat",),
