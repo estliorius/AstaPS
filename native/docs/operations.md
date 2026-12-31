@@ -36,7 +36,7 @@ astaps --root native-run --config=native.json --plan
 | `native.localKcp` | 默认 false。启用后额外监听游戏节点同端口的回环 UDP，见[传输格式](kcp.md) |
 | `server.game.watchdog` | 默认每 10 秒检查数据库。定时重启默认关闭，启用后到期退出并返回 75，需进程管理器重新启动 |
 
-两个 TCP 监听器共用 TLS 设置。将 `server.http.encryption.useEncryption` 设为 true，同时设置 `native.tlsCertificate` 和 `native.tlsPrivateKey` 的 PEM 路径。请限制私钥权限并使用可信证书。默认拒绝在非回环地址运行明文 HTTP。`native.allowPlaintext=true` 仅适合受隔离的容器网络，不能保护公网口令和令牌。不要直接向公网暴露管理和状态接口。
+两个 TCP 监听器共用 TLS 设置。将 `server.http.encryption.useEncryption` 设为 true，同时设置 `native.tlsCertificate` 和 `native.tlsPrivateKey` 的 PEM 路径。证书须在有效期内，私钥必须匹配且不含口令。请限制私钥权限并使用可信证书。服务端只接受 TLS 1.2 及以上版本。默认拒绝在非回环地址运行明文 HTTP。`native.allowPlaintext=true` 仅适合受隔离的容器网络，不能保护公网口令和令牌。不要直接向公网暴露管理和状态接口。
 
 ## 从登录到批量提交
 

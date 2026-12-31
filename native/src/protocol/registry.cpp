@@ -86,12 +86,12 @@ json Registry::describe(std::string_view type) const {
     json fields = json::array();
     for (int i = 0; i < desc->field_count(); ++i) {
         const auto* f = desc->field(i);
-        fields.push_back({{"name", f->name()}, {"number", f->number()},
-                          {"type", f->message_type() ? f->message_type()->full_name() :
-                                f->enum_type() ? f->enum_type()->full_name() : std::string(f->type_name())},
+        fields.push_back({{"name", std::string(f->name())}, {"number", f->number()},
+                          {"type", f->message_type() ? std::string(f->message_type()->full_name()) :
+                                f->enum_type() ? std::string(f->enum_type()->full_name()) : std::string(f->type_name())},
                           {"repeated", f->is_repeated()}, {"map", f->is_map()}});
     }
-    json result{{"name", desc->full_name()}, {"fields", std::move(fields)}};
+    json result{{"name", std::string(desc->full_name())}, {"fields", std::move(fields)}};
     if (auto opcode = id(type)) result["opcode"] = *opcode;
     return result;
 }

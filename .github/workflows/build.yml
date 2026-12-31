@@ -159,3 +159,92 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  windows:
+    name: Native Windows x64 standalone server
+    runs-on: windows-2025
+    timeout-minutes: 65
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\.vcpkg
+      VCPKG_DISABLE_METRICS: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned vcpkg
+        uses: actions/checkout@v7
+        with:
+          repository: microsoft/vcpkg
+          ref: 9eec002df1cd109f8f104cd966a763daf9751489
+          path: .vcpkg
+          persist-credentials: false
+
+      - name: Restore static dependency packages
+        uses: actions/cache/restore@v5
+        id: packages
+        with:
+          path: ${{ runner.temp }}\vcpkg-cache
+          key: windows-2025-v1-${{ hashFiles('native/vcpkg.json', 'native/cmake/triplets/*.cmake') }}
+
+      - name: Configure CMake and install dependencies
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:VCPKG_BINARY_SOURCES = "clear;files,$env:RUNNER_TEMP\vcpkg-cache,readwrite"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\vcpkg-cache" | Out-Null
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --preset windows
+
+      - name: Cache built dependencies
+        if: steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-cache
+          key: ${{ steps.packages.outputs.cache-primary-key }}
+
+      - name: Build server and tests
+        run: cmake --build --preset windows
+
+      - name: Test Windows server
+        run: ctest --preset windows
+
+      - name: Check ZIP, licenses and installed server in a Unicode path
+        working-directory: build/windows
+        run: |
+          $ErrorActionPreference = "Stop"
+          cpack -C Release -G ZIP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = Get-Item *.zip
+          $expected = (Get-Content "$($zip.FullName).sha256").Split(" ")[0]
+          if ((Get-FileHash $zip.FullName).Hash -ne $expected) { throw "Bad package hash" }
+          $root = Join-Path $env:RUNNER_TEMP "独立服务 测试"
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $root
+          $package = Join-Path $root $zip.BaseName
+          foreach ($name in "protobuf","openssl","libarchive","cpp-httplib","sqlite3") {
+            if (!(Test-Path "$package\share\licenses\io.xiaohua.astaps\$name\copyright")) {
+              throw "Missing license for $name"
+            }
+          }
+          $exe = Join-Path $package 'bin\astaps.exe'
+          Set-Location $root
+          & $exe --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $exe protocol verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $exe --init-config
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $exe --doctor
+
+      - name: Upload portable Windows server
+        uses: actions/upload-artifact@v7
+        with:
+          name: io.xiaohua.astaps-windows-x64
+          path: |
+            build/windows/*.zip
+            build/windows/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

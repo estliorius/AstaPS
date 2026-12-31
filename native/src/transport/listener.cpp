@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <type_traits>
 #include <charconv>
 #include <chrono>
 #include <stdexcept>
@@ -24,9 +26,13 @@ bool configure_tls(SSL_CTX& context, const Endpoint& endpoint) {
     if (endpoint.certificate.empty() || endpoint.private_key.empty()) return false;
     // A service must never block on a terminal prompt for an encrypted PEM file.
     SSL_CTX_set_default_passwd_cb(&context, [](char*, int, int, void*) -> int { return 0; });
+    // OpenSSL's Windows file API accepts UTF-8 names, unlike path::string()
+    // which converts via the active ANSI code page and may lose characters.
+    const auto certificate = endpoint.certificate.u8string();
+    const auto key = endpoint.private_key.u8string();
     if (!SSL_CTX_set_min_proto_version(&context, TLS1_2_VERSION) ||
-        !SSL_CTX_use_certificate_chain_file(&context, endpoint.certificate.string().c_str()) ||
-        !SSL_CTX_use_PrivateKey_file(&context, endpoint.private_key.string().c_str(), SSL_FILETYPE_PEM) ||
+        !SSL_CTX_use_certificate_chain_file(&context, reinterpret_cast<const char*>(certificate.c_str())) ||
+        !SSL_CTX_use_PrivateKey_file(&context, reinterpret_cast<const char*>(key.c_str()), SSL_FILETYPE_PEM) ||
         !SSL_CTX_check_private_key(&context)) return false;
     auto* leaf = SSL_CTX_get0_certificate(&context);
     return leaf && X509_cmp_current_time(X509_get0_notBefore(leaf)) < 0 &&
@@ -39,8 +45,14 @@ std::unique_ptr<httplib::Server> make_server(const Endpoint& endpoint) {
         throw std::invalid_argument("invalid listener endpoint");
     }
     if (endpoint.certificate.empty() && endpoint.private_key.empty()) return std::make_unique<httplib::Server>();
-    auto tls = std::make_unique<httplib::SSLServer>([&endpoint](SSL_CTX& context) {
-        return configure_tls(context, endpoint);
+    // cpp-httplib 0.18 passes SSL_CTX&, newer releases use an opaque
+    // pointer for the selected TLS provider. We always link the OpenSSL backend.
+    auto tls = std::make_unique<httplib::SSLServer>([&endpoint](auto&& context) {
+        if constexpr (std::is_pointer_v<std::remove_reference_t<decltype(context)>>) {
+            return context && configure_tls(*static_cast<SSL_CTX*>(context), endpoint);
+        } else {
+            return configure_tls(context, endpoint);
+        }
     });
     if (!tls->is_valid()) throw std::runtime_error("cannot initialize TLS");
     return tls;

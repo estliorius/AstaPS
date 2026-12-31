@@ -51,7 +51,7 @@ int main() {
         auto health = client.Get("/");
         require(health && health->status == 200 && health->body == "live");
         require(health->get_header_value("Cache-Control") == "no-store");
-        auto proxy = client.Get("/", {{"X-Forwarded-For", "127.0.0.1"}});
+        auto proxy = client.Get("/", httplib::Headers{{"X-Forwarded-For", "127.0.0.1"}});
         require(proxy && proxy->status == 403);
         auto error = client.Get("/throw");
         require(error && error->status == 500 && error->body.find("never echo") == std::string::npos);

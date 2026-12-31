@@ -164,3 +164,6 @@ __pycache__/
 /astaps-native_*.deb*
 /_CPack_Packages/
 /.cache/clangd/
+/.vcpkg/
+/vcpkg_installed/
+/astaps-native-*.zip*
